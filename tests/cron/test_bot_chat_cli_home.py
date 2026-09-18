@@ -14,7 +14,8 @@ from hermes_constants import reset_hermes_home_override, set_hermes_home_overrid
 @pytest.mark.parametrize("profile", ["beta", "default", ""])
 def test_cli_keeps_discovered_home_when_launch_selection_changes(tmp_path, monkeypatch, profile):
     root = tmp_path / "custom"
-    home = root / "profiles" / "beta" if profile == "beta" else root
+    # The default profile lives at <root>/profiles/default like every other profile.
+    home = root / "profiles" / (profile if profile and profile != "default" else "default")
     home.mkdir(parents=True)
     other = root / "profiles" / "other"
     other.mkdir(parents=True)
@@ -25,7 +26,8 @@ def test_cli_keeps_discovered_home_when_launch_selection_changes(tmp_path, monke
     seen = []
 
     def discover(target):
-        assert target == home
+        # "" resolves from the launch (source) home; an explicit profile resolves directly.
+        assert target == (home if profile else root)
         (root / "active_profile").write_text("other", encoding="utf-8")
         return None
 

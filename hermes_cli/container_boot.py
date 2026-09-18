@@ -75,10 +75,9 @@ def _named_profile_dirs(hermes_home: Path) -> list[tuple[str, Path]]:
     for entry in sorted(profiles_root.iterdir()):
         if not entry.is_dir() or not (entry / "SOUL.md").exists():
             continue
-        # "default" is reserved for the root profile slot.
+        # The default profile lives at profiles/default and IS the default slot —
+        # never a second named slot.
         if entry.name == "default":
-            log.warning("profiles/default/ exists — skipping to avoid colliding with the "
-                        "reserved root-profile s6 slot")
             continue
         found.append((entry.name, entry))
     return found
@@ -89,9 +88,9 @@ def reconcile_profile_gateways(
     container_argv: Sequence[str] | None = None) -> list[ReconcileAction]:
     """Recreate s6 service registrations for every persistent profile.
 
-    Always registers a ``gateway-default`` slot for the root profile (the implicit profile at
-    the top of ``$HERMES_HOME``): ``hermes_cli.gateway`` maps an empty profile suffix to it,
-    so it is what ``hermes gateway start`` (no ``-p``) targets.
+    Always registers a ``gateway-default`` slot for the default profile (at
+    ``$HERMES_HOME/profiles/default``): ``hermes_cli.gateway`` maps an empty profile
+    suffix to it, so it is what ``hermes gateway start`` (no ``-p``) targets.
 
     Without it, bare ``hermes gateway start`` inside the container would land on ``s6-svc -u
     /run/service/gateway-default`` → uncaught ``CalledProcessError`` → traceback to the user (PR #30136
@@ -117,11 +116,12 @@ def reconcile_profile_gateways(
     # A legacy `gateway run` container with no state yet seeds `running` (pre-s6 behavior).
     legacy_default_state = _maybe_migrate_legacy_gateway_run_state(
         hermes_home, container_argv=container_argv, dry_run=dry_run)
-    default_prior_state = legacy_default_state or _read_desired_state(hermes_home)
-    # The root slot INHERITS every named slot's autostart intent, because it is the one process
+    default_home = hermes_home / "profiles" / "default"
+    default_prior_state = legacy_default_state or _read_desired_state(default_home)
+    # The default slot INHERITS every named slot's autostart intent, because it is the one process
     # that serves them. Without this an image only ever driven as `hermes -p coder gateway start`
-    # booted with ZERO gateways: it has no root state (or "stopped"), every named slot is now
-    # registered down unconditionally, and every action reported "registered" — a container that
+    # booted with ZERO gateways: it has no default state (or "stopped"), every named slot is now
+    # registered down unconditionally, and every action reported "registered" - a container that
     # looks healthy while nothing is listening.
     fold = fold_named_slot_intent(
         default_prior_state, ((name, prior) for name, _dir, prior in named if name not in standalone))
@@ -129,9 +129,9 @@ def reconcile_profile_gateways(
     if folded and default_prior_state not in _AUTOSTART_STATES:
         log.warning("%s", boot_notice(folded))
     if not dry_run:
-        _cleanup_stale_runtime_files(hermes_home)
+        _cleanup_stale_runtime_files(default_home)
         _register_service(scandir, "default", start=default_should_start)
-    actions.append(_slot_action("default", hermes_home, default_prior_state, default_should_start,
+    actions.append(_slot_action("default", default_home, default_prior_state, default_should_start,
                                 folded_into_root=bool(folded)))
 
     for name, entry, prior_state in named:
@@ -156,9 +156,9 @@ def boot_notice(folded: Sequence[str]) -> str:
 
 def _maybe_migrate_legacy_gateway_run_state(
     hermes_home: Path, *, container_argv: Sequence[str] | None, dry_run: bool) -> str | None:
-    """Seed root gateway_state for pre-s6 `gateway run` containers (the tini image let users run
+    """Seed default-profile gateway_state for pre-s6 `gateway run` containers (the tini image let users run
     the gateway as the container command; post-s6 it would register down and never start)."""
-    state_file = hermes_home / "gateway_state.json"
+    state_file = hermes_home / "profiles" / "default" / "gateway_state.json"
     if state_file.exists():
         return None
     if os.environ.get("HERMES_GATEWAY_NO_SUPERVISE", "").lower() in ("1", "true", "yes"):
@@ -168,6 +168,7 @@ def _maybe_migrate_legacy_gateway_run_state(
         return None
     if not dry_run:
         import time
+        state_file.parent.mkdir(parents=True, exist_ok=True)
         state_file.write_text(json.dumps({
             "gateway_state": "running",
             "desired_state": "running",

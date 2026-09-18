@@ -50,7 +50,8 @@ def _gateway_config(connected_values):
 
 @pytest.fixture
 def multiplex_homes(tmp_path, monkeypatch):
-    """A primary root whose config routes telegram→grant, plus the grant home.
+    """A primary default home (profiles/default) whose config routes telegram→grant,
+    plus the grant home.
 
     ``get_default_hermes_root`` is patched so the primary config, the profiles
     root, and ``get_profile_dir`` all resolve inside ``tmp_path``; the home
@@ -59,7 +60,9 @@ def multiplex_homes(tmp_path, monkeypatch):
     root = tmp_path / "root"
     grant_home = root / "profiles" / "grant"
     grant_home.mkdir(parents=True)
-    (root / "config.yaml").write_text(yaml.safe_dump(PRIMARY_YAML), encoding="utf-8")
+    primary_home = root / "profiles" / "default"
+    primary_home.mkdir(parents=True)
+    (primary_home / "config.yaml").write_text(yaml.safe_dump(PRIMARY_YAML), encoding="utf-8")
     monkeypatch.setattr(
         "hermes_constants.get_default_hermes_root", lambda: root
     )
@@ -89,8 +92,10 @@ class TestRoutedSatellitePreflight:
         root = tmp_path / "root"
         other_home = root / "profiles" / "other"
         other_home.mkdir(parents=True)
-        (root / "config.yaml").write_text(yaml.safe_dump(PRIMARY_YAML),
-                                          encoding="utf-8")
+        primary_home = root / "profiles" / "default"
+        primary_home.mkdir(parents=True)
+        (primary_home / "config.yaml").write_text(yaml.safe_dump(PRIMARY_YAML),
+                                                  encoding="utf-8")
         monkeypatch.setattr(
             "hermes_constants.get_default_hermes_root", lambda: root
         )
@@ -135,7 +140,9 @@ class TestRoutedSatellitePreflight:
         grant_home.mkdir(parents=True)
         cfg = yaml.safe_load(yaml.safe_dump(PRIMARY_YAML))
         cfg["gateway"]["profile_routes"][0]["enabled"] = False
-        (root / "config.yaml").write_text(yaml.safe_dump(cfg), encoding="utf-8")
+        primary_home = root / "profiles" / "default"
+        primary_home.mkdir(parents=True)
+        (primary_home / "config.yaml").write_text(yaml.safe_dump(cfg), encoding="utf-8")
         monkeypatch.setattr(
             "hermes_constants.get_default_hermes_root", lambda: root
         )

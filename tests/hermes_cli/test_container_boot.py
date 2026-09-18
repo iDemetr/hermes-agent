@@ -221,14 +221,12 @@ def test_register_service_overwrites_existing_slot(tmp_path: Path) -> None:
 # Default-profile slot — always registered (PR #30136 review item I1)
 # ---------------------------------------------------------------------------
 
-
-def test_profiles_default_subdir_is_skipped_with_warning(
+def test_profiles_default_subdir_is_the_default_slot(
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A user-created profiles/default/ collides with the reserved
-    root-profile slot — the named entry is skipped (with a warning)
-    so we don't double-register gateway-default."""
+    """profiles/default/ IS the default profile: the default slot reads its
+    prior state from there — no second slot, no collision warning."""
     import logging
     caplog.set_level(logging.WARNING)
     scandir = tmp_path / "run-service"; scandir.mkdir()
@@ -238,13 +236,11 @@ def test_profiles_default_subdir_is_skipped_with_warning(
         hermes_home=tmp_path, scandir=scandir, dry_run=False,
     )
 
-    # Only the root-profile default slot appears — not the colliding
-    # named profile.
+    # Exactly one default slot, started from the profile's own persisted state.
     default_actions = [a for a in actions if a.profile == "default"]
     assert len(default_actions) == 1
-    # And the warning surfaces so operators know the named profile
-    # was ignored.
-    assert any(
+    assert default_actions[0].prior_state == "running"
+    assert not any(
         "profiles/default/" in record.message for record in caplog.records
     )
 

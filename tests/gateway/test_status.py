@@ -1047,7 +1047,12 @@ class TestScopedLockOwnerLabel:
 
     def test_profile_label_for_root_home_is_default(self, monkeypatch):
         monkeypatch.setenv("HERMES_HOME", "/opt/data")
-        assert status._profile_label_for_home("/opt/data") == "default"
+        assert status._profile_label_for_home("/opt/data/profiles/default") == "default"
+
+    def test_profile_label_for_bare_root_is_none(self, monkeypatch):
+        """The bare root hosts no profile (default lives under profiles/)."""
+        monkeypatch.setenv("HERMES_HOME", "/opt/data")
+        assert status._profile_label_for_home("/opt/data") is None
 
     def test_profile_label_for_unknown_layout_is_none(self, monkeypatch):
         monkeypatch.delenv("HERMES_HOME", raising=False)

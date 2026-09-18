@@ -271,7 +271,8 @@ _PROFILE_LABEL_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 
 def _profile_label_for_home(home: Path | str) -> Optional[str]:
-    """Best-effort label: ``<root>/profiles/<name>`` -> name, root home -> "default", else None."""
+    """Best-effort label: ``<root>/profiles/<name>`` -> name (default included), else None
+    (the bare root no longer hosts a profile)."""
     try:
         canonical = _canonical_hermes_home(home)
     except Exception:
@@ -279,11 +280,9 @@ def _profile_label_for_home(home: Path | str) -> Optional[str]:
     if canonical.parent.name == "profiles" and _PROFILE_LABEL_RE.match(canonical.name):
         return canonical.name
     import hermes_constants
-    default_homes = (hermes_constants.get_default_hermes_root, _get_platform_default_hermes_home)
-    for default_home in default_homes:
-        with contextlib.suppress(Exception):
-            if _same_hermes_home(canonical, default_home()):
-                return "default"
+    with contextlib.suppress(Exception):
+        if _same_hermes_home(canonical, hermes_constants.get_default_profile_home()):
+            return "default"
     return None
 
 
@@ -779,7 +778,8 @@ def _record_looks_like_gateway(record: dict[str, Any]) -> bool:
 
 
 def _profile_name_for_home(profile_home: Path) -> Optional[str]:
-    """Profile id for ``<root>/profiles/<name>``; None for the root/default home (bare gateway)."""
+    """Profile id for ``<root>/profiles/<name>`` (default included); None for the bare
+    root or any other path (neither hosts a profile)."""
     return profile_home.name if profile_home.parent.name == "profiles" else None
 
 
@@ -826,7 +826,8 @@ def _command_line_belongs_to_profile(command: str, profile_home: Path) -> bool:
     """True when a gateway command line belongs to ``profile_home`` (mirrors
     ``hermes_cli.gateway._matches_current_profile``): a stale state file can record a PID recycled
     onto ANOTHER profile's live gateway. Named profiles carry ``-p``/``--profile <name>`` or
-    ``HERMES_HOME=`` on argv; the default gateway runs bare. Separators normalized."""
+    ``HERMES_HOME=`` on argv; the default gateway runs with ``-p default`` (or a pinned
+    ``HERMES_HOME``). Separators normalized."""
     command_lc = command.lower().replace("\\", "/")
     profile_name = _profile_name_for_home(profile_home)
     home_lc = str(profile_home).lower().replace("\\", "/").rstrip("/")
@@ -834,10 +835,17 @@ def _command_line_belongs_to_profile(command: str, profile_home: Path) -> bool:
         if profile_flag_value(command_lc) == profile_name.lower():
             return True
         return command_line_names_hermes_home(command_lc, home_lc)
-    # Default profile: accept unless argv names another profile (any spelling the CLI pre-parser
-    # accepts, ``--profile=ops`` included -- a substring test let that gateway pass as the default's)
-    # or a conflicting explicit HERMES_HOME= (its absence is not disqualifying -- HERMES_HOME usually
-    # arrives via the env).
+    if profile_name == "default":
+        # Explicit ``-p default`` pins it; without a flag the (env-provided) HERMES_HOME
+        # decides — only a conflicting explicit HERMES_HOME= disqualifies.
+        flag = profile_flag_value(command_lc)
+        if flag is not None:
+            return flag == "default"
+        return not hermes_home_assignments(command_lc) or command_line_names_hermes_home(command_lc, home_lc)
+    # Legacy bare-root home (no longer a profile): accept unless argv names another profile
+    # (any spelling the CLI pre-parser accepts, ``--profile=ops`` included — a substring test let
+    # that gateway pass as the default's) or a conflicting explicit HERMES_HOME= (its absence is
+    # not disqualifying — HERMES_HOME usually arrives via the env).
     if profile_flag_value(command_lc) is not None:
         return False
     return not hermes_home_assignments(command_lc) or command_line_names_hermes_home(command_lc, home_lc)
@@ -1440,7 +1448,7 @@ def multiplexer_liveness_for_profile(profile_dir: Path) -> Optional[tuple[int, d
     from gateway.host_topology import host_gateway_topology
     from hermes_cli.gateway import named_profile_served_by_running_multiplexer
     from hermes_cli.gateway_multiplex_served import live_default_gateway_pid
-    from hermes_constants import get_default_hermes_root
+    from hermes_constants import get_default_hermes_root, get_default_profile_home
     # The roster is matched by NAME, and the multiplexer only serves ``<default root>/profiles/<name>``:
     # a profile directory copied to another root (sandbox, restore-from-backup) keeps the name but is
     # not the home being served, so it must not borrow the multiplexer's PID.
@@ -1456,7 +1464,7 @@ def multiplexer_liveness_for_profile(profile_dir: Path) -> Optional[tuple[int, d
         return None
     if pid is None:
         return None
-    return pid, read_runtime_status(get_default_hermes_root() / "gateway_state.json") or {}
+    return pid, read_runtime_status(get_default_profile_home() / "gateway_state.json") or {}
 
 
 def shared_listener_mirror_platforms(runtime: Optional[dict[str, Any]], profile: str) -> dict[str, Any]:

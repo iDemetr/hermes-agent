@@ -58,9 +58,9 @@ _CLONE_ALL_STRIP: list[str] = [
 # npm packages, and the managed local-models trees — GGUF weights (tens of GB), the
 # llama.cpp runtime binaries and the managed Node install, all re-downloadable on demand
 # and resolved from the default root only. Named profiles never hold these at root, so the
-# gate avoids silently dropping user data from a named-profile source. Export uses a root
-# allow-list instead (``_DEFAULT_EXPORT_INCLUDE_ROOT``): an archive is a portable snapshot,
-# a clone must run. The runtime trio is ``LOCAL_RUNTIME_ROOT_DIRS``, shared with
+# gate avoids silently dropping user data from a named-profile source. Export uses the
+# profile's own credential filter instead (``_EXPORT_CREDENTIAL_FILES``): an archive is a
+# portable snapshot, a clone must run. The runtime trio is ``LOCAL_RUNTIME_ROOT_DIRS``, shared with
 # ``hermes_cli.backup._EXCLUDED_ROOT_DIRS`` so the two lists cannot drift.
 _CLONE_ALL_DEFAULT_EXCLUDE_ROOT: frozenset[str] =  frozenset({
     "hermes-agent",
@@ -148,13 +148,11 @@ def _clone_all_copytree_ignore(source_dir: Path):
     return _ignore
 
 
-# Directories/files to exclude when exporting the default (~/.hermes) profile.
-# The default profile contains infrastructure (repo checkout, worktrees, DBs,
-# caches, binaries) that named profiles don't have.  We exclude those so the
-# export is a portable, reasonable-size archive of actual profile data.
+# Directories/files to exclude when carrying the default profile's root-owned
+# infrastructure. The default profile contains infrastructure (repo checkout,
+# worktrees, DBs, caches, binaries) that named profiles don't have.
 # The ONE exclude-list authority for "infrastructure / runtime state that is
-# not profile data". The export path (``_default_export_ignore``) consumes it
-# directly; the distribution path (``profile_distribution.USER_OWNED_EXCLUDE``)
+# not profile data". The distribution path (``profile_distribution.USER_OWNED_EXCLUDE``)
 # layers its distribution-specific additions on top of it. Keep new root
 # artifacts here — not in a downstream copy.
 _DEFAULT_EXPORT_EXCLUDE_ROOT = DEFAULT_EXPORT_EXCLUDE_ROOT = frozenset({
@@ -183,27 +181,6 @@ _DEFAULT_EXPORT_EXCLUDE_ROOT = DEFAULT_EXPORT_EXCLUDE_ROOT = frozenset({
     "logs",                 # gateway logs
 }) | PM_RUNTIME_ROOT_DIRS
 
-# Allow-list for ``export_profile("default")``: when HERMES_HOME equals the
-# cwd (Docker/custom deployments), the default profile home is the working
-# directory and contains arbitrary user files that should NOT be bundled
-# into the export. The set below identifies the *known Hermes profile
-# artifacts* at the root of HERMES_HOME; everything else is excluded.
-# Sensitive runtime infrastructure (``state.db``, ``logs/``, ``auth.*``,
-# other profiles) is intentionally *not* in this list so the export stays
-# a portable, credential-free snapshot of the user-facing surface
-# (#58394). Add new artifacts here when introduced in ``hermes_constants``.
-_DEFAULT_EXPORT_INCLUDE_ROOT = frozenset({
-    # Configuration / persona
-    "config.yaml", "SOUL.md", "MEMORY.md", "USER.md", "todo.json",
-    "system_prompt.md", "AGENTS.md", "CLAUDE.md", ".cursorrules",
-    # Desktop appearance overlay (written/applied by the desktop app's export/import).
-    "desktop.json",
-    # User-facing skill, cron, and session artifacts
-    "skills", "cron", "scripts", "sessions",
-    # Plugin / memory surfaces (per-profile overrides live here)
-    "plugins", "memories", "knowledge", "preferences",
-})
-
 # Names that cannot be used as profile aliases
 _RESERVED_NAMES = frozenset({"hermes", "default", "test", "tmp", "root", "sudo"})
 
@@ -219,19 +196,28 @@ _HERMES_SUBCOMMANDS = frozenset({
 
 def _get_profiles_root() -> Path:
     """Named-profiles root, anchored to the hermes root (NOT the current HERMES_HOME, which
-    may itself be a profile) so ``coder profile list`` sees all profiles."""
-    return _get_default_hermes_home() / "profiles"
+    may itself be a profile, and NOT the default profile home) so ``coder profile list``
+    sees all profiles."""
+    from hermes_constants import get_default_hermes_root
+    return get_default_hermes_root() / "profiles"
 
 
 def _get_default_hermes_home() -> Path:
-    """Default (pre-profile) HERMES_HOME: ``~/.hermes``, or HERMES_HOME itself in
-    Docker/custom deployments (e.g. ``/opt/data``)."""
-    from hermes_constants import get_default_hermes_root
-    return get_default_hermes_root()
+    """Home of the built-in ``default`` profile: ``<root>/profiles/default``.
+
+    Named like the pre-profile ``~/.hermes`` home on purpose: this is the seam every
+    profile-data reader goes through, so the default profile moves with one change.
+    Machine-level files that must stay at the root (``active_profile``,
+    ``profile-exports/``) anchor to ``get_default_hermes_root()`` directly.
+    """
+    from hermes_constants import get_default_profile_home
+    return get_default_profile_home()
 
 
 def _get_active_profile_path() -> Path:
-    return _get_default_hermes_home() / "active_profile"
+    # Sticky machine index — stays at the root, never inside profiles/default/.
+    from hermes_constants import get_default_hermes_root
+    return get_default_hermes_root() / "active_profile"
 
 
 def _get_wrapper_dir() -> Path:
@@ -1311,7 +1297,7 @@ def create_profile(
         raise ValueError("--clone-channels only applies to a clone (--clone, --clone-from or --clone-all).")
     canon = _canon_valid(name)
     if canon == "default":
-        raise ValueError("Cannot create a profile named 'default' — it is the built-in profile (~/.hermes).")
+        raise ValueError("Cannot create a profile named 'default' — it is the built-in profile (<root>/profiles/default).")
     profile_dir = get_profile_dir(canon)
     if profile_dir.exists() and not named_profile_has_identity(profile_dir):
         if named_profile_is_deleted(profile_dir):
@@ -1730,7 +1716,7 @@ def delete_profile(name: str, yes: bool = False) -> Path:
     to prevent auto-restart, gateway stopped if running)."""
     canon = normalize_profile_name(name)
     if canon == "default":
-        raise ValueError("Cannot delete the default profile (~/.hermes).\nTo remove everything, use: hermes uninstall")
+        raise ValueError("Cannot delete the default profile (<root>/profiles/default).\nTo remove everything, use: hermes uninstall")
     canon, profile_dir = _existing_profile_dir(canon)
     gw_running = _check_gateway_running(profile_dir)
     wrapper_path = _get_wrapper_dir() / canon
@@ -2000,8 +1986,9 @@ def _retarget_active_profile(old: str, new: str, message: str) -> None:
 
 
 def get_active_profile_name() -> str:
-    """Profile name inferred from HERMES_HOME: ``"default"`` when unset or ``~/.hermes``, the
-    name under ``~/.hermes/profiles/<name>``, ``"custom"`` for any other path."""
+    """Profile name inferred from HERMES_HOME: ``"default"`` for ``<root>/profiles/default``,
+    the name under ``<root>/profiles/<name>``, ``"custom"`` for any other path (including
+    the bare root, which no longer hosts a profile)."""
     from hermes_constants import get_hermes_home
     resolved = get_hermes_home().resolve()
     if resolved == _get_default_hermes_home().resolve():
@@ -2053,7 +2040,8 @@ def _inside_git_checkout(path: Path) -> bool:
 def _profile_export_directory() -> Path:
     """Choose an export directory that cannot become source-tree input."""
     import tempfile
-    export_dir = _get_default_hermes_home() / "profile-exports"
+    from hermes_constants import get_default_hermes_root
+    export_dir = get_default_hermes_root() / "profile-exports"
     if not _inside_git_checkout(export_dir):
         return export_dir
 
@@ -2100,32 +2088,11 @@ def get_profile_export_path(name: str, *, timestamp: Optional[str] = None) -> Pa
     return export_dir / f"{canon}-{stamp}.tar.gz"
 
 
-def _default_export_ignore(root_dir: Path):
-    """copytree ignore for the default-profile export: root-level allow-list
-    (``_DEFAULT_EXPORT_INCLUDE_ROOT``) plus universal exclusions. Surviving text files are
-    then force-redacted by :func:`_scrub_export_secrets`.
-
-    * **Root-level allow-list** — only entries whose name appears in ``_DEFAULT_EXPORT_INCLUDE_ROOT``
-    survive. Everything else (such as an unrelated ``x11-dev/`` directory in a Docker deployment where
-    HERMES_HOME equals the cwd) is excluded. Blacklisting was tried first and proved unable to anticipate
-    every non-Hermes file the user may have lying alongside HERMES_HOME (#58394). * **Universal exclusions
-    at any depth** — ``__pycache__``, sockets and other special files, temp files
-    (:func:`_non_exportable_entries`); plus npm lockfiles, which may appear at the root.
-    """
-
-    def _ignore(directory: str, contents: list) -> set:
-        # Universal exclusions (any depth) plus npm lockfiles that can appear at root.
-        ignored = _non_exportable_entries(directory, contents)
-        ignored.update({"package.json", "package-lock.json"} & set(contents))
-        if Path(directory) == root_dir:
-            ignored.update(entry for entry in contents if entry not in _DEFAULT_EXPORT_INCLUDE_ROOT)
-        return ignored
-
-    return _ignore
-
-
-# Credential files dropped from named-profile exports. ``bot-desktop`` is the screen's runtime state:
-# its persistent Chromium profile (Cookies, Login Data — the bot's live web sessions), Xauthority, sockets.
+# Credential files dropped from profile exports (every profile, default included:
+# the default profile is an isolated ``profiles/default/`` dir now, so the old
+# root-level allow-list for Docker-style ``HERMES_HOME == cwd`` checkouts is retired).
+# ``bot-desktop`` is the screen's runtime state: its persistent Chromium profile
+# (Cookies, Login Data — the bot's live web sessions), Xauthority, sockets.
 _EXPORT_CREDENTIAL_FILES = frozenset({"auth.json", ".env", "bot-desktop"})
 
 # Text/config suffixes secret-scrubbed on export; binary DBs, images etc. are left alone.
@@ -2180,9 +2147,9 @@ def export_profile(name: str, output_path: str, extra_files: Optional[Dict[str, 
     # Archive base name without extension (.tar.gz appended by the writer).
     base = str(Path(output_path)).removesuffix(".tar.gz").removesuffix(".tgz")
 
-    # The default profile IS ~/.hermes (dir name ".hermes"), so both paths stage a filtered
-    # copy under a temp dir named after the canonical id: root allow-list for default,
-    # credential exclusion for named profiles.
+    # Every profile (default included) stages a filtered copy under a temp dir named
+    # after the canonical id: universal exclusions plus credential files, then a
+    # force-redact pass over staged text.
     def _ignore_credentials(directory: str, contents: list) -> set:
         ignored = _non_exportable_entries(directory, contents)
         ignored.update(_EXPORT_CREDENTIAL_FILES & set(contents))
@@ -2190,7 +2157,7 @@ def export_profile(name: str, output_path: str, extra_files: Optional[Dict[str, 
             ignored |= PM_RUNTIME_ROOT_DIRS & set(contents)
         return ignored
 
-    ignore = _default_export_ignore(profile_dir) if canon == "default" else _ignore_credentials
+    ignore = _ignore_credentials
     with tempfile.TemporaryDirectory() as tmpdir:
         staged = Path(tmpdir) / canon
         shutil.copytree(profile_dir, staged, symlinks=True, ignore=ignore)
@@ -2220,11 +2187,11 @@ def import_profile(archive_path: str, name: Optional[str] = None) -> Path:
         raise ValueError("Profile archive must contain exactly one top-level directory.")
 
     # Default-profile archives have "default/" at top level; importing as "default" would
-    # target ~/.hermes itself.
+    # target the built-in profile home (``<root>/profiles/default``).
     canon = _canon_valid(inferred_name)
     if canon == "default":
         raise ValueError(
-            "Cannot import as 'default' — that is the built-in root profile (~/.hermes). "
+            "Cannot import as 'default' — that is the built-in profile (<root>/profiles/default). "
             "Specify a different name: hermes profile import <archive> --name <name>"
         )
     profile_dir = get_profile_dir(canon)
@@ -2321,8 +2288,8 @@ def _record_profile_rename(new_dir: Path, old_canon: str) -> None:
 
 def rename_profile(old_name: str, new_name: str) -> Path:
     """Rename a profile: directory, wrapper script, service, active_profile. The default
-    profile's home IS the installation root, so "renaming" it sets a presentation-only
-    ``display_name`` instead — the canonical id stays ``default``."""
+    profile's canonical id stays ``default`` — "renaming" it sets a presentation-only
+    ``display_name`` instead."""
     old_canon = _canon_valid(old_name)
     if old_canon == "default":
         if not (new_name or "").strip():
@@ -2446,9 +2413,13 @@ def resolve_profile_env(profile_name: str) -> str:
     (junction-transparent); only the spelling is preserved.
     """
     canon = _canon_valid(profile_name)
-    root = profile_root_for_env_home(os.environ.get("HERMES_HOME", ""), _get_default_hermes_home())
+    from hermes_constants import get_default_hermes_root
+    root = profile_root_for_env_home(os.environ.get("HERMES_HOME", ""), get_default_hermes_root())
     if canon == "default":
-        return str(root)
+        # The default profile is a real directory under profiles/ now; like named
+        # profiles it is resolved permissively (fresh installs bootstrap it on first
+        # use via ensure_hermes_home).
+        return str(root / "profiles" / canon)
     profile_dir = root / "profiles" / canon
     if not named_profile_is_live(profile_dir):
         raise _missing_profile_error(canon)

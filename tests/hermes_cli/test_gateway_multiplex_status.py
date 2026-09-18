@@ -27,14 +27,16 @@ def _fake_multiplexer(monkeypatch, tmp_path, *, multiplex: bool, pid_file: bool 
     (tmp_path / "profiles" / "beta").mkdir(parents=True)
     # A profile dir needs an identity marker to be listed/served (bare dirs are side-effect shells).
     (tmp_path / "profiles" / "beta" / "config.yaml").write_text("{}\n")
-    (tmp_path / "config.yaml").write_text(
+    default_home = tmp_path / "profiles" / "default"
+    default_home.mkdir(parents=True)
+    (default_home / "config.yaml").write_text(
         f"gateway:\n  multiplex_profiles: {'true' if multiplex else 'false'}\n"
     )
     if pid_file:
-        (tmp_path / "gateway.pid").write_text(str(os.getpid()))
-    (tmp_path / "gateway_state.json").write_text(json.dumps({
+        (default_home / "gateway.pid").write_text(str(os.getpid()))
+    (default_home / "gateway_state.json").write_text(json.dumps({
         "pid": os.getpid(), "kind": "hermes-gateway", "gateway_state": "running",
-        "start_time": status._get_process_start_time(os.getpid()), "hermes_home": str(tmp_path),
+        "start_time": status._get_process_start_time(os.getpid()), "hermes_home": str(default_home),
     }))
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "profiles" / "beta"))
     monkeypatch.setattr(hermes_constants, "_default_hermes_root_memo", None)

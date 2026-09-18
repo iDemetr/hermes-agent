@@ -97,7 +97,7 @@ def _warn_profile_fallback_once() -> None:
         # configured) and root-logger propagation would double-emit.
         msg = (
             f"[HERMES_HOME fallback] HERMES_HOME is unset but active "
-            f"profile is {active!r}. Falling back to {fallback_home}, which "
+            f"profile is {active!r}. Falling back to {fallback_home / 'profiles' / 'default'}, which "
             f"is the DEFAULT profile — not {active!r}. Any data this "
             f"process writes will land in the wrong profile. The "
             f"subprocess spawner should pass HERMES_HOME explicitly "
@@ -164,9 +164,12 @@ def get_process_hermes_home() -> Path:
     request is scoped to another profile (e.g. embedded ``/chat`` under ``--open-profile``). Follows
     ``HERMES_HOME`` live on purpose: routed-profile DECISIONS compare against
     :func:`get_routing_process_hermes_home` instead (#119242).
+
+    The unset fallback is the ``default`` profile's home (``<root>/profiles/default``):
+    the root itself only holds shared infrastructure, never profile data.
     """
     val = os.environ.get("HERMES_HOME", "").strip()
-    return _expand_hermes_home(val) if val else _get_platform_default_hermes_home()
+    return _expand_hermes_home(val) if val else _get_platform_default_hermes_home() / "profiles" / "default"
 
 
 # Host-pinned identity of the profile this process serves as its own (None: follow HERMES_HOME).
@@ -233,6 +236,16 @@ def get_default_hermes_root(*, home: str | Path | None = None) -> Path:
     return result
 
 
+def get_default_profile_home() -> Path:
+    """Home dir of the built-in ``default`` profile: ``<root>/profiles/default``.
+
+    The default profile lives alongside the named profiles under ``profiles/``; the
+    root itself (``get_default_hermes_root()``) only holds shared infrastructure
+    (``profiles/``, ``active_profile``, ``kanban.db``, ``shared/``, managed runtimes).
+    """
+    return get_default_hermes_root() / "profiles" / "default"
+
+
 # Tombstone lives beside the profile dir (not inside) so a stale mkdir or rmtree cannot erase it.
 _DELETED_PROFILES_DIR = ".deleted"
 # Files marking a real Hermes home; arbitrary dirs with a ``profiles`` segment lack them.
@@ -280,16 +293,16 @@ def named_profile_home(path: str | Path) -> Path | None:
 def profile_name_for_home(path: str | Path | None) -> str | None:
     """Return the canonical profile id owning *path*, or ``None`` when it is not a profile home.
 
-    The default home is the Hermes root itself, so its basename is an installation detail (``.hermes``
-    on POSIX and commonly ``hermes`` on Windows), not the profile id ``default``.
+    The default profile lives at ``<root>/profiles/default`` (id ``default``); the root
+    itself only holds shared infrastructure and owns no profile id.
     """
     if path is None or not str(path).strip():
         return None
     current = Path(path).expanduser()
     try:
-        default_root = get_default_hermes_root()
+        default_profile = get_default_profile_home()
         for candidate in (current, current.resolve(strict=False)):
-            if candidate == default_root or candidate == default_root.resolve(strict=False):
+            if candidate == default_profile or candidate == default_profile.resolve(strict=False):
                 return "default"
             named = named_profile_home(candidate)
             if named is not None:
@@ -368,9 +381,14 @@ def clear_named_profile_deleted(profile_home: str | Path) -> None:
 
 
 def assert_named_profile_home_live(path: str | Path) -> None:
-    """Refuse missing or tombstoned named profile homes."""
+    """Refuse missing or tombstoned named profile homes.
+
+    The ``default`` profile is exempt: it is bootstrapped on first use (never created
+    explicitly) and can never be deleted, so no tombstone for it may exist.
+    """
     home = named_profile_home(path)
-    if home is not None and (named_profile_is_deleted(home) or not home.exists()):
+    if home is not None and home.name != "default" \
+            and (named_profile_is_deleted(home) or not home.exists()):
         raise FileNotFoundError(
             f"Named profile home does not exist: {home}. "
             "Create the profile explicitly before using it."

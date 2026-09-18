@@ -260,12 +260,13 @@ class TestResolveConfigPath:
 
     def test_falls_back_to_default_profile_when_no_local(self, tmp_path, monkeypatch):
         # Profile mode: HERMES_HOME points at ~/.hermes/profiles/<name>, so
-        # _get_default_hermes_home() must resolve back to ~/.hermes — that's
+        # _get_default_hermes_home() must resolve back to ~/.hermes/profiles/default — that's
         # the bug the HOME-anchored helper fixes (vs. blindly using Path.home()).
         fake_home = tmp_path / "fakehome"
         fake_home.mkdir()
-        default_home = fake_home / ".hermes"
-        profile_home = default_home / "profiles" / "work"
+        default_home = fake_home / ".hermes" / "profiles" / "default"
+        default_home.mkdir(parents=True)
+        profile_home = fake_home / ".hermes" / "profiles" / "work"
         profile_home.mkdir(parents=True)
         default_cfg = default_home / "honcho.json"
         default_cfg.write_text('{"apiKey": "default-key"}')
