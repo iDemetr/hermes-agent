@@ -133,6 +133,49 @@ class TestGetProcessHermesHome:
                 assert get_process_hermes_home() == process_home
             finally:
                 reset_hermes_home_override(token)
+    def test_bare_root_of_migrated_install_resolves_to_default_profile(self, tmp_path, monkeypatch):
+        """A pinned HERMES_HOME at a bare root is the PRE-refactor spelling; when that root is a
+        migrated one (clean, with a live profiles/default) the process runs the DEFAULT profile."""
+        root = tmp_path / "hermes"
+        default_home = root / "profiles" / "default"
+        default_home.mkdir(parents=True)
+        (default_home / "config.yaml").write_text("model:\n  provider: none\n", encoding="utf-8")
+        (default_home / "SOUL.md").write_text("# default\n", encoding="utf-8")
+        monkeypatch.setenv("HERMES_HOME", str(root))
+
+        assert get_process_hermes_home() == default_home
+
+    def test_bare_root_without_default_returns_verbatim(self, tmp_path, monkeypatch):
+        """An unmigrated root (no profiles/default) keeps the legacy single-home behavior."""
+        root = tmp_path / "hermes"
+        root.mkdir(parents=True)
+        (root / "config.yaml").write_text("model:\n  provider: none\n", encoding="utf-8")
+        monkeypatch.setenv("HERMES_HOME", str(root))
+
+        assert get_process_hermes_home() == root
+
+    def test_bare_root_with_own_identity_returns_verbatim(self, tmp_path, monkeypatch):
+        """A root carrying its own profile identity is a real home in its own right (a custom
+        monolith, or a pre-migration install), never silently redirected to profiles/default."""
+        root = tmp_path / "hermes"
+        root.mkdir(parents=True)
+        (root / "config.yaml").write_text("model:\n  provider: none\n", encoding="utf-8")
+        (root / "SOUL.md").write_text("# monolith\n", encoding="utf-8")
+        default_home = root / "profiles" / "default"
+        default_home.mkdir(parents=True)
+        (default_home / "config.yaml").write_text("model:\n  provider: none\n", encoding="utf-8")
+        monkeypatch.setenv("HERMES_HOME", str(root))
+
+        assert get_process_hermes_home() == root
+
+    def test_named_profile_home_returns_verbatim(self, tmp_path, monkeypatch):
+        root = tmp_path / "hermes"
+        named = root / "profiles" / "coder"
+        named.mkdir(parents=True)
+        monkeypatch.setenv("HERMES_HOME", str(named))
+
+        assert get_process_hermes_home() == named
+
 
 
 

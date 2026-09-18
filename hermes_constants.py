@@ -165,11 +165,26 @@ def get_process_hermes_home() -> Path:
     ``HERMES_HOME`` live on purpose: routed-profile DECISIONS compare against
     :func:`get_routing_process_hermes_home` instead (#119242).
 
+    A pinned ``HERMES_HOME`` pointing at a BARE root (immediate parent not ``profiles``) is the
+    PRE-refactor default-profile spelling (services, scheduled tasks and shells pinned
+    ``HERMES_HOME=<root>``). When that root is a migrated one (clean of its own profile identity)
+    hosting a live ``profiles/default``, the process is running the DEFAULT profile -- resolve it to
+    ``<root>/profiles/default`` so profile data (config.yaml, SOUL.md, sessions, cron, logs) never
+    re-puddles into the root, resurrecting the pre-move monolith. Named-profile pins, unmigrated
+    roots and roots carrying their own identity are returned verbatim.
+
     The unset fallback is the ``default`` profile's home (``<root>/profiles/default``):
     the root itself only holds shared infrastructure, never profile data.
     """
     val = os.environ.get("HERMES_HOME", "").strip()
-    return _expand_hermes_home(val) if val else _get_platform_default_hermes_home() / "profiles" / "default"
+    if not val:
+        return _get_platform_default_hermes_home() / "profiles" / "default"
+    env_home = _expand_hermes_home(val)
+    if (env_home.parent.name != "profiles"
+            and not named_profile_has_identity(env_home)
+            and named_profile_is_live(env_home / "profiles" / "default")):
+        return env_home / "profiles" / "default"
+    return env_home
 
 
 # Host-pinned identity of the profile this process serves as its own (None: follow HERMES_HOME).

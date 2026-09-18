@@ -40,6 +40,9 @@ log = logging.getLogger(__name__)
 _TRANSIENT_RUNNING_STATES = frozenset({"draining", "degraded"})
 # Container-namespaced state is garbage post-restart (an equal PID is a different process).
 _STALE_RUNTIME_FILES = ("gateway.pid", "processes.json")
+# Default-profile identity markers (mirrors ``hermes_constants.named_profile_has_identity``;
+# duplicated here — this module must not import the constants at load time).
+_IDENTITY_MARKERS = ("config.yaml", ".env", "SOUL.md", "profile.yaml", "auth.json", "state.db")
 
 ReconcileActionLabel = Literal["started", "registered", "skipped"]
 
@@ -83,6 +86,24 @@ def _named_profile_dirs(hermes_home: Path) -> list[tuple[str, Path]]:
     return found
 
 
+def _has_identity(directory: Path) -> bool:
+    """True when *directory* carries any default-profile identity marker."""
+    return any((directory / marker).is_file() or (directory / marker).is_symlink()
+               for marker in _IDENTITY_MARKERS)
+
+
+def _root_looks_legacy_unmigrated(hermes_home: Path) -> bool:
+    """True when the volume still holds the PRE-refactor layout: default-profile identity
+    markers AT the root and no live default profile under ``profiles/default``.
+
+    Boot must not spin up a gateway against an empty ``profiles/default`` on such a volume
+    (the user's real config/state sit orphaned at the root) — refusing is louder than
+    silently minting a fresh default profile."""
+    if _has_identity(hermes_home / "profiles" / "default"):
+        return False
+    return _has_identity(hermes_home) or (hermes_home / "gateway_state.json").exists()
+
+
 def reconcile_profile_gateways(
     *, hermes_home: Path, scandir: Path, dry_run: bool = False,
     container_argv: Sequence[str] | None = None) -> list[ReconcileAction]:
@@ -113,26 +134,47 @@ def reconcile_profile_gateways(
     from hermes_cli.profiles import profile_is_standalone
     standalone = {name for name, entry, _prior in named if profile_is_standalone(entry)}
 
-    # A legacy `gateway run` container with no state yet seeds `running` (pre-s6 behavior).
-    legacy_default_state = _maybe_migrate_legacy_gateway_run_state(
-        hermes_home, container_argv=container_argv, dry_run=dry_run)
+    # THE PRE-REFACTOR LAYOUT (fail closed): images above the refactor run the default profile
+    # from ``$HERMES_HOME/profiles/default``. A volume that predates it keeps the default profile
+    # data AT the root (config.yaml/state.db/.env right next to ``profiles/``). Boot must not
+    # start a gateway against an empty ``profiles/default`` while the real data sits orphaned at
+    # the root — that would silently mint a fresh default profile. Require the one-time migration
+    # instead; the slot stays unregistered until it has run (named profiles below keep booting).
+    unmigrated_root = _root_looks_legacy_unmigrated(hermes_home)
+    legacy_default_state: str | None = None
+    if unmigrated_root:
+        log.error(
+            "HERMES_HOME %r still holds the pre-refactor layout (default profile at the root, "
+            "`profiles/default` absent) — refusing to boot a gateway against an empty default "
+            "profile. Run `python scripts/migrate_default_profile.py --apply` on this volume "
+            "once, then restart the container.", hermes_home)
+    else:
+        # A legacy `gateway run` container with no state yet seeds `running` (pre-s6 behavior).
+        legacy_default_state = _maybe_migrate_legacy_gateway_run_state(
+            hermes_home, container_argv=container_argv, dry_run=dry_run)
     default_home = hermes_home / "profiles" / "default"
-    default_prior_state = legacy_default_state or _read_desired_state(default_home)
-    # The default slot INHERITS every named slot's autostart intent, because it is the one process
-    # that serves them. Without this an image only ever driven as `hermes -p coder gateway start`
-    # booted with ZERO gateways: it has no default state (or "stopped"), every named slot is now
-    # registered down unconditionally, and every action reported "registered" - a container that
-    # looks healthy while nothing is listening.
-    fold = fold_named_slot_intent(
-        default_prior_state, ((name, prior) for name, _dir, prior in named if name not in standalone))
-    folded, default_should_start = list(fold.folded), fold.root_should_start
-    if folded and default_prior_state not in _AUTOSTART_STATES:
-        log.warning("%s", boot_notice(folded))
-    if not dry_run:
-        _cleanup_stale_runtime_files(default_home)
-        _register_service(scandir, "default", start=default_should_start)
-    actions.append(_slot_action("default", default_home, default_prior_state, default_should_start,
-                                folded_into_root=bool(folded)))
+    folded: list = []
+    if unmigrated_root:
+        actions.append(ReconcileAction(
+            profile="default", prior_state=None, action="skipped",
+            prior_exit="migration-required"))
+    else:
+        default_prior_state = legacy_default_state or _read_desired_state(default_home)
+        # The default slot INHERITS every named slot's autostart intent, because it is the one process
+        # that serves them. Without this an image only ever driven as `hermes -p coder gateway start`
+        # booted with ZERO gateways: it has no default state (or "stopped"), every named slot is now
+        # registered down unconditionally, and every action reported "registered" - a container that
+        # looks healthy while nothing is listening.
+        fold = fold_named_slot_intent(
+            default_prior_state, ((name, prior) for name, _dir, prior in named if name not in standalone))
+        folded, default_should_start = list(fold.folded), fold.root_should_start
+        if folded and default_prior_state not in _AUTOSTART_STATES:
+            log.warning("%s", boot_notice(folded))
+        if not dry_run:
+            _cleanup_stale_runtime_files(default_home)
+            _register_service(scandir, "default", start=default_should_start)
+        actions.append(_slot_action("default", default_home, default_prior_state, default_should_start,
+                                    folded_into_root=bool(folded)))
 
     for name, entry, prior_state in named:
         # Registered down unless standalone: any other started named slot IS a second gateway on this host.
@@ -157,7 +199,12 @@ def boot_notice(folded: Sequence[str]) -> str:
 def _maybe_migrate_legacy_gateway_run_state(
     hermes_home: Path, *, container_argv: Sequence[str] | None, dry_run: bool) -> str | None:
     """Seed default-profile gateway_state for pre-s6 `gateway run` containers (the tini image let users run
-    the gateway as the container command; post-s6 it would register down and never start)."""
+    the gateway as the container command; post-s6 it would register down and never start).
+
+    Runs only for an explicit legacy ``gateway run`` container command with no fresh default-profile
+    state. When a legacy ROOT-level ``gateway_state.json`` stamp survives, its persisted
+    desired_state is carried over (an operator stop stays a stop) rather than forcing ``running``.
+    """
     state_file = hermes_home / "profiles" / "default" / "gateway_state.json"
     if state_file.exists():
         return None
@@ -166,16 +213,20 @@ def _maybe_migrate_legacy_gateway_run_state(
     argv = tuple(container_argv) if container_argv is not None else _read_container_argv()
     if not _is_legacy_gateway_run_request(argv):
         return None
+    # Carry over a still-persisted legacy root state (pre-refactor layout) when present. The
+    # caller's un-migrated guard already refuses volumes where the default profile IS the root, so
+    # this covers a migrated volume with a stray root stamp. Missing/unparseable → pre-s6 default.
+    target_state = _read_desired_state(hermes_home) or "running"
     if not dry_run:
         import time
         state_file.parent.mkdir(parents=True, exist_ok=True)
         state_file.write_text(json.dumps({
-            "gateway_state": "running",
-            "desired_state": "running",
+            "gateway_state": target_state,
+            "desired_state": target_state,
             "timestamp": int(time.time()),
             "migrated_from": "legacy-container-cmd",
         }) + "\n", encoding="utf-8")
-    return "running"
+    return target_state
 
 
 def _cmdline_argv(cmdline: Path) -> tuple[str, ...]:

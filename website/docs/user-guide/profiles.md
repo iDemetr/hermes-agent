@@ -427,9 +427,18 @@ the actual account home when `home_mode: profile` is active.
 
 The default profile lives at `~/.hermes/profiles/default`, alongside the named
 profiles — the `~/.hermes` root itself holds only shared infrastructure
-(`profiles/`, `active_profile`, `kanban.db`, `shared/`, managed runtimes).
-Existing installs are moved there automatically (one-time, with a backup); see
-`scripts/migrate_default_profile.py`.
+(`profiles/`, `active_profile`, `kanban.db`, `shared/`, `profile-exports/`, managed
+runtimes).
+
+Existing installs (the pre-refactor layout, where the default profile **was** the root)
+are moved with the one-time migration script — dry-run first, then apply; it backs up
+everything moved to a tarball next to the root, writes a marker for `--rollback`, and
+leaves shared stores at the root:
+
+```bash
+python scripts/migrate_default_profile.py            # dry run
+python scripts/migrate_default_profile.py --apply    # backup + move + verify
+```
 
 ## Sharing a profile
 

@@ -351,14 +351,16 @@ def get_profile_dir(name: str) -> Path:
 
 
 def profile_exists(name: str) -> bool:
-    """Check whether a live (non-tombstoned) profile directory exists."""
+    """Check whether a live (non-tombstoned) profile directory exists.
+
+    The built-in ``default`` profile is no exception: since the default moved into
+    ``profiles/default/`` it is a real directory, so it must carry identity there and be
+    non-tombstoned like any named profile."""
     try:
         canon = normalize_profile_name(name)
         profile_dir = get_profile_dir(canon)
     except ValueError:
         return False
-    if canon == "default":
-        return True
     return named_profile_is_live(profile_dir)
 
 

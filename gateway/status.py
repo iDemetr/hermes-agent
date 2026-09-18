@@ -837,11 +837,19 @@ def _command_line_belongs_to_profile(command: str, profile_home: Path) -> bool:
         return command_line_names_hermes_home(command_lc, home_lc)
     if profile_name == "default":
         # Explicit ``-p default`` pins it; without a flag the (env-provided) HERMES_HOME
-        # decides — only a conflicting explicit HERMES_HOME= disqualifies.
+        # decides -- only a conflicting explicit HERMES_HOME= disqualifies. The PRE-migration
+        # spelling ``HERMES_HOME=<root>`` (the default profile lived AT the root) still names
+        # this profile: a supervisor pinned that value pre-move, and the legacy bare-root
+        # branch below is deliberately lenient the same way.
         flag = profile_flag_value(command_lc)
         if flag is not None:
             return flag == "default"
-        return not hermes_home_assignments(command_lc) or command_line_names_hermes_home(command_lc, home_lc)
+        assignments = hermes_home_assignments(command_lc)
+        root_lc = (str(profile_home.parent.parent).lower().replace("\\", "/").rstrip("/")
+                   if profile_home.name == "default" else "")
+        return (not assignments
+                or home_lc in assignments
+                or bool(root_lc) and root_lc in assignments)
     # Legacy bare-root home (no longer a profile): accept unless argv names another profile
     # (any spelling the CLI pre-parser accepts, ``--profile=ops`` included — a substring test let
     # that gateway pass as the default's) or a conflicting explicit HERMES_HOME= (its absence is

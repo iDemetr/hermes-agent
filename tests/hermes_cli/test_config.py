@@ -39,7 +39,19 @@ class TestGetHermesHome:
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("HERMES_HOME", None)
             home = get_hermes_home()
-            assert home == _get_platform_default_hermes_home()
+            if sys.platform == "win32":
+                # Windows root is %LOCALAPPDATA%\hermes — see
+                # hermes_constants._get_platform_default_hermes_home; the default
+                # profile lives under its profiles/default.
+                local_appdata = os.environ.get("LOCALAPPDATA", "").strip()
+                base = (
+                    Path(local_appdata)
+                    if local_appdata
+                    else Path.home() / "AppData" / "Local"
+                )
+                assert home == base / "hermes" / "profiles" / "default"
+            else:
+                assert home == Path.home() / ".hermes" / "profiles" / "default"
 
 
 class TestEnsureHermesHome:
@@ -50,6 +62,22 @@ class TestEnsureHermesHome:
             soul_path = tmp_path / "SOUL.md"
             assert soul_path.exists()
             assert soul_path.read_text(encoding="utf-8").strip() != ""
+
+    def test_migrated_root_seeds_soul_md_in_default_profile_not_root(self, tmp_path):
+        """A bare-root HERMES_HOME over a migrated install (live profiles/default, clean root)
+        must seed the default-profile skeleton into profiles/default — never re-puddle profile
+        data (SOUL.md included) into the root."""
+        root = tmp_path / "hermes"
+        default_home = root / "profiles" / "default"
+        default_home.mkdir(parents=True)
+        (default_home / "config.yaml").write_text("model: {default: x}\n", encoding="utf-8")
+
+        with patch.dict(os.environ, {"HERMES_HOME": str(root)}):
+            ensure_hermes_home()
+            assert not (root / "SOUL.md").exists()
+            assert not (root / "sessions").exists()
+            assert (default_home / "SOUL.md").exists()
+            assert (default_home / "sessions").is_dir()
 
 
     def test_upgrades_legacy_template_soul_md(self, tmp_path):

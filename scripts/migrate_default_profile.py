@@ -8,7 +8,7 @@ Legacy layout: the default profile IS the Hermes root (``HERMES_HOME`` holds
 Target layout: the default profile lives at ``<root>/profiles/default/`` next to the
 named profiles; the root keeps only shared infrastructure (``profiles/``,
 ``active_profile``, ``kanban.db``/``kanban/``, ``shared/``, ``shared-state.db``,
-managed ``bin/``/``node/``/``models/``/``runtimes/``).
+``profile-exports/``, managed ``bin/``/``node/``/``models/``/``runtimes/``).
 
 Stdlib-only, Windows + POSIX. Idempotent and re-runnable: entries already moved are
 skipped, directory pairs are merged without overwriting, file conflicts abort
@@ -45,9 +45,12 @@ IDENTITY_MARKERS = ("config.yaml", ".env", "SOUL.md", "profile.yaml", "auth.json
 # Profile-owned entries moved from the root into ``profiles/default/``.
 # Everything NOT listed here stays at the root (fail closed): shared stores
 # (``kanban.db``, ``kanban/``, ``shared/``, ``shared-state.db``), the profile
-# registry (``profiles/``, ``active_profile``), managed runtimes (``bin/``,
-# ``node/``, ``models/``, ``runtimes/``, ``node_modules/``, ``hermes-agent/``,
-# ``.worktrees/``), fleet launchers (``gateway-service/``) and machine stamps.
+# registry (``profiles/``, ``active_profile``), machine-level exports
+# (``profile-exports/`` -- `hermes_cli.profiles._profile_export_directory` anchors
+# them to the root, so moving them would orphan every existing archive), managed
+# runtimes (``bin/``, ``node/``, ``models/``, ``runtimes/``, ``node_modules/``,
+# ``hermes-agent/``, ``.worktrees/``), fleet launchers (``gateway-service/``) and
+# machine stamps.
 MOVE_DIRS = frozenset({
     "memories", "sessions", "skills", "skins", "knowledge", "preferences",
     "plans", "workspace", "home", "scripts", "hooks", "plugins", "logs",
@@ -56,7 +59,6 @@ MOVE_DIRS = frozenset({
     "sandboxes", "checkpoints", "backups", "state-snapshots", "state",
     "runtime", "lsp", "desktop", "pairing", "platforms", "pending_messages",
     "pets", "terminal-sessions", "cron", "mcp-tokens", "vault",
-    "profile-exports",
 })
 
 MOVE_FILES = frozenset({
@@ -171,6 +173,16 @@ def cmd_migrate(root: Path, args) -> int:
         print("ERROR: profiles/.deleted/default tombstone exists — refusing.", file=sys.stderr)
         return 2
 
+    # Post-refactor, HERMES_HOME for the default profile IS ``<root>/profiles/default``,
+    # so a bare re-run there must not treat the profile home as the root (it would nest
+    # the profile one level deeper into profiles/default/profiles/default). Refuse
+    # regardless of --force (which only bypasses the live gateway.pid guard).
+    if root.parent.name == "profiles" and has_identity(root):
+        print(f"ERROR: {root} is itself a PROFILE home (it sits under a 'profiles/' "
+              "dir), not a legacy Hermes root — refusing. Point --root (or HERMES_HOME) "
+              f"at the root's PARENT: {root.parent.parent}.", file=sys.stderr)
+        return 2
+
     moves, stays = plan_moves(root)
     root_has_profile = any(n in ("config.yaml", "state.db", ".env", "auth.json", "SOUL.md")
                            for n in moves)
@@ -204,8 +216,17 @@ def cmd_migrate(root: Path, args) -> int:
         return 2
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    backup_path = Path(args.backup_path) if args.backup_path else (
-        root / "backups" / f"pre-default-move-{stamp}.tar.gz")
+    # Default backup lives as a SIBLING of the root, never under it: ``backups/`` is
+    # itself part of the moved set, so a tarball under root/backups/ would be
+    # relocated by ``--apply`` and the recorded restore path would go stale
+    # mid-migration (right when the error-path hint needs it).
+    backup_arg = Path(args.backup_path) if args.backup_path else (
+        root.parent / f"{root.name}-pre-default-move-{stamp}.tar.gz")
+    if args.backup_path and backup_arg.resolve().is_relative_to(root.resolve()):
+        print("ERROR: --backup-path must live OUTSIDE the Hermes root (its ``backups/`` "
+              "dir is part of the moved set).", file=sys.stderr)
+        return 2
+    backup_path = backup_arg
     if not args.apply:
         print(f"\nDry run. Backup would go to: {backup_path}")
         print("Re-run with --apply to execute.")
@@ -298,7 +319,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--force", action="store_true",
                         help="proceed even with a live root gateway.pid")
     parser.add_argument("--backup-path", default="",
-                        help="backup tarball path (default: <root>/backups/pre-default-move-<ts>.tar.gz)")
+                        help="backup tarball path (default: <root-name>-pre-default-move-<ts>.tar.gz "
+                             "in the root's PARENT dir -- must be outside the root, which the "
+                             "--apply moves under profiles/default)")
     parser.add_argument("--rollback", action="store_true",
                         help="move entries back using the migration marker")
     args = parser.parse_args(argv)
