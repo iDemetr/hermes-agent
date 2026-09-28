@@ -39,19 +39,10 @@ class TestGetHermesHome:
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("HERMES_HOME", None)
             home = get_hermes_home()
-            if sys.platform == "win32":
-                # Windows root is %LOCALAPPDATA%\hermes — see
-                # hermes_constants._get_platform_default_hermes_home; the default
-                # profile lives under its profiles/default.
-                local_appdata = os.environ.get("LOCALAPPDATA", "").strip()
-                base = (
-                    Path(local_appdata)
-                    if local_appdata
-                    else Path.home() / "AppData" / "Local"
-                )
-                assert home == base / "hermes" / "profiles" / "default"
-            else:
-                assert home == Path.home() / ".hermes" / "profiles" / "default"
+            # The default profile lives under the platform default root. Compare against the
+            # SAME resolver production uses (the test harness may redirect that root into
+            # tmp_path; a hardcoded LOCALAPPDATA expectation would pin the real install).
+            assert home == _get_platform_default_hermes_home() / "profiles" / "default"
 
 
 class TestEnsureHermesHome:

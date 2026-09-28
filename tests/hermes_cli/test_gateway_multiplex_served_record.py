@@ -280,12 +280,13 @@ def test_the_multiplexer_restart_names_the_root_even_under_a_sticky_active_profi
     """From a dashboard whose own home is the DEFAULT one, restarting a served profile must still address
     the multiplexer. A bare `gateway restart` child re-reads the sticky active_profile (the root home is
     not trusted as-is, #22502) and restarts that profile instead, which the multiplexer serves: the
-    action log says restarted and the multiplexer never was."""
+    action log says restarted and the multiplexer never was. Under the profiles/default layout the
+    default profile's home — and the child's — is ``<root>/profiles/default``."""
     from pathlib import Path
 
     from hermes_cli.main import _apply_profile_override
     from hermes_cli.web_server_gateway import _gateway_subcommand, _profile_action_environment
-    monkeypatch.setenv("HERMES_HOME", str(served_root))  # the dashboard runs as the default profile
+    monkeypatch.setenv("HERMES_HOME", str(served_root / "profiles" / "default"))  # dashboard runs as the default profile
     (served_root / "active_profile").write_text("coder")
     monkeypatch.setattr(Path, "home", lambda: served_root.parent)
     restart = _gateway_subcommand("coder", "restart")
@@ -297,7 +298,7 @@ def test_the_multiplexer_restart_names_the_root_even_under_a_sticky_active_profi
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr("sys.argv", ["hermes", *restart])
     _apply_profile_override()  # what the spawned child does first
-    assert os.environ["HERMES_HOME"] == str(served_root)
+    assert os.environ["HERMES_HOME"] == str(served_root / "profiles" / "default")
 
 
 def test_the_topology_lists_a_served_profile_under_the_multiplexer_not_as_its_own_gateway(served_root, monkeypatch):

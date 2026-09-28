@@ -225,7 +225,7 @@ class TestCreateProfile:
         so the clone booted with memory silently unavailable. Only the ACTIVE provider's
         ``<provider>/`` dir / ``<provider>.json`` travels; another provider's leftovers stay behind."""
         tmp_path = profile_env
-        default_home = tmp_path / ".hermes"
+        default_home = tmp_path / ".hermes" / "profiles" / "default"
         (default_home / "config.yaml").write_text("memory:\n  provider: hindsight\n")
         (default_home / "hindsight").mkdir()
         payload = '{"mode": "local_embedded", "bank_id": "hermes", "apiKey": "hs-secret"}'
@@ -244,7 +244,7 @@ class TestCreateProfile:
     def test_clone_config_ignores_unsafe_memory_provider_names(self, profile_env, provider):
         """A hand-edited ``memory.provider`` must never aim the copy outside the source profile."""
         tmp_path = profile_env
-        default_home = tmp_path / ".hermes"
+        default_home = tmp_path / ".hermes" / "profiles" / "default"
         (default_home / "config.yaml").write_text(f"memory:\n  provider: {provider!r}\n")
         (tmp_path / "outside").mkdir()
         (tmp_path / "outside" / "config.json").write_text("{}")
@@ -282,7 +282,7 @@ class TestCreateProfile:
     @staticmethod
     def _home_with_linked_skill(profile_env):
         """Source home: ``skills/foo`` links into an ``external_dirs`` root, ``skills/local`` is physical."""
-        default_home = profile_env / ".hermes"
+        default_home = profile_env / ".hermes" / "profiles" / "default"
         external = profile_env / "agents-skills"
         (external / "foo").mkdir(parents=True)
         (external / "foo" / "SKILL.md").write_text("# external foo\n", encoding="utf-8")
@@ -354,7 +354,7 @@ class TestCreateProfile:
 
     def test_clone_all_does_not_inherit_the_source_screen_or_browser_process_artifacts(self, profile_env):
         """A clone keeps browser data, never the source's screen or Chromium runtime files."""
-        default_home = profile_env / ".hermes"
+        default_home = profile_env / ".hermes" / "profiles" / "default"
         (default_home / "config.yaml").write_text("model: test", encoding="utf-8")
         bd = default_home / "bot-desktop"
         browser_profile = bd / "browser-profile"
@@ -381,7 +381,7 @@ class TestCreateProfile:
         """Copied Chromium markers must not route the clone through the source profile's CDP port."""
         from tools.bot_desktop.browser import running_instance_cdp_port
 
-        default_home = profile_env / ".hermes"
+        default_home = profile_env / ".hermes" / "profiles" / "default"
         (default_home / "config.yaml").write_text("model: test", encoding="utf-8")
         browser_profile = default_home / "bot-desktop" / "browser-profile"
         browser_profile.mkdir(parents=True)
@@ -814,7 +814,7 @@ class TestListProfiles:
         import threading
         import tui_gateway.server as srv
 
-        skills = profile_env / ".hermes" / "skills" / "cat"
+        skills = profile_env / ".hermes" / "profiles" / "default" / "skills" / "cat"
         for i in range(3):
             (skills / f"s{i}").mkdir(parents=True)
             (skills / f"s{i}" / "SKILL.md").write_text("# s\n", encoding="utf-8")

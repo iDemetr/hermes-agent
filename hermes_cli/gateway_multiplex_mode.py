@@ -164,8 +164,8 @@ def implicit_multiplex_blocker() -> Optional[str]:
 
 
 def _default_profile_home() -> Path:
-    from hermes_constants import get_default_hermes_root
-    return get_default_hermes_root()
+    from hermes_constants import get_default_profile_home
+    return get_default_profile_home()
 
 
 def persist_resolved_default(decision: MultiplexDecision, default_home: Optional[Path] = None) -> bool:

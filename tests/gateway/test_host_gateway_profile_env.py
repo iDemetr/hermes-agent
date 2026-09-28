@@ -28,9 +28,12 @@ def _reset_multiplex_flag():
 
 
 def _two_homes(tmp_path: Path) -> tuple[Path, Path]:
-    """Default root plus ``profiles/worker``, each a real Hermes home."""
-    default_home = tmp_path / "default"
-    worker_home = default_home / "profiles" / "worker"
+    """Default profile home (``<root>/profiles/default``) plus ``profiles/worker``,
+    each a real Hermes home under one root."""
+    root = tmp_path / "default"
+    default_home = root / "profiles" / "default"
+    default_home.mkdir(parents=True)
+    worker_home = root / "profiles" / "worker"
     worker_home.mkdir(parents=True)
     (default_home / "config.yaml").write_text(
         "gateway:\n  multiplex_profiles: true\n", encoding="utf-8",
