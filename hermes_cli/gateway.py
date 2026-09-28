@@ -2275,11 +2275,19 @@ def _profile_suffix() -> str:
     temp-home harness resolve to the default profile's ``hermes-gateway`` unit and uninstall the
     production gateway. Service names are host-wide identities; a home with no installed bare unit and
     no native default keeps its own suffix.
+
+    The one exception is the default profile itself (``<root>/profiles/default`` on any root): its id
+    is ``default`` wherever it lives, so it keeps the bare name and a move under ``profiles/`` never
+    renames existing installs' units/tasks. A *plain* temp dir still hashes (its profile id is not
+    ``default``); only a ``profiles/default``-shaped HERMES_HOME claims the bare name, which is exactly
+    what such a spelling means.
     """
     import hashlib
-    from hermes_constants import get_default_hermes_root
+    from hermes_constants import get_default_hermes_root, profile_name_for_home
     home = get_hermes_home().resolve()
     if _home_owns_bare_service_name(home):
+        return ""
+    if profile_name_for_home(home) == "default":
         return ""
     name = _profile_name_from_home(home, get_default_hermes_root().resolve())
     return name or hashlib.sha256(str(home).encode()).hexdigest()[:8]

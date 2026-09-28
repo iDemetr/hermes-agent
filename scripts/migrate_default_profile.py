@@ -49,8 +49,10 @@ IDENTITY_MARKERS = ("config.yaml", ".env", "SOUL.md", "profile.yaml", "auth.json
 # (``profile-exports/`` -- `hermes_cli.profiles._profile_export_directory` anchors
 # them to the root, so moving them would orphan every existing archive), managed
 # runtimes (``bin/``, ``node/``, ``models/``, ``runtimes/``, ``node_modules/``,
-# ``hermes-agent/``, ``.worktrees/``), fleet launchers (``gateway-service/``) and
-# machine stamps.
+# ``hermes-agent/``, ``.worktrees/``) and machine stamps.
+# ``gateway-service/`` moves: every launcher under it is generated per-profile
+# (`hermes_cli.gateway_windows.get_task_script_path` anchors them to the active
+# HERMES_HOME), so a root copy holds the default profile's launchers.
 MOVE_DIRS = frozenset({
     "memories", "sessions", "skills", "skins", "knowledge", "preferences",
     "plans", "workspace", "home", "scripts", "hooks", "plugins", "logs",
@@ -59,6 +61,7 @@ MOVE_DIRS = frozenset({
     "sandboxes", "checkpoints", "backups", "state-snapshots", "state",
     "runtime", "lsp", "desktop", "pairing", "platforms", "pending_messages",
     "pets", "terminal-sessions", "cron", "mcp-tokens", "vault",
+    "gateway-service",
 })
 
 MOVE_FILES = frozenset({
