@@ -360,8 +360,10 @@ that guidance.
 
 **ALWAYS use `scripts/run_tests.sh`**, never bare `pytest`. It enforces CI parity: credential
 vars unset, `TZ=UTC`, `LANG=C.UTF-8`, `HERMES_HOME` → temp dir, and per-file subprocess
-isolation via `scripts/run_tests_parallel.py` (no xdist; workers scale with CPU count) so
-module-level dicts/ContextVars cannot leak between files. Direct `pytest` on a big machine
+isolation via `scripts/run_tests_parallel.py` (no xdist; workers default to
+`min(cpu_count, 4)`, and a wide run is refused unless `--allow-big-suite` /
+`--slice` / CI) so module-level dicts/ContextVars cannot leak between
+files. Direct `pytest` on a big machine
 with API keys set has caused repeated "works locally, fails in CI" incidents (and the reverse).
 
 Prepare a test interpreter with the checkout's bootstrapped Python:
@@ -381,6 +383,29 @@ scripts/run_tests.sh tests/gateway/                     # one directory
 scripts/run_tests.sh tests/agent/test_foo.py -k test_x  # runner is file-granular; -k narrows
 scripts/run_tests.sh -v --tb=long                       # pytest flags pass through
 ```
+
+- **Scope your run to your change — a bare `scripts/run_tests.sh` is a CI
+  action, not a local step.** A local verification run derives its files from
+  the diff: `git diff --name-only HEAD`, map each changed path's top-level
+  package to its `tests/` root (placement mirrors the source tree), pass those
+  roots or files. The runner enforces this two ways, and refuses **before any
+  worker starts**, so a refusal is cheap:
+  - over `50` files → refused unless `--allow-big-suite` or `--slice`
+    (slicing *is* the deliberate narrowing, so the count gate stands down and
+    the budget below is what remains);
+  - over a **30-minute budget** of summed serial test seconds, estimated from
+    `test_durations.json` → refused, and *not* waivable by
+    `--allow-big-suite`. It is a machine-safety floor, not a matter of taste.
+    Override only with `--time-budget` / `HERMES_TEST_TIME_BUDGET`.
+
+  CI (`CI`/`GITHUB_ACTIONS`) is exempt from both. When the blast radius really
+  is wide, cover it in bounded shares (`--slice 1/28`), each interruptible and
+  each inside the budget — that is the sanctioned way to run a lot of tests
+  locally. Do not run a whole-package baseline to "get a baseline": verify the
+  fix by running the tests that belong to it, and if you conclude a wide run is
+  genuinely required, say so in your report instead of running it. `-k` cannot
+  substitute — it filters *within* the files it is handed, not the discovery
+  set. This is a resource rule: an interactive machine is a person using it.
 
 - **Flake policy:** a failing FILE is retried once in a fresh subprocess (`--file-retries`;
   `HERMES_TEST_FILE_RETRIES=0` disables); a worker killed by signal or the file timeout is never
