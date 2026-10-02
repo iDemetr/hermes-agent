@@ -1127,11 +1127,11 @@ def _spawn_gateway_restart_watcher(old_pid: int, run_argv: list[str], *, host: b
         _stdio_target = subprocess.DEVNULL
         _stdio_fh = None
         try:
-            from hermes_constants import get_hermes_home
-            from pathlib import Path
-            _log_dir = Path(get_hermes_home()) / "logs"
-            _log_dir.mkdir(parents=True, exist_ok=True)
-            _stdio_fh = open(_log_dir / "gateway-stdio.log", "ab", buffering=0)
+            from hermes_constants import get_hermes_home, get_hermes_home_path
+            _stdio_log = get_hermes_home_path(
+                "gateway-stdio.log", category="logs", home=get_hermes_home())
+            _stdio_log.parent.mkdir(parents=True, exist_ok=True)
+            _stdio_fh = open(_stdio_log, "ab", buffering=0)
             _stdio_target = _stdio_fh
         except Exception:
             pass
@@ -4495,14 +4495,15 @@ def _make_exit_diag():
         if os.environ.get("HERMES_GATEWAY_EXIT_DIAG", "1") != "1":
             return
         try:
-            from hermes_constants import get_hermes_home as _ghh
-            log_dir = _ghh() / "logs"
-            log_dir.mkdir(parents=True, exist_ok=True)
+            from hermes_constants import get_hermes_home_path
+            diag = get_hermes_home_path(
+                "gateway-exit-diag.log", category="logs", home=get_hermes_home())
+            diag.parent.mkdir(parents=True, exist_ok=True)
             line = {
                 "ts": _dt.now(UTC).isoformat(), "tag": tag, "pid": os.getpid(),
                 "python": sys.version.split()[0], "platform": sys.platform, **extra,
             }
-            with open(log_dir / "gateway-exit-diag.log", "a", encoding="utf-8") as f:
+            with open(diag, "a", encoding="utf-8") as f:
                 f.write(json.dumps(line, default=str) + "\n")
         except Exception:
             pass  # never let the diagnostic itself crash the gateway

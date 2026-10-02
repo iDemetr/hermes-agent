@@ -45,8 +45,12 @@ stale entry is dropped.
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import tempfile
+from contextlib import suppress
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 import hermes_home_layout as layout
@@ -55,6 +59,15 @@ import hermes_home_layout as layout
 # done instead of re-probing for a source that is already empty. It lives on
 # the install side because that is where the payload now lives.
 MARKER_NAME = ".machine-root-migrated.json"
+
+# The human-readable record of the same campaign, at the data root. NOT the marker
+# above: ``MARKER_NAME`` is a MACHINE convergence marker -- JSON, one object, a
+# boolean a later run could branch on, on the install side beside the payload it
+# describes. This is the record a person reads: prose, tables, and the names that
+# deliberately stayed, in Markdown, at the data root, and nothing branches on it
+# ever. Declared in ``hermes_home_layout.DATA_ROOT_MARKERS`` so the validator knows
+# the name rather than reporting the migration's own receipt as a regression.
+RECEIPT_NAME = "MIGRATED_TO_LAYOUT_CONTRACT.md"
 
 
 @dataclass(frozen=True)
@@ -99,6 +112,26 @@ MACHINE_PAYLOAD: tuple[PayloadEntry, ...] = (
     PayloadEntry("cache/uv"),
     PayloadEntry("install_id", merge="date"),
     PayloadEntry("spawn-ledger.json", merge="date"),
+    # The two BUILD RECEIPTS. They are here rather than in ``DATA_ROOT_ENTRIES`` because they are
+    # statements about the INSTALLATION: a receipt records what a build produced, the next build
+    # overwrites it, and what it produced is ``apps/desktop/`` and the web bundle inside the
+    # checkout — never a byte of the user's data. Keeping them in the data root inverted the
+    # APP_DATA/USER_DATA split this table exists to hold, and a re-homed ``HERMES_HOME`` carried a
+    # build receipt away from the artifacts it described.
+    #
+    # ``cache/<name>`` is the same shape as ``cache/partials`` above: the file moves from a data-root
+    # source onto the install root, landing beside the install's other caches. ``merge="date"``
+    # because a receipt is a loose file and the newer one is the build that actually happened —
+    # the same rule ``install_id`` and ``spawn-ledger.json`` below get.
+    #
+    # No writer has to be repointed: both are written into the product's out directory by the
+    # builders (``scripts/build/freshness.mjs`` publishes ``hermes-build.json``), and the only
+    # Python writer this tree ever had — ``hermes_cli.main_web_build._write_web_ui_build_stamp`` —
+    # is a ``stop_for_relaunch()`` shim. ``hermes_cli.gui_uninstall`` READS the desktop one, off
+    # the install root. Nothing reads ``web-ui-build-stamp.json``, which is why moving it is a
+    # declaration rather than a repoint.
+    PayloadEntry("cache/desktop-build-stamp.json", merge="date"),
+    PayloadEntry("cache/web-ui-build-stamp.json", merge="date"),
 )
 
 # The pre-split layout kept the machine payload at <data root>/../tools, because
@@ -114,10 +147,13 @@ LEGACY_SPLIT_PAYLOAD: tuple[PayloadEntry, ...] = (
 # through `get_install_root_dir()`, and the Desktop reads `spawn-ledger.json` RAW off the
 # install root (`apps/desktop/electron/backend-discovery.ts`) without consulting any Python
 # table — so they are not the data root's to relocate even though `DATA_ROOT_ENTRIES` also
-# gives them a `state/` destination. Two tables claiming one name is exactly the contradiction
-# `DATA_ROOT_ENTRIES` documents at `active_profile`, and the machine pass is the one with a
-# reader. Derived from `MACHINE_PAYLOAD` rather than written out, so a payload entry added
-# there is excluded here automatically instead of by a second list that could forget.
+# gives them a `state/` destination. The two build receipts are here for a sharper reason:
+# they have no data-root destination at all, because this contract describes the two HOME
+# roots only and the install root is deliberately out of its scope. Two tables claiming one
+# name is exactly the contradiction `DATA_ROOT_ENTRIES` documents at `active_profile`, and
+# the machine pass is the one with a home for them. Derived from `MACHINE_PAYLOAD` rather
+# than written out, so a payload entry added there is excluded here automatically instead of
+# by a second list that could forget.
 INSTALL_ROOT_OWNED_ENTRIES: frozenset[str] = frozenset(
     entry.relpath for entry in MACHINE_PAYLOAD
 )
@@ -351,6 +387,7 @@ def migrate_machine_root(
     if not sources:
         return report
 
+    marker_written = False
     for source in sources:
         for entry in _entries_for(source, sources):
             src, dst = source / entry.relpath, install / entry.relpath
@@ -365,7 +402,9 @@ def migrate_machine_root(
                 getattr(report, action).append(str(src))
 
     if write_marker and report.changed and not report.conflicts:
-        _write_marker(install, report)
+        marker_written = _write_marker(install, report)
+    if report.changed:
+        write_layout_receipt(data, machine_marker=marker_written)
     return report
 
 
@@ -379,14 +418,35 @@ def _entries_for(source: Path, sources: list[Path]) -> tuple[PayloadEntry, ...]:
     return MACHINE_PAYLOAD
 
 
-def _write_marker(install_root: Path, report: MigrationReport) -> None:
+def _write_marker(install_root: Path, report: MigrationReport) -> bool:
+    """Publish the machine convergence marker. Returns whether it landed."""
     try:
         install_root.mkdir(parents=True, exist_ok=True)
         marker_path(install_root).write_text(
             json.dumps(report.as_dict(), indent=2) + "\n", encoding="utf-8"
         )
     except OSError:
-        pass  # the marker is an audit aid, never a precondition
+        return False  # the marker is an audit aid, never a precondition
+    return True
+
+
+@dataclass(frozen=True)
+class SubcategoryRelocation:
+    """One entry a declared second-level grouping has to gather.
+
+    ``source`` is the CATEGORY-relative path it is loose at
+    (``cache/openrouter_model_metadata.json``) and ``target`` is the contract's canonical
+    destination read off the placement table (``cache/models/openrouter_model_metadata.json``).
+    Both are category-relative on purpose: a home-root relocation and a grouping gather are
+    different shapes of the same fact, and a reader that cannot tell them apart from the
+    path is the bug this class exists to name.
+    """
+
+    subcategory: str
+    name: str
+    source: str
+    target: str
+    merge: str = "date"
 
 
 # ---------------------------------------------------------------------------
@@ -404,10 +464,10 @@ RELOCATED_PROFILE_CATEGORIES: tuple[str, ...] = (
 
 # The DATA-root categories this module relocates, same rule: a category is here because every
 # reader of its entries was repointed at the contract path. ``state`` and ``cache`` come last
-# because they are the ones holding the databases and the receipts, and a category that moves a
-# live SQLite file wants its companions resolved before the file does (see
-# ``migrate_category_root``).
-RELOCATED_DATA_ROOT_CATEGORIES: tuple[str, ...] = ("kanban", "platforms", "cache", "state")
+# because they are the ones a pre-update home has most of, and a category that moves a live
+# SQLite file — ``kanban``, and now ``shared`` for the cross-profile room database — wants its
+# companions resolved before the file does (see ``migrate_category_root``).
+RELOCATED_DATA_ROOT_CATEGORIES: tuple[str, ...] = ("kanban", "platforms", "cache", "shared", "state")
 
 
 def category_relocations(
@@ -443,7 +503,7 @@ def category_relocations(
     from any category filter no matter how the table is written.
 
     One name class is skipped rather than raised: on the DATA side, a name
-    :data:`INSTALL_ROOT_OWNED_ENTRIES` already moves onto the install root has a reader there
+    :data:`INSTALL_ROOT_OWNED_ENTRIES` already moves onto the install root has its home there
     and none here, so relocating it from this side would give one name two homes and two
     spellings. Skipped here (not in a caller) so every list built from this function agrees.
     """
@@ -665,7 +725,10 @@ def migrate_category_root(
     Two sources, because the contract has two shapes: the literal placement rows
     (:func:`category_relocations`) and the filesystem-derived names it cannot list
     (:func:`derived_relocations`). Both end in the same :func:`merge_tree` call, so a derived
-    lock is moved with the same never-guess rules as a catalog.
+    lock is moved with the same never-guess rules as a catalog. A third shape follows from the
+    same place — the entries a declared second-level grouping has to gather
+    (:func:`_move_subcategory_entries`) — which is the one pass whose source is neither the
+    home root nor a derived name but a loose file inside the category being relocated.
 
     A literal entry moves as a UNIT with the names that belong beside it
     (:func:`_move_unit`), which is what makes the data root's ``kanban.db`` safe to relocate:
@@ -697,6 +760,9 @@ def migrate_category_root(
 
     literal = category_relocations(side, category)
     relocating = {entry.relpath for entry in literal}
+    # Home-wide, not category-wide: a sidecar is declared beside its BASE, so every category pass
+    # over one home reaches the same name and refuses it again. The repetition is collapsed where
+    # a whole run is assembled (``_merge_category_report``); here each name is still named once.
     for name in adjacent_derived_names(base, side):
         derived = layout.classify_derived(side, name)
         if derived is not None and derived[1] in relocating:
@@ -725,6 +791,12 @@ def migrate_category_root(
         if action in ("moved", "merged", "identical"):
             getattr(report, action).append(str(src))
 
+    # A declared second-level grouping of THIS category, gathered from the category root. The
+    # home-root pass above cannot reach these: their source is ``<home>/<category>/<name>``,
+    # not ``<home>/<name>``, and their destination is two segments deep. Both are the same
+    # never-guess merge, and both are markerless no-ops once drained.
+    _move_subcategory_entries(base, side, report)
+
     for legacy, canonical in _empty_legacy_dirs(side, category):
         path = base / legacy
         if not path.is_dir() or _legacy_path_has_content(path):
@@ -743,6 +815,82 @@ def migrate_category_root(
     return report
 
 
+def subcategory_relocations(
+    side: str = layout.PROFILE,
+    category: str | None = None,
+) -> tuple[tuple[SubcategoryRelocation, ...], ...]:
+    """The entries each declared SECOND-LEVEL grouping of *side* has to gather, grouped by it.
+
+    :func:`category_relocations` moves a home-root entry into its category, which is the
+    only place a placement row's first path segment points. An entry inside a
+    ``home_layout.Subcategory`` needs a second pass at a different level: it is already under
+    its category and has to move from there into the grouping, and the source is
+    ``<home>/<parent>/<name>`` rather than ``<home>/<name>``. Without this, declaring
+    ``cache/models`` would move the five names that used to sit at the home root and leave the
+    seven that used to sit loose in ``cache/`` exactly where they were -- the grouping
+    declared, and empty of the files that motivated it.
+
+    Driven from the two tables rather than written out, for the reason
+    :func:`category_relocations` gives: a hand-written list is how the reader list and the
+    contract came to disagree in the first place. Read the destination from the PLACEMENT
+    table (``layout.classify``), never from the subcategory's own name, so a renamed entry
+    (``models_dev_cache.json`` -> ``models_dev.json``) is moved to the path the contract says
+    rather than to a name guessed by joining.
+
+    Merge is ``date`` for all of them because every one is a loose file with an extension, and
+    the reasoning is ``category_relocations``' own: a regenerated catalog must beat a stale
+    one. ``cache/models`` also holds two DIRECTORIES in a real profile -- the npm staging
+    entries ``browser-use`` and ``terminal`` are NOT among them, and the grouping holds no
+    directory entries, so ``mode`` is decided from the name exactly as it is there rather
+    than from a hand-written per-entry rule.
+    """
+    groups: list[tuple[SubcategoryRelocation, ...]] = []
+    for subcategory in layout.subcategories(side):
+        if category is not None and subcategory.parent != category:
+            continue
+        entries: list[SubcategoryRelocation] = []
+        for name in subcategory.entries:
+            resolved = layout.classify(side, name)
+            if resolved is None or resolved[1] == name:
+                continue  # nothing to gather: the entry never had a loose copy to move
+            entries.append(
+                SubcategoryRelocation(
+                    subcategory=subcategory.name,
+                    name=name,
+                    source=f"{subcategory.parent}/{name}",
+                    target=resolved[1],
+                    merge="date" if PurePosixPath(name).suffix else "unit",
+                )
+            )
+        if entries:
+            groups.append(tuple(entries))
+    return tuple(groups)
+
+
+def _move_subcategory_entries(base: Path, side: str, report: MigrationReport) -> None:
+    """Gather every loose entry of every declared second-level grouping of *side* at *base*.
+
+    Same never-guess rules as the category pass, because it is the same
+    :func:`merge_tree` and the same :class:`MigrationReport`: a collision here is a stale
+    catalog against a fresh one, and an equal-time collision is left for a human rather than
+    guessed at.
+
+    Idempotent for the reason ``migrate_category_root`` is: a drained source is not a row the
+    report records, so a second run says nothing. That matters more here than for a home-root
+    relocation, because the loose source is a directory the code WRITES to every run -- a
+    pass that kept re-reporting the same gather would be a pass nobody could turn on.
+    """
+    for group in subcategory_relocations(side):
+        for entry in group:
+            src, dst = base / entry.source, base / entry.target
+            if not src.exists() and not src.is_symlink():
+                continue
+            action, conflicts = merge_tree(src, dst, mode=entry.merge)
+            report.conflicts.extend(conflicts)
+            if action in ("moved", "merged", "identical"):
+                getattr(report, action).append(str(src))
+
+
 def _category_destination(base: Path, side: str, name: str) -> Path:
     """Where the contract puts home-root (or derived) *name*, as a path under *base*.
 
@@ -757,6 +905,29 @@ def _category_destination(base: Path, side: str, name: str) -> Path:
             raise ValueError(f"{name!r} is neither a placed home-root entry nor a relocatable derived name.")
         target = f"{derived[0]}/{name}"
     return base / target
+
+
+def _merge_category_report(report: MigrationReport, one: MigrationReport) -> None:
+    """Fold one category's report into the whole-home report, without repeating a refusal.
+
+    ``kept`` is the one field a category pass cannot scope to its own category, and the
+    duplication is the arithmetic of that: the ADJACENT refusal is enumerated over the whole
+    home, because the contract declares a sidecar beside its BASE and not inside a category, so
+    every category pass reaches the same ``state.db-wal`` and says the same sentence about it.
+    Five relocated categories, five identical lines, and a report that repeats itself is one
+    nobody reads -- the repetition is an artefact of the loop nesting, not of anything on disk.
+
+    Same line, same fact, so it is kept once and the list is left sorted: two runs over an
+    unchanged home then produce byte-identical reports, which is the only way ``a > b`` in a
+    diff between them means anything. The other fields are per-category facts (a placement row
+    belongs to exactly one category, a derived name to the one category it is placed into), and
+    a repeated entry there is a second attempt rather than a restatement, so they are extended
+    as they are.
+    """
+    for field in ("moved", "merged", "identical", "conflicts"):
+        getattr(report, field).extend(getattr(one, field))
+    report.kept.extend(line for line in one.kept if line not in report.kept)
+    report.kept.sort()
 
 
 def migrate_profile_home(
@@ -780,9 +951,7 @@ def migrate_profile_home(
     base = Path(home) if home is not None else Path(get_hermes_home())
     report = MigrationReport(install_root=base, data_root=base)
     for category in categories:
-        one = migrate_category_root(base, category=category)
-        for field in ("moved", "merged", "identical", "kept", "conflicts"):
-            getattr(report, field).extend(getattr(one, field))
+        _merge_category_report(report, migrate_category_root(base, category=category))
     report.sources.append(base)
     return report
 
@@ -813,11 +982,233 @@ def migrate_data_root(
     base = Path(root) if root is not None else Path(get_default_hermes_root())
     report = MigrationReport(install_root=base, data_root=base)
     for category in categories:
-        one = migrate_category_root(base, category=category, side=layout.DATA)
-        for field in ("moved", "merged", "identical", "kept", "conflicts"):
-            getattr(report, field).extend(getattr(one, field))
+        _merge_category_report(
+            report, migrate_category_root(base, category=category, side=layout.DATA)
+        )
     report.sources.append(base)
+    if report.changed:
+        write_layout_receipt(base)
     return report
+
+
+# ---------------------------------------------------------------------------
+# The human record: RECEIPT_NAME at the data root
+# ---------------------------------------------------------------------------
+
+# What each machine-payload entry is, in one clause. The relpaths are the contract
+# (``MACHINE_PAYLOAD``); this table only says what the thing is, so the receipt
+# reads as a list a person can act on rather than a list of directory names. A
+# relpath with no entry renders with the generic clause, so adding a payload entry
+# can never make this raise.
+_PAYLOAD_PURPOSE: dict[str, str] = {
+    "bin": "the managed binary directory the PATH entries point at",
+    "tools": "the PM tool store: node, uv, ripgrep and the rest",
+    "installs": "per-install dependency state",
+    "cache/partials": "the PM partial-download cache",
+    "cache/uv": "the PM package cache",
+    "install_id": "this installation's id",
+    "spawn-ledger.json": "the gateway spawn ledger",
+    "cache/desktop-build-stamp.json": "the desktop build receipt",
+    "cache/web-ui-build-stamp.json": "the web UI build receipt",
+}
+
+_GENERIC_PAYLOAD_PURPOSE = "machine payload: installed, re-downloadable, or install identity"
+
+
+def _data_root_moves() -> tuple[tuple[str, str, str], ...]:
+    """``(category, was at the data root, lives now at)`` for every data-root relocation.
+
+    Driven from the same two things the mover uses -- :func:`category_relocations`
+    (which reads the placement table) and :data:`RELOCATED_DATA_ROOT_CATEGORIES` --
+    so the receipt cannot name a move the migration does not perform, or miss one it
+    does. Grouped by destination category, in the order the passes run, because a
+    list in that order reads as a layout and a list sorted by name reads as an
+    alphabet.
+    """
+    placements = layout.root_entries(layout.DATA)
+    rows: list[tuple[str, str, str]] = []
+    for category in RELOCATED_DATA_ROOT_CATEGORIES:
+        for entry in category_relocations(layout.DATA, category):
+            rows.append((category, entry.relpath, placements[entry.relpath]))
+    return tuple(rows)
+
+
+def _pinned_names(side: str) -> tuple[str, ...]:
+    """The pinned identity files of *side*: what deliberately did NOT move."""
+    return tuple(sorted(layout.identity_files(side)))
+
+
+def _adjacent_to_a_pinned_base(side: str) -> tuple[str, ...]:
+    """Names derived from a PINNED entry, so they cannot move away from it.
+
+    A derived row whose base is a pinned file is ADJACENT by construction: the base
+    is never relocated, so neither may anything that resolves against it. A derived
+    row whose base the contract *does* relocate is deliberately not listed here -- its
+    companions travel with the base (:func:`_move_unit`), and calling that "stayed"
+    would state the opposite of what happened.
+    """
+    pinned = set(layout.identity_files(side))
+    names: list[str] = []
+    for entry in layout.derived_entries(side):
+        if entry.category is not None or entry.base not in pinned:
+            continue
+        stem = entry.base.rsplit(".", 1)[0] if entry.replaces_suffix else entry.base
+        # The ``*`` is the varying middle of the pattern, and it is only a varying
+        # middle when there is one: ``state.db-wal`` is a real name, and rendering it
+        # ``state.db*-wal`` would read as a glob and invite a reader to think it has
+        # to go looking for siblings.
+        middle = f"{entry.prefix}*" if entry.prefix else ""
+        names.append(f"{stem}{middle}{entry.suffix}")
+    return tuple(sorted(set(names)))
+
+
+def _table(header: tuple[str, ...], rows: tuple[tuple[str, ...], ...]) -> list[str]:
+    """A Markdown table padded to its widest cell, so the columns line up in a diff."""
+    widths = [max(len(cell) for cell in column) for column in zip(header, *rows)] if rows else [len(h) for h in header]
+    lines = ["| " + " | ".join(cell.ljust(width) for cell, width in zip(header, widths)) + " |"]
+    lines.append("| " + " | ".join("-" * width for width in widths) + " |")
+    for row in rows:
+        lines.append("| " + " | ".join(cell.ljust(width) for cell, width in zip(row, widths)) + " |")
+    return lines
+
+
+def _wrap(text: str, *, width: int = 76, indent: str = "") -> list[str]:
+    """Wrap *text* to *width*, continuing every line after the first under *indent*."""
+    words, lines, current = text.split(), [], indent
+    for word in words:
+        candidate = f"{current} {word}" if current.strip() else f"{current}{word}"
+        if current.strip() and len(candidate) > width:
+            lines.append(current)
+            current = f"{indent}{word}"
+        else:
+            current = candidate
+    if current.strip():
+        lines.append(current)
+    return lines or [indent.rstrip()]
+
+
+def _inline(names: tuple[str, ...]) -> str:
+    """A comma-joined run of code spans, for a sentence a person reads rather than parses."""
+    return ", ".join(f"`{name}`" for name in names)
+
+
+def _pinned_bullet(where: str, consequence: str, names: tuple[str, ...]) -> list[str]:
+    """One ``-`` bullet: what stayed, why, then the names, wrapped to a readable width."""
+    return [f"- Pinned at {where}:"] + _wrap(f"{consequence}: {_inline(names)}", indent="  ")
+
+
+def render_layout_receipt(*, stamp: str, machine_marker: bool) -> str:
+    """The receipt text. Pure: the same *stamp* always renders the same bytes.
+
+    ``stamp`` is the only value that legitimately varies between runs, and it is
+    passed in rather than read from the clock so the rest of the document is
+    byte-comparable -- which is the only property that lets a test assert the
+    receipt still names what the contract names.
+    """
+    lines = [
+        "# Hermes home layout",
+        "",
+        "The layout of both home roots is declared in `hermes_home_layout.py`, one",
+        "table per root. The migration recorded here moved the machine payload onto",
+        "the install side and the home-root state into the categories those tables",
+        "name, so that every path has exactly one declared home. This file is the",
+        "historical record of what moved and where.",
+        "",
+        "`hermes_home_layout.py` is the authority; this is a record of one run, not a",
+        "second source of truth. What this work exists to end is two answers to",
+        "\"where does this live\" -- one in prose, one in code -- and a receipt nobody",
+        "keeps in step with the tables is how those two came to disagree.",
+        "",
+        f"Run {stamp}.",
+    ]
+    lines += [
+        f"Machine-root marker for this run: `{MARKER_NAME}` at the install root."
+        if machine_marker
+        else "No machine-root marker was written this run.",
+        "",
+        "## Moved out of the data root, into a category",
+        "",
+    ]
+    lines += _table(
+        ("At the data root", "Lives now at", "Category"),
+        tuple((f"`{was}`", f"`{target}`", f"`{category}`") for category, was, target in _data_root_moves()),
+    )
+    lines += [
+        "",
+        "## Moved out of the data root, onto the install side",
+        "",
+    ]
+    lines += _table(
+        ("At the data root", "Lives now at", "What it is"),
+        tuple(
+            (f"`{entry.relpath}`", f"`<install root>/{entry.relpath}`",
+             _PAYLOAD_PURPOSE.get(entry.relpath, _GENERIC_PAYLOAD_PURPOSE))
+            for entry in MACHINE_PAYLOAD
+        ),
+    )
+    data_pinned, profile_pinned = _pinned_names(layout.DATA), _pinned_names(layout.PROFILE)
+    adjacent = tuple(sorted(set(_adjacent_to_a_pinned_base(layout.DATA)) | set(_adjacent_to_a_pinned_base(layout.PROFILE))))
+    lines += ["", "## What deliberately did not move", ""]
+    lines += _pinned_bullet(
+        "the data root",
+        "identity detection reads these to decide a root is a Hermes root, so "
+        "moving one makes the root stop being recognised",
+        data_pinned,
+    )
+    lines += _pinned_bullet(
+        "a profile home",
+        "identity detection reads these to decide a profile is live, so moving one "
+        "makes the profile stop being listed, served and resolvable with `-p`",
+        profile_pinned,
+    )
+    lines += _pinned_bullet(
+        "the root, beside a pinned file",
+        "never relocated on their own. SQLite resolves a `-wal` or `-shm` sidecar "
+        "against the exact database path, so a sidecar that moved away from its "
+        "database corrupts it, and a lock belongs beside the one file it guards",
+        adjacent,
+    )
+    lines.append("")
+    return "\n".join(lines)
+
+
+def write_layout_receipt(
+    data_root: Path, *, machine_marker: bool = False, stamp: str | None = None
+) -> bool:
+    """Write :data:`RECEIPT_NAME` at *data_root*. Returns whether it landed. Never raises.
+
+    Atomic the way the rest of this module's published state is: a temp file beside
+    the destination, then one ``os.replace``. The temp is unlinked in a ``finally``,
+    so a refusal leaves the data root exactly as it was -- a stray temp at the data
+    root is a name the validator does not know about, which is the one thing this
+    whole series must not produce.
+
+    Never raises, and never writes a partial file, because a layout repair must not
+    fail a CLI start: the caller is ``migrate_data_root`` / ``migrate_machine_root``,
+    which run inside a ``try/except`` at import time precisely so a bad home cannot
+    block Hermes from booting. A receipt nobody gets is a much smaller problem than a
+    CLI that will not start.
+    """
+    root = Path(data_root)
+    when = stamp if stamp is not None else datetime.now().strftime("%Y%m%d-%H%M%S")
+    text = render_layout_receipt(stamp=when, machine_marker=machine_marker)
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        handle, tmp_name = tempfile.mkstemp(dir=root, prefix=f".{RECEIPT_NAME}.", suffix=".tmp")
+    except OSError:
+        return False  # an unwritable or read-only data root is not a reason to raise
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp_name, root / RECEIPT_NAME)
+    except OSError:
+        return False
+    finally:
+        with suppress(OSError):
+            os.unlink(tmp_name)  # a no-op once the replace has landed
+    return True
 
 
 def main() -> int:

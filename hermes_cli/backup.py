@@ -57,7 +57,18 @@ def _foreign_db_holder_pids(db_path: Path) -> Optional[list[int]]:
 
 # Where ``hermes backup --quick`` / ``/snapshot`` / the pre-update safety net write state
 # snapshots (see ``create_quick_snapshot``); defined here because the exclusion set needs it.
-_QUICK_SNAPSHOTS_DIR = "state-snapshots"
+#
+# ``backups/``, the same category the full pre-update archive and the pre-update ``.bak`` copies
+# already target. A quick snapshot is the same idea as all three -- a copy kept so a previous
+# state can be recovered -- and the operator merged the two directories; this constant is the
+# single answer to "where do snapshots live", so every reader and writer in this module moves
+# together and there is no second spelling to fall behind.
+_QUICK_SNAPSHOTS_DIR = "backups"
+# The ROOT spelling, which a home whose migration has not run yet still carries. Never a write
+# target: it exists only so the exclusion list keeps skipping what the pre-merge layout put
+# there, the same way ``_EXCLUDED_PREFIXES`` keeps the root spelling of the ``.bak`` prefix. A
+# home that has run the migration has no ``state-snapshots/`` and never will again.
+_QUICK_SNAPSHOTS_LEGACY_ROOT_DIR = "state-snapshots"
 
 
 def _snapshot_recovery_hint() -> str:
@@ -77,8 +88,11 @@ _EXCLUDED_DIRS = {
     "__pycache__",      # bytecode caches — regenerated on import
     ".git",             # nested git dirs (profiles shouldn't have these, but safety)
     "node_modules",     # js deps — reinstalled on demand
-    "backups",          # prior auto-backups — don't nest backups exponentially
-    _QUICK_SNAPSHOTS_DIR,  # each holds a full state.db copy — same reason as ``backups``
+    "backups",          # prior auto-backups AND quick snapshots — don't nest backups exponentially
+    # A snapshot now lives under ``backups/``, which the entry above already covers. This is the
+    # ROOT spelling, kept until every home has run the merge migration: a full backup must not
+    # ship a second copy of the state.db it has already archived, however the home spells it.
+    _QUICK_SNAPSHOTS_LEGACY_ROOT_DIR,
     "checkpoints",      # session-hash-keyed trajectory caches — regenerated, don't port
     # Live CDP browser profiles: Chromium holds their SQLite DBs exclusively locked while running
     # and sqlite3.backup() retries SQLITE_BUSY forever, hanging the backup. Regenerable anyway.
@@ -1280,7 +1294,9 @@ def _create_quick_snapshot_locked(
 ) -> Optional[str]:
     """Create a quick state snapshot of critical files.
 
-    Copies STATE_FILES to a timestamped directory under state-snapshots/.
+    Copies STATE_FILES to a timestamped directory under backups/, beside the full
+    pre-update archives and the pre-update .bak copies — one directory of
+    operator-recoverable copies, rather than a second one holding the same idea.
     Auto-prunes old snapshots beyond the keep limit.
 
     Args:
@@ -1851,7 +1867,7 @@ def create_pre_update_snapshots_all_profiles(
     Same snapshot set, same per-file size cap, same keep policy as the
     invoking profile's snapshot — identical semantics per profile, no
     partial-tier coherence class. Each sibling's snapshot lands under its
-    OWN ``<home>/state-snapshots/`` so per-profile restore tooling finds
+    OWN ``<home>/backups/`` so per-profile restore tooling finds
     it where it expects. Returns ``{profile_name: snapshot_id}`` for the
     siblings that snapshotted successfully. Never raises.
     """
@@ -2072,7 +2088,17 @@ def restore_cron_jobs_all_profiles(
 
 
 def _prune_quick_snapshots(root: Path, keep: int = _QUICK_DEFAULT_KEEP) -> int:
-    """Remove oldest quick snapshots beyond the keep limit. Returns count deleted."""
+    """Remove oldest quick snapshots beyond the keep limit. Returns count deleted.
+
+    A snapshot is a directory holding a ``manifest.json``, and that is the only thing this
+    prunes. It has to be that precise now that ``root`` is the shared ``backups/`` category
+    rather than a directory only snapshots ever occupied: the category also holds the
+    pre-update archives (files, and skipped by the ``is_dir()`` test) and the pre-update
+    ``.bak`` copies. A future writer putting a directory of its own under ``backups/`` would
+    otherwise have it deleted by a retention policy that never heard of it, so the test is the
+    same one :func:`list_quick_snapshots` already uses — a published snapshot always has its
+    manifest, because the atomic publish is what makes it visible.
+    """
     if not root.exists():
         return 0
 
@@ -2080,7 +2106,10 @@ def _prune_quick_snapshots(root: Path, keep: int = _QUICK_DEFAULT_KEEP) -> int:
         (
             d
             for d in root.iterdir()
-            if d.is_dir() and not d.name.startswith(".") and not d.name.endswith(".partial")
+            if d.is_dir()
+            and not d.name.startswith(".")
+            and not d.name.endswith(".partial")
+            and (d / "manifest.json").exists()
         ),
         key=lambda d: d.name,
         reverse=True,
@@ -2112,7 +2141,7 @@ def run_quick_backup(args) -> None:
     if snap_id:
         print(f"State snapshot created: {snap_id}")
         snaps = list_quick_snapshots()
-        print(f"  {len(snaps)} snapshot(s) stored in {display_hermes_home()}/state-snapshots/")
+        print(f"  {len(snaps)} snapshot(s) stored in {display_hermes_home()}/{_QUICK_SNAPSHOTS_DIR}/")
         print(f"  Restore with: /snapshot restore {snap_id}")
     else:
         print("No state files found to snapshot.")

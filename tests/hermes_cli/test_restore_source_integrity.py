@@ -62,7 +62,7 @@ def test_restore_uses_literal_paths_and_preserves_live_connection(
 
     target = home / "state.db"
     _database(target, 3)
-    snapshot = home / "state-snapshots" / "saved"
+    snapshot = home / "backups" / "saved"
     snapshot.mkdir(parents=True)
     source = snapshot / "state.db"
     _database(source, 1)
@@ -94,7 +94,7 @@ def test_corrupt_source_cannot_replace_a_healthy_database(
         db.commit()
     snapshot_id = backup.create_quick_snapshot(hermes_home=home)
     assert snapshot_id
-    source = home / "state-snapshots" / snapshot_id / "state.db"
+    source = home / "backups" / snapshot_id / "state.db"
     with closing(sqlite3.connect(live)) as db:
         db.execute("UPDATE evidence SET value='live'")
         db.commit()

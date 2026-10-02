@@ -5,6 +5,10 @@ HERMES_INSTALL_DIR had its launchers, tool store and install identity written
 into its user data, because the machine root followed HERMES_HOME. This module
 moves them; the tests pin the merge rule (newer file wins, equal time is never
 guessed), that a second run is a no-op, and that user data is left alone.
+
+The home-root relocation passes are covered here too, for what they SAY rather
+than for what they move: an ADJACENT name that never moves is refused once per
+run, and a name travelling with its base is not refused at all.
 """
 
 from __future__ import annotations
@@ -19,7 +23,9 @@ import pytest
 from hermes_cli.layout_migration import (
     MACHINE_PAYLOAD,
     marker_path,
+    migrate_data_root,
     migrate_machine_root,
+    migrate_profile_home,
     read_marker,
 )
 
@@ -337,3 +343,125 @@ def _report():
     from hermes_cli.layout_migration import MigrationReport
 
     return MigrationReport(install_root=Path("."), data_root=Path("."))
+
+
+def test_a_refused_adjacent_name_is_reported_once_per_run_not_once_per_category(tmp_path):
+    """A sidecar is declared beside its BASE, not inside a category, so every category pass
+    over one home reaches it and refuses it again.
+
+    Three categories, three identical sentences about the same ``state.db-wal``: the
+    repetition is the arithmetic of the loop nesting and not of anything on disk, and a report
+    that says the same thing three times is one nobody reads. The refusal itself is unchanged --
+    these are genuinely not relocated on their own -- so what is pinned is that a name survives
+    a run once, in a stable order, and that a second run over the same home says the same thing.
+    """
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "state.db").write_bytes(b"")
+    (home / "auth.json").write_text("{}", encoding="utf-8")
+    for name in ("auth.lock", "state.db-shm", "state.db-wal"):
+        (home / name).write_bytes(b"")
+    categories = ("cache", "state", "runtime")
+
+    report = migrate_profile_home(home, categories=categories)
+
+    assert report.kept == [
+        f"{home / name} (adjacent to its base; never relocated on its own)"
+        for name in ("auth.lock", "state.db-shm", "state.db-wal")
+    ], report.kept
+    assert (home / "state.db").is_file(), "the pinned base does not move, so its sidecars do not"
+    second = migrate_profile_home(home, categories=categories)
+    assert second.kept == report.kept, "an unchanged home must produce an identical report"
+
+
+def test_a_lock_travelling_with_its_base_is_not_reported_as_refused(tmp_path):
+    """The correctness rule the dedup must not cost: a name that moves WITH its base is not refused.
+
+    ``kanban.db`` relocates into ``kanban/`` and its locks are ADJACENT to it, so the unit moves
+    together and the locks end up beside the database they guard. Naming one in ``kept`` would
+    say the opposite -- that it stayed put -- which is the lie the ``derived[1] in relocating``
+    check exists to prevent, so this is the half of the rule that is correctness rather than
+    cosmetics. ``auth.lock`` on the same root is the contrast: its base is the PINNED
+    ``auth.json``, nothing moves, and it is refused exactly once however many categories are asked.
+    """
+    root = tmp_path / "data"
+    root.mkdir()
+    (root / "kanban.db").write_bytes(b"sqlite")
+    (root / "kanban.db.init.lock").write_bytes(b"")
+    (root / "auth.json").write_text("{}", encoding="utf-8")
+    (root / "auth.lock").write_bytes(b"")
+
+    report = migrate_data_root(root, categories=("kanban", "state", "cache"))
+
+    assert (root / "kanban" / "kanban.db").is_file()
+    assert (root / "kanban" / "kanban.db.init.lock").is_file()
+    assert [line for line in report.kept if "kanban.db" in line] == [], report.kept
+    assert [line for line in report.kept if "auth.lock" in line] == [
+        f"{root / 'auth.lock'} (adjacent to its base; never relocated on its own)"
+    ], report.kept
+
+
+def test_the_snapshot_tree_converges_into_backups_and_the_root_spelling_is_absent(tmp_path):
+    """``state-snapshots/`` is one category too many; the merge has to actually converge.
+
+    Four things are pinned, and the merge is the only one that is not obvious from the tables:
+
+    * a POPULATED source tree lands under ``backups/`` -- the row points at the category root,
+      not at a renamed subdirectory, so each snapshot arrives as ``backups/<snapshot-id>/``;
+    * the source is GONE afterwards. A merge that copies leaves the old spelling behind, and
+      the old spelling is exactly what the validator reports as ``misplaced`` for ever after,
+      so "drained" is the condition the whole series uses as its convergence marker;
+    * it is IDEMPOTENT, because the second run must find a drained source and say nothing --
+      a pass that kept reporting the same move would be a pass nobody could turn on;
+    * a snapshot present in BOTH trees is the same snapshot, not two. This is merge mode
+      ``unit``, which ``category_relocations`` already derives from the entry having no
+      filename extension, and it is the right rule here for a reason a date merge would get
+      wrong: a snapshot is a ``state.db`` image plus the manifest that describes it, so
+      interleaving two copies by timestamp would leave a bundle whose database and whose
+      manifest disagree. The destination's copy is authoritative and the source's is dropped.
+    """
+    from hermes_home_layout import PROFILE
+    from hermes_home_layout_check import check_home
+
+    home = tmp_path / "home"
+    source = home / "state-snapshots"
+    kept = home / "backups"
+    for name, label in (("20260814-203829", "pre-update"), ("20260901-040000", "manual")):
+        snapshot = source / name
+        snapshot.mkdir(parents=True)
+        (snapshot / "state.db").write_bytes(name.encode("utf-8"))
+        (snapshot / "manifest.json").write_text(
+            f'{{"id": "{name}", "label": "{label}"}}', encoding="utf-8"
+        )
+    # A pre-update archive already in the destination must survive the move untouched, and a
+    # snapshot already merged by an earlier run must keep the destination's copy.
+    _stamp(kept / "pre-update-2026-08-14-063400.zip", 0)
+    merged = kept / "20260901-040000"
+    merged.mkdir(parents=True)
+    (merged / "state.db").write_bytes(b"destination copy")
+
+    report = migrate_profile_home(home, categories=("backups",))
+
+    assert (kept / "20260814-203829" / "state.db").is_file()
+    assert (kept / "20260814-203829" / "manifest.json").is_file()
+    assert (kept / "pre-update-2026-08-14-063400.zip").is_file()
+    assert (merged / "state.db").read_bytes() == b"destination copy", (
+        "a same-named snapshot on both sides is one snapshot; the destination's copy wins"
+    )
+    assert not source.exists(), "the source must be left absent, not merely emptied"
+    assert not report.conflicts, report.conflicts
+
+    second = migrate_profile_home(home, categories=("backups",))
+    assert second.changed is False and second.conflicts == [], second.as_dict()
+    assert (kept / "20260814-203829" / "state.db").is_file(), "a drained source is never re-touched"
+
+    # And the root spelling is what the validator calls out, which is the whole point of
+    # keeping it a relocation rather than declaring it: a home that has not run this yet
+    # reports honestly instead of looking conformant.
+    unmigrated = tmp_path / "not-migrated"
+    _stamp(unmigrated / "state-snapshots" / "x" / "state.db", 0)
+    report_2 = check_home(PROFILE, unmigrated)
+    assert [(m.name, m.reason, m.belongs) for m in report_2.misplaced] == [
+        ("state-snapshots", "relocated", "backups")
+    ], report_2.misplaced
+

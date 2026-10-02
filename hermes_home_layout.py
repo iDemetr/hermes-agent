@@ -51,10 +51,31 @@ class Category:
 
 PROFILE_CATEGORIES: tuple[Category, ...] = (
     Category("cache", "Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost.", True),
-    Category("state", "Runtime state safe to lose between runs: gateway status, queues, heartbeats, db locks.", True),
+    # NOT disposable, and the correction is about what the contract itself put here. Four real
+    # SQLite databases are relocated into this category by the rows below -- ``projects.db``,
+    # ``verification_evidence.db``, ``memory_store.db`` and ``response_store.db`` -- and they are
+    # the only copies: nothing mirrors them and no backup routine claims them, because
+    # ``hermes_cli.backup`` snapshots a ``*.db`` through ``sqlite3.backup()`` rather than
+    # archiving the file. "Runtime state safe to lose between runs" described the pid/lock rows
+    # and the queues, and the category is genuinely MIXED: those are disposable, the databases
+    # are not. A two-valued flag cannot say that, and it said the wrong half.
+    #
+    # The flag is also cheap to be wrong about. It has exactly two readers in the whole tree --
+    # the contract generator's "Disposable" column and one assertion about ``pets`` -- so the
+    # cost of the wrong value is a published page telling an operator a category is safe to
+    # delete when four of its files are the user's only copy of their projects, verification
+    # evidence, memories and stored responses. Flipping it is one line; being wrong is not
+    # recoverable, because a deleted ``memory_store.db`` does not come back from anywhere.
+    Category(
+        "state",
+        "Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows "
+        "rebuild on the next run, while projects.db, verification_evidence.db, "
+        "memory_store.db and response_store.db are this profile's only copies.",
+        False,
+    ),
     Category("runtime", "Ephemeral process state: active sessions, sandboxes, spawn trees, install locks.", True),
     Category("logs", "Append-only diagnostics: agent.log, errors.log, gateway.log, curator/.", True),
-    Category("backups", "Operator-recoverable copies: config backups, pre-update db snapshots.", False),
+    Category("backups", "Operator-recoverable copies, kept so a previous state can be restored: pre-update full archives, pre-update quick snapshots, config backups and the pre-update db .bak files.", False),
     Category("platforms", "Per-platform adapter state: pairing stores, sessions, tokens, sidecars.", False),
     Category("sessions", "Gateway session records and exports.", False),
     Category("memories", "Long-lived agent memory: MEMORY.md, USER.md.", False),
@@ -63,28 +84,161 @@ PROFILE_CATEGORIES: tuple[Category, ...] = (
     Category("cron", "Scheduled jobs, job locks, execution ledger.", False),
     Category("hooks", "User hooks.", False),
     Category("checkpoints", "Turn checkpoints and rollback state.", False),
-    Category("state-snapshots", "Pre-update quick snapshots, one directory per profile.", False),
-    Category("lsp", "Language servers and their node_modules.", False),
+    # ``state-snapshots`` used to be a category of its own, one level up from here. It is not
+    # any more, and the reason is that it was not a different KIND of thing: a pre-update quick
+    # snapshot is a copy kept so a previous state can be recovered, which is the whole of what
+    # ``backups`` is, and nothing about the copy distinguished it. Two directories holding the
+    # same idea is one directory the operator has to learn, and the split bought nothing -- the
+    # full-archive writer already prunes by name prefix and the snapshot pruner already skips
+    # anything that is not a snapshot, so the two retention policies could not collide even
+    # while they lived apart.
+    #
+    # This is the same destination the ``state.db``-derived ``.bak`` row above already carries
+    # (``DerivedEntry("state.db", "", ".bak", "backups")``), and reusing that spelling is the
+    # point: a second one would have put a backup artefact under a category whose declared
+    # purpose had to be rewritten to mention it.
+    # Disposable, which it was not declared to be. This is a REGENERABLE staging tree, not
+    # author content: ``agent.lsp.install.try_install`` -> ``_install_npm`` runs
+    # ``npm install --prefix <home>/lsp`` (and a Go recipe stages through ``GOBIN`` into the
+    # same tree), so the named step that rebuilds it is a command, not an act of authorship.
+    # Measured on this machine: 36.9 MB, 7525 files, containing exactly ``pyright`` and
+    # ``yaml-language-server`` -- the two npm recipes and nothing else, no user data anywhere
+    # in it. ``website/docs/user-guide/features/lsp.md`` already says the staging dir is fully
+    # Hermes-owned and is removed on a profile reset, so the old claim contradicted the docs
+    # as well as the installer.
+    #
+    # Three caveats, one line each, because "disposable" is a licence to delete and the
+    # operator should know what it costs:
+    #   * with ``lsp.install_strategy`` set to ``manual`` or ``off``, ``try_install`` only
+    #     PROBES for an existing binary, so deleting the tree is permanent -- nothing reinstalls
+    #     it, and the profile has no language servers until the user installs them.
+    #   * with ``lsp.package_manager`` set to ``pnpm`` or ``yarn`` and that manager not
+    #     installed, ``_install_npm`` fails closed rather than falling back to npm, so a
+    #     re-install is not guaranteed either; it is a supply-chain policy, not an oversight.
+    #   * a re-install costs 36 MB of download INSIDE the LSP warmup timeout, so the first
+    #     editor open after a wipe can time out where it used to succeed. That is a latency
+    #     cost, not data loss -- but it is the cost an operator is choosing.
+    Category("lsp", "Regenerable npm staging tree for language servers: node_modules plus the linked binaries in bin/.", True),
     Category("desktop", "Desktop app per-profile state.", False),
     Category("gateway-service", "Generated service wrappers (gateway.cmd/.vbs).", False),
     Category("skins", "User skins.", False),
     Category("pets", "Pet mascots: one directory per slug holding pet.json and its spritesheet, plus cached thumbnails.", False),
     Category("pastes", "Debug pastes and pending pastes.", True),
-    Category("pending", "Pending submitters awaiting approval or install.", True),
+    # The purpose this replaced described a queue of submitters, and there is no such thing in
+    # this tree. The one writer is ``tools/write_approval.py::stage_write``, and it writes
+    # ``pending/<subsystem>/<id>.json`` for exactly two subsystems -- ``memory`` and ``skills``
+    # -- holding STAGED CONTENT that is waiting for a person: ``/memory pending`` and
+    # ``/skills pending`` review it, approve it, and the write is replayed. So this is
+    # unreviewed AUTHORED TEXT sitting in a directory whose "Disposable: Yes" column used to
+    # invite a wipe.
+    #
+    # That is lossy, and the loss is silent. On this machine
+    # ``profiles/job-hunter/pending/memory/0ac2403a.json`` holds two hand-written memory
+    # edits -- a reworded scope-boundary entry and a new presentation-expectation entry,
+    # written by the background-review consolidation and never yet approved -- and the text in
+    # that file exists nowhere else. Nothing regenerates it: the consolidation proposed it once,
+    # and the proposal is the artifact. A reviewer who declines it has not recovered it either.
+    # Hence ``False``, which also means a profile reset stops being a one-key operation while
+    # this directory is non-empty, and that is the correct trade.
+    Category(
+        "pending",
+        "Staged authored content awaiting /memory pending or /skills pending review: "
+        "pending/<memory|skills>/<id>.json, each a proposed write nothing has applied yet.",
+        False,
+    ),
     Category("scripts", "User scripts referenced by cron and webhooks.", False),
     Category("pending-messages", "Outbound messages buffered during shutdown.", True),
 )
 
-DATA_ROOT_CATEGORIES: tuple[Category, ...] = (
-    Category("profiles", "Every profile home, including the default.", False),
+DATA_ROOT_CATEGORIES: tuple[Category, ...] = (    Category("profiles", "Every profile home, including the default.", False),
     Category("kanban", "Kanban boards, workspaces and the kanban database.", False),
     Category("platforms", "Cross-profile platform state and relay queues.", False),
-    Category("shared", "Shared credential stores the user manages. Never moved.", False),
+    # ``shared`` is cross-profile state, and that is the whole of what the name means: the
+    # credential stores the user manages beside the cross-profile databases the profiles share.
+    # It does NOT mean "never moved" — the stores themselves are held at the root by
+    # ``DATA_ROOT_IDENTITY_FILES`` below, and a category purpose that forbade a placement row
+    # would only have been contradicted by the first one written.
+    Category("shared", "Cross-profile state the user manages: the shared credential stores and the shared state database.", False),
     Category("cache", "Regenerable cross-profile data. Safe to delete.", True),
-    Category("state", "Cross-profile runtime state and the shared state database.", True),
+    Category("state", "Cross-profile runtime state: the backup slot, spawn ledger, install id and the TUI's boot hint.", True),
     Category("runtimes", "Downloaded local runtimes (llama.cpp and friends).", True),
     Category("models", "Downloaded model weights.", True),
 )
+
+
+@dataclass(frozen=True)
+class Subcategory:
+    """A named grouping of entries INSIDE one declared category.
+
+    A category is the contract's top-level unit, and it answers "which directory". A
+    subcategory answers the second question a path string cannot: "which of the rows that
+    land in that directory belong together, and what are they". ``cache/models/`` is the case
+    that forced the concept -- it existed as a directory before anything declared it, purely
+    because five home-root rows happened to point into it, and the resulting split tracked
+    arrival order rather than meaning.
+
+    Deliberately NOT a second placement mechanism. ``entries`` holds home-root entry NAMES,
+    never paths, and each of those names already carries its destination in
+    :data:`PROFILE_ROOT_ENTRIES`. The two tables therefore answer different questions about
+    one fact, and :func:`subcategory_disagreements` is what keeps them answering it about the
+    SAME fact -- a row placed inside a declared subcategory that the subcategory does not
+    list, or a subcategory listing a row placed somewhere else, is a grouping nobody agreed
+    on, which is the state this class exists to end.
+
+    ``name`` is the category-relative path (``cache/models``) and ``parent`` is the declared
+    category it must sit inside, kept separately so a typo cannot silently invent a top-level
+    directory: the agreement check rejects a subcategory whose parent is not a category of
+    this side.
+    """
+
+    name: str
+    parent: str
+    purpose: str
+    entries: tuple[str, ...]
+
+
+# The second-level groupings, and the one that is currently declared.
+#
+# ``cache/models`` holds the FETCHED PROVIDER CATALOGS and the capability metadata derived
+# from them: which models a provider offers, how long their context is, and what they can do.
+# That is the line, and it is worth stating because two model-shaped files sit on the other
+# side of it on purpose. ``local_endpoint_probes.json`` answers "was this base_url reachable
+# at time T" and ``image_token_costs.json`` answers "what did this model@host actually charge
+# per image" -- both are MEASUREMENTS this process learned locally, keyed by endpoint, and
+# neither is a catalog the provider published. They are declared in
+# :data:`PROFILE_ROOT_ENTRIES` as loose ``cache/`` entries for the same reason, and moving
+# them would make the grouping a directory of things that sort of resemble models.
+_SUBCATEGORIES: dict[str, tuple[Subcategory, ...]] = {
+    PROFILE: (
+        Subcategory(
+            "cache/models",
+            "cache",
+            "Fetched provider model catalogs and the capability metadata derived from them: "
+            "which models a provider offers, their context lengths, and what they can do.",
+            (
+                # The five that were already here, each because it was a home-root entry that
+                # got a row pointing into a directory this contract had not declared.
+                "models_dev_cache.json", "models_dev_cache.etag",
+                "provider_models_cache.json", "ollama_cloud_models_cache.json",
+                "context_length_cache.yaml",
+                # The seven that were loose in ``cache/`` and are the reason this exists:
+                # 368 KB of OpenRouter metadata, 176 KB of per-endpoint metadata, 50 KB of
+                # reasoning caps, 16 KB of portal recommendations, 10 KB of the catalog
+                # manifest, 3 KB of the curated OpenRouter list, and the router provider's
+                # own catalog, which is not on any disk this was written against.
+                "openrouter_model_metadata.json", "endpoint_model_metadata.json",
+                "reasoning_caps.json", "nous_recommended_cache.json",
+                "model_catalog.json", "openrouter_curated_catalog.json",
+                "router_catalog.json",
+            ),
+        ),
+    ),
+    # The data root's ``models/`` is the DOWNLOADED WEIGHTS, which is a different thing from
+    # the profile side's catalog cache and is why the two roots do not share this name. Nothing
+    # below the data root is a second-level grouping today; the table is here so the first one
+    # is declared rather than discovered.
+    DATA: (),
+}
 
 _CATEGORIES: dict[str, tuple[Category, ...]] = {
     PROFILE: PROFILE_CATEGORIES,
@@ -95,7 +249,9 @@ _CATEGORIES: dict[str, tuple[Category, ...]] = {
 # populated home rather than in what the docs claimed. Forward slashes, first
 # segment is the owning category.
 PROFILE_ROOT_ENTRIES: dict[str, str] = {
-    ".migrated-from-root.json": "state/.migrated-from-root.json",
+    # NOT here: ``.migrated-from-root.json``. See :data:`UNMANAGED_ENTRIES` for why — the short
+    # version is that the file is OURS and the layout does not manage it, so the engine has no
+    # opinion about where it lives and the validator is forbidden from reporting it.
     "local-patches.stamp": "state/local-patches.stamp",
     ".skills_prompt_snapshot.json": "cache/prompt-snapshot.json",
     "models_dev_cache.json": "cache/models/models_dev.json",
@@ -103,12 +259,96 @@ PROFILE_ROOT_ENTRIES: dict[str, str] = {
     "provider_models_cache.json": "cache/models/provider.json",
     "ollama_cloud_models_cache.json": "cache/models/ollama_cloud.json",
     "context_length_cache.yaml": "cache/models/context_length.yaml",
+    # The other half of ``SUBCATEGORIES[PROFILE]``'s ``cache/models``: seven files that were
+    # loose in ``cache/`` and are the reason the grouping had to be DEFINED rather than merely
+    # noticed. ``cache/models/`` existed only because each of these happened to be a home-root
+    # entry that got a row pointing into it, which made the split a coincidence of arrival
+    # order instead of a statement -- and the split did not track model-ness at all, with
+    # ``prompt-snapshot.json`` (not model-related) loose in ``cache/`` while
+    # ``context_length.yaml`` (entirely model-related) sat in ``cache/models/``. These seven
+    # are model-related and were on the wrong side of that line.
+    #
+    # They are rows on ``PROFILE_ROOT_ENTRIES`` rather than members of a second placement
+    # table, so the resolver, the migration and the validator all reach them by the one
+    # mechanism they already use. What :data:`SUBCATEGORIES` adds is the GROUPING: which of
+    # those rows belong together, and why -- a question the path strings cannot answer.
+    "openrouter_model_metadata.json": "cache/models/openrouter_model_metadata.json",
+    "endpoint_model_metadata.json": "cache/models/endpoint_model_metadata.json",
+    "reasoning_caps.json": "cache/models/reasoning_caps.json",
+    "nous_recommended_cache.json": "cache/models/nous_recommended_cache.json",
+    "model_catalog.json": "cache/models/model_catalog.json",
+    "openrouter_curated_catalog.json": "cache/models/openrouter_curated_catalog.json",
+    # Not on any disk this was written against, and declared anyway: the router provider's
+    # catalog is the seventh of the same shape, and a row that appears only once the file
+    # does is a row that gets written by whoever finds the bug.
+    "router_catalog.json": "cache/models/router_catalog.json",
+    # The NON-model half of ``cache/``, declared so the category stops being half-declared.
+    # Each of these is a home-root entry the code spells ``<home>/cache/<name>``, which is the
+    # shape the contract could not see for the same reason the ``gateway*`` names were
+    # invisible: a destination written at a call site instead of resolved from a row.
+    #
+    # ``oauth_heal_clean.json`` is the one that makes ``cache``'s own purpose string wrong, and
+    # it is declared here rather than moved because the fix belongs to that string and the
+    # operator deferred it. The file is written mode 0600 and its own comment says why: it
+    # records a fingerprint of the CREDENTIAL STORES, so its content names credential-store
+    # paths. ``cache`` is documented as "safe to delete; nothing is lost", and
+    # ``hermes_cli.backup._KEPT_CACHE_SUBDIRS`` already contradicts that by carving six
+    # subdirectories back out of the archive -- so a category that holds credential-adjacent
+    # material is already contradicting its own published sentence, and this row is the
+    # evidence rather than a new problem. Recorded, not fixed, on purpose.
+    "oauth_heal_clean.json": "cache/oauth_heal_clean.json",
+    "plugin_toolset_keys.json": "cache/plugin_toolset_keys.json",
+    "schema_columns.json": "cache/schema_columns.json",
+    "tool_discovery_cache.json": "cache/tool_discovery_cache.json",
+    # Two empty-directory writers. They are rows because a directory a subsystem ``mkdir``s on
+    # first use is a name the contract should account for, and because ``merge_tree`` treats an
+    # extensionless entry as a directory and merges it as a unit -- the browser-use profile dir
+    # holds a locked SQLite store, and interleaving two of those by timestamp is the failure
+    # the unit rule exists to prevent.
+    "browser-use": "cache/browser-use",
+    "terminal": "cache/terminal",
+    # NOT here: ``cache/.uv_self_update_stamp``. It is a 0-byte file present in a populated
+    # home with NO writer anywhere in the tree and no reader (``rg uv_self_update_stamp`` finds
+    # nothing outside the file itself) -- whatever wrote it was retired and left the stamp
+    # behind. It is recorded as DEAD rather than declared, because declaring it would put a
+    # name nobody creates into the contract's list of things Hermes does, and a row with no
+    # writer is how a table starts asserting futures. It also cannot be a ``DerivedEntry``: the
+    # contract has no notion of a dotfile inside a category for the same reason
+    # ``gateway.loop-tick.<pid>.sock`` gets no row.
+    #
+    # Nothing here deletes it. It is 0 bytes and costs nothing, and an operator deciding what
+    # a stray file in their own home is entitled to do that themselves.
     "sticker_cache.json": "state/sticker_cache.json",
     "processes.json": "state/processes.json",
     "channel_directory.json": "state/channel_directory.json",
     "channel_aliases.json": "state/channel_aliases.json",
     "gateway_state.json": "state/gateway_state.json",
     "gateway_voice_mode.json": "state/gateway_voice_mode.json",
+    # The gateway's own liveness and shutdown evidence, under ``state/`` where the code has
+    # always written it. A survey of one populated profile home found 24 ``gateway*``
+    # artifacts and only 6 declared as rows; these three were among the 18 the validator
+    # STRUCTURALLY could not see, because each is spelled as a ``joinpath`` off the home rather
+    # than as a name any table resolves. The contract already held ``state/`` as a category and
+    # these files as its members -- what was missing was the row, and the row is what lets a
+    # reader resolve by NAME instead of re-spelling the destination. That is the difference
+    # this table exists to make: a name declared once and looked up, rather than a destination
+    # copied into six call sites that can each drift.
+    #
+    # ``gateway.heartbeat`` is the 30s OFF-LOOP RSS/MemAvailable sample
+    # (``gateway.shutdown_watchdog.write_loop_heartbeat``) and the first half of the two-witness
+    # liveness probe (``hermes_cli.gateway.probe_gateway_loop_liveness``). It is evidence about
+    # the running process rather than a log line: staleness alone proves nothing, because the
+    # write moved off the loop it is meant to report on, and the loop-tick socket is what
+    # confirms schedulability. ``gateway.lifecycle.json`` is the durable termination-reason
+    # sentinel (``gateway.lifecycle_ledger``): a previous ``phase == "running"`` is an unclean
+    # death, and the heartbeat supplies the enrichment, so this file is an INPUT to the
+    # forensics ledger rather than a receipt of it. ``gateway.start-attestation.json`` is the
+    # one-shot record of which PIDs a ✓ vouched for, so a death AFTER the polling CLI exits is
+    # reported by the NEXT invocation instead of silently passing; the updater's cold-start
+    # resume consumes it across a process boundary, which is why it carries a generation.
+    "gateway.heartbeat": "state/gateway.heartbeat",
+    "gateway.lifecycle.json": "state/gateway.lifecycle.json",
+    "gateway.start-attestation.json": "state/gateway.start-attestation.json",
     "gateway.pid": "runtime/gateway.pid",
     "gateway.lock": "runtime/gateway.lock",
     # NOT here: ``auth.lock``. It is ``auth_path.with_suffix(".lock")`` from
@@ -121,6 +361,46 @@ PROFILE_ROOT_ENTRIES: dict[str, str] = {
     ".sync.lock": "runtime/sync.lock",
     "gateway-starts.log": "logs/gateway-starts.log",
     "interrupt_debug.log": "logs/interrupt_debug.log",
+    # The gateway's own diagnostics, under ``logs/`` beside every other log. Same argument as
+    # the ``state/`` gateway rows above: the bytes were already in the right place and the
+    # contract could not see them, because a log is opened as ``<log_dir>/<name>`` and never
+    # resolved from a name any table holds.
+    #
+    # The naming itself is the reason this was invisible: five of the six spell the compound
+    # with a hyphen (``gateway-exit-diag``) or as one word (``gateway_faulthandler``), and only
+    # the pair the logging subsystem owns uses the dot. A grep for ``gateway.log`` found one of
+    # six, so declaring them by name is the only way the category can be checked at all.
+    #
+    # ``gateway.log`` is the component handler ``hermes_logging.setup_logging`` installs for
+    # ``mode="gateway"``; ``gateway.error.log`` is the launchd backend's timestamped stderr sink
+    # (macOS only -- systemd and the Windows task inherit their own streams).
+    "gateway.log": "logs/gateway.log",
+    "gateway.error.log": "logs/gateway.error.log",
+    # ``gateway-exit-diag.log`` is written by TWO owners on purpose: the CLI's
+    # ``_make_exit_diag`` recorder and ``lifecycle_ledger._append_exit_diag``. One owner is not
+    # enough, because the death the file exists to explain is precisely the one that happened
+    # before the CLI's recorder was ever installed. ``gateway-shutdown-watchdog.log`` holds the
+    # faulthandler dump the hard-exit backstop writes when the asyncio drain is wedged --
+    # best-effort, and the only record of a shutdown that never completed. The two Windows
+    # names below are the stdout/stderr sidecars the windowless service paths use when
+    # ``sys.stderr`` is None (a VBS or ``pythonw`` launcher): ``gateway_faulthandler.log`` for
+    # the SIGUSR2/stack dump, ``gateway-stdio.log`` for a stray ``print()``, because with
+    # DEVNULL a gateway killed moments after respawn left zero trace at all.
+    "gateway-exit-diag.log": "logs/gateway-exit-diag.log",
+    "gateway-shutdown-watchdog.log": "logs/gateway-shutdown-watchdog.log",
+    "gateway_faulthandler.log": "logs/gateway_faulthandler.log",
+    "gateway-stdio.log": "logs/gateway-stdio.log",
+    # A RENAME into a declared category, and deliberately NOT one of the ``name -> name``
+    # identity rows further down: the old spelling carried an underscore where the category
+    # spells a hyphen, so the destination is a DIFFERENT name and a copy at the root is a home
+    # the migration has not reached, not a conforming one. That is why the validator reports it
+    # as ``misplaced``, and why that is the honest verdict: ``migrate_category_root(home,
+    # category="pending-messages")`` relocates this row like any other, so while the name sits
+    # at the root there IS work left to do. Declaring it a category instead would exempt the
+    # root spelling from the check entirely -- and the thing that could write a stray
+    # ``pending_messages/`` back to the root would then go unreported: silence bought with a
+    # row that was already right, paid for with the bucket that catches a genuinely scattered
+    # file.
     "pending_messages": "pending-messages",
     "plugin-update-checks": "cache/plugin-update-checks",
     "source-checks": "cache/source-checks",
@@ -152,10 +432,35 @@ PROFILE_ROOT_ENTRIES: dict[str, str] = {
     ".hermes_history": "state/history",
     "moa-traces": "cache/moa-traces",
     "telemetry": "state/telemetry",
-    # The ``name -> name`` rows below are the categories themselves (identity
-    # mapping). They carry no placement decision, but listing them means the
-    # validator sees every declared category as a declared root entry and cannot
-    # report one as undeclared.
+    # Two home-root ``gateway*`` names that DO relocate, which is a different decision from the
+    # four pinned in ``PROFILE_IDENTITY_FILES`` below and is argued there. The short version:
+    # every reader and writer of each of these two is in this tree, so repointing them is a
+    # one-line change in the same commit -- which is the whole test the pinned four fail.
+    #
+    # ``.gateway-launchd-unsupported`` is the macOS-only receipt that launchd cannot supervise
+    # this host (exit 5/125, macOS 26+). It is written by the fallback that starts the gateway
+    # detached instead, cleared on a successful bootstrap, and read by exactly one accessor
+    # (``hermes_cli.gateway_launchd._launchd_unsupported_marker_exists``, for
+    # ``launchd_status()``) -- so it is runtime state about the CURRENT boot and ``state/`` is
+    # its home. A Windows home never has one, and a macOS home still holding one at the root
+    # reports ``misplaced`` until the migration runs, which is the honest verdict.
+    ".gateway-launchd-unsupported": "state/.gateway-launchd-unsupported",
+    # ``gateway_migration.json`` is the manifest of an UNFINISHED standalone->multiplex
+    # migration, and it is NOT disposable in the sense the word usually carries on this page.
+    # It is what a re-run reads to RESUME rather than start over, so losing it costs the
+    # parked-profile bookkeeping and a second fleet restart: the migration still converges,
+    # it just redoes the work and re-parks what it had unparked. It is runtime state about an
+    # operation in flight, which is precisely what ``state/`` is, and its only accessor is
+    # ``hermes_cli.gateway_migrate._manifest_path`` -- the updater's
+    # ``maybe_auto_migrate_after_update`` reads it through that same one.
+    "gateway_migration.json": "state/gateway_migration.json",
+    # The ``name -> name`` rows below are the categories themselves (identity mapping), and they
+    # are the ONLY rows here that are one. A declared category is exempt from the misplaced
+    # bucket by its own name, so a row that renames an entry INTO a category (``pending_messages``
+    # -> ``pending-messages``) must keep a different destination spelling to stay a relocation --
+    # see the comment on that row. These carry no placement decision, but listing them means the
+    # validator sees every declared category as a declared root entry and cannot report one as
+    # undeclared.
     "checkpoints": "checkpoints",
     "memories": "memories",
     "skills": "skills",
@@ -165,9 +470,43 @@ PROFILE_ROOT_ENTRIES: dict[str, str] = {
     "logs": "logs",
     "sessions": "sessions",
     "backups": "backups",
-    "state-snapshots": "state-snapshots",
+    # The category identity rows above are the ``name -> name`` spelling. This one is a RENAME:
+    # ``state-snapshots`` is no longer a category, it is the directory a profile's quick
+    # snapshots live in, and its home is ``backups``. So the destination is a DIFFERENT name and
+    # a copy at the root is a home the migration has not reached, not a conforming one -- which
+    # is exactly what keeps the root spelling reportable as ``misplaced`` rather than exempt
+    # (same argument as ``pending_messages`` below).
+    #
+    # It points at the category root and NOT at ``backups/state-snapshots``, and that is the
+    # merge rather than a second spelling of the old one: the source tree's own entries are the
+    # snapshots, so moving the TREE into ``backups/`` lands each snapshot at
+    # ``backups/<snapshot-id>/`` beside the archives, which is one place to look. It also fixes
+    # the merge rule without a special case -- ``category_relocations`` reads the mode off the
+    # entry's name, and a name with no filename extension is a directory, so this row already
+    # carries ``mode="unit"``. A snapshot present in both trees is the same snapshot, not two:
+    # the destination's copy is authoritative and the source's is dropped whole, which is right
+    # for a directory holding a ``state.db`` image and the manifest that describes it. Merging
+    # those by timestamp would pair one snapshot's database with another's manifest.
+    "state-snapshots": "backups",
     "lsp": "lsp",
     "desktop": "desktop",
+    # PER-PROFILE BY CONSTRUCTION, and the row is here precisely to say it does not move.
+    # ``hermes_cli.gateway_windows.get_task_script_path`` anchors the directory to the ACTIVE
+    # profile's home, ``get_task_name`` suffixes the filename per profile, and
+    # ``hermes_service_roots`` (``:132-136``) uses the literal ``<home>/gateway-service`` path
+    # as an OWNERSHIP classifier: a scheduled task is Hermes's only if its binary path starts
+    # under one of those roots. Folding it into a shared location would therefore let one
+    # profile's ``uninstall`` delete another profile's launcher -- which is the exact hazard
+    # ``hermes_cli.gateway_windows_legacy._targets_this_home`` exists to prevent, and whose own
+    # docstring is the sentence: the bare name is also the live identity of the default profile.
+    # A shared directory would make that discrimination impossible rather than merely fiddly.
+    #
+    # And within it, ``Hermes_Gateway[_sfx].cmd`` is dead content on a LOAD-BEARING path: every
+    # launcher derives its ``.vbs`` from the ``.cmd``'s PATH with ``with_suffix`` and then reads
+    # the ``.vbs``, so the ``.cmd``'s own bytes are read by nothing at all. It is recorded here
+    # rather than deleted -- the path is what the Scheduled Task and the Startup entry point at,
+    # and a per-profile install is expected to leave a launcher pair behind -- but nothing should
+    # later read those bytes expecting them to be the source of truth.
     "gateway-service": "gateway-service",
     "skins": "skins",
     "pets": "pets",
@@ -182,24 +521,33 @@ PROFILE_ROOT_ENTRIES: dict[str, str] = {
 
 DATA_ROOT_ENTRIES: dict[str, str] = {
     "kanban.db": "kanban/kanban.db",
-    "shared-state.db": "state/shared-state.db",
+    # NOT here: ``desktop-build-stamp.json`` and ``web-ui-build-stamp.json``. A build receipt
+    # records what a build produced and is overwritten by the next one, and what it produced is
+    # the INSTALLATION — ``apps/desktop/release/`` inside the checkout, never a byte of user
+    # data. The data root is user data (``get_default_hermes_root()``), so a desktop build
+    # receipt kept the APP_DATA/USER_DATA split inverted: re-homing ``HERMES_HOME`` moved a
+    # statement about files that live under ``get_install_root_dir()``. They are therefore
+    # machine payload — ``hermes_cli.layout_migration.MACHINE_PAYLOAD`` carries them from
+    # ``<data root>/cache/<name>`` to ``<install root>/cache/<name>``, beside the install's
+    # other caches — and ``hermes_cli.gui_uninstall`` reads the desktop one off the install root.
+    #
+    # They are NOT contract rows here on purpose. A row is a statement about the data root, and
+    # this contract describes the two home roots only: the install root is deliberately out of
+    # scope for the published contract (see ``generate_home_layout_contract._INSTALL_ROOT_NOTE``),
+    # so the machine side's placement lives with the machine side's mover. Declaring them would
+    # put the same name in two tables that answer for two different roots — the contradiction
+    # ``DATA_ROOT_IDENTITY_FILES`` already documents at ``active_profile``.
+    "shared-state.db": "shared/shared-state.db",
     "spawn-ledger.json": "state/spawn-ledger.json",
     "bot_relay": "platforms/relay",
     "install_id": "state/install_id",
-    # Build receipts. A receipt records what a build produced, and the next build
-    # produces another one, so losing one costs a rebuild and nothing else --
-    # ``gui_uninstall.source_built_gui_artifacts`` already lists the desktop one
-    # as a removable source-build artifact beside ``dist/``/``release/``/
-    # ``node_modules``. Current builders publish ``hermes-build.json`` inside the
-    # product's out directory (``scripts/build/freshness.mjs``); these are the
-    # home-root spelling of the same receipt.
-    "desktop-build-stamp.json": "cache/desktop-build-stamp.json",
-    "web-ui-build-stamp.json": "cache/web-ui-build-stamp.json",
     # The TUI's flash-free theme boot cache (``ui-tui/src/lib/themeBoot.ts``,
-    # resolved against ``HERMES_HOME``). Its own docstring calls it "a hint, never
-    # an authority" and calls a failed write cosmetic: the next launch just flashes
-    # once and repopulates it from the gateway skin and the terminal's own answers.
-    "tui-theme-boot.json": "cache/tui-theme-boot.json",
+    # resolved against ``HERMES_HOME``). It belongs in ``state/``, not ``cache/``: it is not
+    # regenerable data a user is losing anything by wiping, it is the hint the next launch
+    # REPLAYS to avoid one frame of the wrong theme, and the file the TUI writes beside it on
+    # every settled answer. Its own docstring calls it "a hint, never an authority" and calls a
+    # failed write cosmetic — but cosmetic means "flash once", not "no answer next launch".
+    "tui-theme-boot.json": "state/tui-theme-boot.json",
     # Locks, not data. ``.backup.lock`` is the cross-process backup slot
     # (``hermes_cli.backup._backup_operation_lock``) and ``auth.lock`` is
     # ``auth_path.with_suffix(".lock")`` from ``hermes_cli.auth._auth_store_lock``
@@ -242,19 +590,64 @@ _ROOT_ENTRIES: dict[str, dict[str, str]] = {
     DATA: DATA_ROOT_ENTRIES,
 }
 
-# Files that MUST stay at the home root and must never be moved: they are what
-# ``hermes_constants._HERMES_HOME_MARKERS`` / ``_PROFILE_IDENTITY_MARKERS`` read
-# to answer "is this a Hermes home" and "is this a live profile". Moving one
-# silently makes the home look like an arbitrary directory, and the profile stops
-# being listed, served and resolvable with ``-p``.
+# Names that MUST stay at the home root and must never be moved. The first reason
+# a name earns a place here is that ``hermes_constants._HERMES_HOME_MARKERS`` /
+# ``_PROFILE_IDENTITY_MARKERS`` read it to answer "is this a Hermes home" and "is
+# this a live profile". Moving one silently makes the home look like an arbitrary
+# directory, and the profile stops being listed, served and resolvable with ``-p``.
 #
-# A name is also pinned here when it is read at the root by an owner that is NOT
-# Python -- the same reason ``active_profile`` is on the data side. Relocating such a
-# name on this side's say-so splits one protocol across two spellings, and every
-# owner that was not repointed keeps reading the old path in silence.
+# Identity detection is the FIRST reason, not the only one, and this table is the
+# only place that can say so: "never relocate this" has to be a declaration somebody
+# reads, because the alternative is a relocation whose reader nobody repointed --
+# which is how a contract row and the file on disk drift apart in the first place.
+# Four reasons earn a member, each spelled out at its row:
+#
+# 1. IDENTITY DETECTION reads it to decide a home or a profile is real.
+# 2. AN OWNER OUTSIDE PYTHON reads it at the home root -- the same reason
+#    ``active_profile`` is on the data side. Relocating such a name on this side's
+#    say-so splits one protocol across two spellings, and every owner that was not
+#    repointed keeps reading the old path in silence.
+# 3. A CROSS-PROCESS HANDSHAKE exchanges it inside a TTL window, between two live
+#    processes that are not the one writing the row.
+# 4. ITS LOCATION IS PART OF WHAT IT IS: a path-length budget, or a bind address
+#    an already-connected peer has resolved.
+#
+# They share one test, and it is the test that matters: the reader that breaks is
+# not one this commit can repoint in the same breath as the row. A name whose every
+# reader is in this tree does not belong here however short-lived it is -- see
+# ``.gateway-launchd-unsupported`` in ``PROFILE_ROOT_ENTRIES``, which is
+# root-resident, macOS-only and 60-second-lived, and still relocates.
 PROFILE_IDENTITY_FILES: tuple[str, ...] = (
     "config.yaml", ".env", "SOUL.md", "auth.json", "state.db",
-    "profile.yaml", "HERMES.md", "IDENTITY.md",
+    "profile.yaml",
+    # NOT here, and this is the correction rather than a deletion: ``HERMES.md`` and
+    # ``IDENTITY.md`` sat in this table on the strength of a claim that was false, and a pinned
+    # name is a promise about a reader. ``_PROFILE_IDENTITY_MARKERS`` -- the constant
+    # ``named_profile_has_identity`` / ``named_profile_has_servable_identity`` actually decide a
+    # profile is live with -- is ``("config.yaml", ".env", "SOUL.md", "profile.yaml",
+    # "auth.json", "state.db")`` and contains NEITHER of them. Pinning a name nothing reads
+    # asserts a reader that does not exist, and this table's whole contract is that its members
+    # are load-bearing; ``_PIN_REASONS`` in the contract generator duly printed
+    # "Identity detection (``_PROFILE_IDENTITY_MARKERS``)" beside two names that constant does
+    # not hold, so the published page was making the same false claim in a second file.
+    #
+    # What they actually are, in both cases, and neither is a home-root identity file:
+    #
+    # * Both are OpenClaw IMPORT ARTEFACTS. ``website/docs/guides/migrate-from-openclaw.md``
+    #   lists ``IDENTITY.md`` with the disposition "Merge into SOUL.md" -- it is a file the
+    #   converter reads out of an OpenClaw workspace and folds into the one identity file
+    #   identity detection really does read. The operator deleted them.
+    # * ``HERMES.md`` is a PROJECT-CONTEXT file, and a different mechanism finds it.
+    #   ``agent/prompt_builder._load_hermes_md`` (``:142-147``) walks UP FROM THE CWD to the
+    #   git root looking for ``.hermes.md`` / ``HERMES.md``, exactly as it does for
+    #   ``AGENTS.md`` and ``CLAUDE.md``. That is a repository-scoped search with a
+    #   repository-scoped answer; it is anchored to a project directory, not to a Hermes home,
+    #   so a ``HERMES.md`` at a home root was never going to be found by it and was never going
+    #   to decide anything about the home.
+    #
+    # So do not re-add them on the strength of the name or of the folder they once sat in. If
+    # one of them is ever wanted back, the argument to make is about the reader that would
+    # follow it, and ``_PROFILE_IDENTITY_MARKERS`` is the list to put it on.
     # ``.hermes-update-in-progress`` is the update concurrency guard, and it is a
     # CROSS-LANGUAGE constant: these four owners read it at the home root and none of them
     # reads this table --
@@ -279,8 +672,76 @@ PROFILE_IDENTITY_FILES: tuple[str, ...] = (
     # regression by the validator. It travels with the marker it guards and is pinned for
     # the same reason.
     ".hermes-update-in-progress", ".hermes-update-in-progress.mutex",
+
+    # The gateway's POSIX control socket, and the pointer that records where a fallback copy
+    # of it was bound. Both were undeclared, so a POSIX home carrying either was reported as
+    # an ``undeclared`` regression -- and neither can be declared as a relocation, for a
+    # reason that is about the NAME'S LENGTH and not about tidiness.
+    #
+    # ``gateway/control_socket.resolve_server_socket_path`` keeps the socket at
+    # ``<home>/gateway.sock`` only while the whole path fits ``_MAX_UNIX_PATH`` (100 bytes, a
+    # margin under the 104/108 ``sun_path`` cap). A home that is too deep gets the socket in
+    # the temp dir instead, plus ``gateway.sock.path`` at the home recording where. So the
+    # socket's location is a FUNCTION of how long it is: inserting ``state/`` in front of it
+    # makes every path six bytes longer, which does not move a boundary -- it pushes MORE homes
+    # over it and hands more homes the two-hop pointer indirection. A relocation here makes
+    # the layout worse for the case the fallback exists to handle.
+    #
+    # And the socket is a live bind address, not a file: an AF_UNIX socket already bound and
+    # listened on must keep the exact pathname its peers resolved. The migration moves a name
+    # by rename, so relocating one hands every connected client an address nothing is
+    # listening on while the process believes it is still serving. ``resolve_client_socket_path``
+    # treats a connectable socket as liveness and falls back to a PID scan when it does not
+    # answer, so the failure mode is a degraded heuristic rather than an outage -- which is
+    # exactly why it is not a failure worth trading a path-length regression for.
+    #
+    # ``gateway.sock.path`` is pinned with it and for one more reason: it is the ONLY durable
+    # record of where a fallback socket actually is, so it is written by the server and read by
+    # every client, and it exists exactly when ``<home>/gateway.sock`` does NOT. Move one
+    # without the other and the pointer is a file naming a socket nobody binds. Neither
+    # ``resolve_server_socket_path`` nor ``resolve_client_socket_path`` is repointed, and that
+    # is the point: the decision is that nothing here moves.
+    "gateway.sock", "gateway.sock.path",
+
+    # The two 60-second handshake markers that make an intentional gateway exit distinguishable
+    # from an unexpected one. An unexpected SIGTERM must exit NON-ZERO so a service manager
+    # revives the gateway; a deliberate ``hermes gateway stop`` or ``--replace`` must exit 0.
+    # Nothing in the signal path can tell them apart -- both arrive as SIGTERM -- so the
+    # STOPPER writes one of these first and the TARGET consumes it, and the content is the
+    # target's pid plus its process start time (a PID-reuse guard, because the window is long
+    # enough to recycle one).
+    #
+    # Declared ROOT-PINNED, like ``.hermes-update-in-progress`` above, and not relocated, for
+    # the reason that marker is pinned scaled down: the writer and the reader are two different
+    # live processes and only one of them is this commit. ``hermes gateway stop`` writes
+    # ``.gateway-planned-stop.json`` and then WAITS for the target to exit; the target is a
+    # gateway process whose own code resolves the marker path independently. There is no
+    # version of "repoint both readers in the same commit" -- the reader is a binary that may
+    # already be running, and a home is routinely upgraded while its gateway keeps serving.
+    #
+    # And the failure of getting this wrong is not a stale file. ``gateway/run.py``'s shutdown
+    # handler consumes ``.gateway-planned-stop.json`` once; if the file is not where the
+    # running target looks, the consume misses, the deliberate stop reads as an unexpected
+    # signal death, and the target exits 1 -- so systemd's ``Restart=on-failure`` and launchd's
+    # ``KeepAlive`` revive the gateway the operator just stopped, and the STOPPED gateway's
+    # sockets are already closed when the supervisor notices. The 60s TTL bounds how long a
+    # stale marker can hurt; it does nothing about a marker the target cannot see at all. That
+    # asymmetry is the decision: a short TTL makes these disposable-looking, and looking
+    # disposable is exactly what they must not be judged on.
+    #
+    # ``.gateway-takeover.json`` is the same handshake with a different payload (the replacer
+    # vouches for the target's identity) and the same reasoning, so the two travel together
+    # here. Both are also read at the root, spelled as bare literals, from a signal handler
+    # that must not import anything heavy (``gateway/shutdown_forensics._shutdown_context``),
+    # which is a fourth reason to want the name in one place rather than two.
+    ".gateway-planned-stop.json", ".gateway-takeover.json",
 )
 
+# The data root's pinned names. All three earn the place by reason 1 above
+# (identity detection reads them to decide a root is a Hermes root and which profile is
+# sticky-active); none has reached reasons 3 or 4, and the profile side is where those are
+# argued. A data root is far more often the operator's own version-control repository, so a
+# fourth reason here would need a much stronger argument than on a profile home.
 DATA_ROOT_IDENTITY_FILES: tuple[str, ...] = (
     # ``MIGRATED_TO_PROFILES_DEFAULT.md`` is the root migration pointer read by
     # ``hermes_constants._root_is_migrated``. ``active_profile`` is the sticky
@@ -291,16 +752,51 @@ DATA_ROOT_IDENTITY_FILES: tuple[str, ...] = (
     "MIGRATED_TO_PROFILES_DEFAULT.md", "active_profile",
     # ``auth.json`` is the machine-wide credential store
     # (``hermes_cli.auth._global_auth_file_path`` returns ``<data root>/auth.json`` under profile
-    # mode), and the ``shared`` category above already says the credential stores the user manages
-    # never move. It was undeclared until now, which meant a profile-mode install reported its own
-    # global auth store as an ``undeclared`` regression — and, worse, left the ADJACENT
-    # ``auth.lock`` row below with a base no table claimed.
+    # mode). It is held at the root by THIS table, not by the ``shared`` category above: the
+    # category says what the directory is for, and its own rows are relocation rows. It was
+    # undeclared until now, which meant a profile-mode install reported its own global auth store
+    # as an ``undeclared`` regression — and, worse, left the ADJACENT ``auth.lock`` row below
+    # with a base no table claimed.
     "auth.json",
 )
 
 _IDENTITY_FILES: dict[str, tuple[str, ...]] = {
     PROFILE: PROFILE_IDENTITY_FILES,
     DATA: DATA_ROOT_IDENTITY_FILES,
+}
+
+# Names Hermes WRITES at a home root for a person -- or a machine with a text
+# editor -- to read, and which no code reads back.
+#
+# This is a third bucket and neither existing one fits honestly:
+#
+# * not :data:`DATA_ROOT_IDENTITY_FILES`, because every member of THAT table is
+#   read by code. ``MIGRATED_TO_PROFILES_DEFAULT.md`` is read by
+#   ``hermes_constants._root_is_migrated``; this receipt is read by nobody. Putting
+#   it in the identity table would assert a reader that does not exist, and the
+#   table's whole contract is that its members are load-bearing.
+# * not :data:`UNMANAGED_ENTRIES`, because every member of THAT table is a name
+#   Hermes neither creates nor classifies. This one is written by
+#   ``hermes_cli.layout_migration`` on a run that changed something, so it is
+#   Hermes's own.
+#
+# Declaring it is what keeps the validator from calling the receipt a regression.
+# The file it would otherwise trip over is written by the very migration the
+# validator exists to audit, so "a new root file the checker does not know about"
+# is the one regression this series must not produce while fixing the others.
+DATA_ROOT_MARKERS: tuple[str, ...] = (
+    # The human-readable record of the layout migration, mirroring the pointer
+    # ``scripts/migrate_default_profile.py`` already writes for the root->profiles
+    # move. Written by ``hermes_cli.layout_migration.write_layout_receipt`` only when a
+    # run actually moved something, and rewritten by each later converging run so it
+    # never names a move that did not happen. It is NOT a convergence marker: nothing
+    # branches on it, and deleting it costs nothing but the history.
+    "MIGRATED_TO_LAYOUT_CONTRACT.md",
+)
+
+_MARKERS: dict[str, tuple[str, ...]] = {
+    PROFILE: (),
+    DATA: DATA_ROOT_MARKERS,
 }
 
 
@@ -337,6 +833,19 @@ class DerivedEntry:
 # writes a ``.bak`` snapshot beside the file it copied. A table of literal
 # entries cannot list any of those, so the validator reported every one of them
 # as a violation on a real, healthy home.
+#
+# WHAT THIS TABLE CANNOT REACH, and why that is not a gap to close. Every row is
+# matched against the home ROOT listing -- ``check_home`` does one ``iterdir()`` of
+# the home and nothing below it, which is also what keeps it from walking into the
+# junctions ``lsp`` and ``pets`` really are. So a derived name that lives INSIDE a
+# category is out of its reach by construction, and the concrete case is
+# ``state/gateway.loop-tick.<pid>.sock``: one UNIX socket per gateway PID, created and
+# unlinked by the running gateway itself, whose whole point is that the ``<pid>`` varies.
+# It is not a home-root entry, it needs no row, and adding one would mean teaching the
+# validator to descend -- which buys nothing, because a name inside ``state/`` is already
+# inside a declared category, and a sub-path rule that could not be checked by the one
+# ``iterdir()`` the validator is allowed would be a second, unchecked declaration.
+# So: no mechanism is invented for it, and this comment is the record of why.
 #
 # Order is part of the contract: the table is scanned in order and the first
 # match wins, so the ADJACENT sidecar rows come before the ``.lock``/``.bak``
@@ -390,7 +899,7 @@ _DERIVED_ENTRIES: dict[str, tuple[DerivedEntry, ...]] = {
     ),
     # The data side declares no ADJACENT rows for SQLite itself: its two databases
     # are RELOCATABLE root entries (``kanban.db`` -> ``kanban/kanban.db``,
-    # ``shared-state.db`` -> ``state/shared-state.db``), so a ``-wal``/``-shm``
+    # ``shared-state.db`` -> ``shared/shared-state.db``), so a ``-wal``/``-shm``
     # follows the database it belongs to and is accounted for by that same move
     # rather than by a row of its own.
     #
@@ -428,7 +937,26 @@ _DERIVED_ENTRIES: dict[str, tuple[DerivedEntry, ...]] = {
 # every real machine. ``.machine-root-migrated.json`` is this series' own
 # convergence marker: Hermes writes it, but the operator owns the neighbourhood.
 UNMANAGED_ENTRIES: dict[str, tuple[str, ...]] = {
-    PROFILE: (".git", ".gitignore", ".gitattributes"),
+    # ``.migrated-from-root.json`` is the root->profiles migration marker, and it is in this
+    # table rather than in ``PROFILE_ROOT_ENTRIES`` for the operator's ruling: the file is OUR
+    # OWN artefact and the layout does not manage it. It was carrying a row to ``state/`` and
+    # ``hermes_constants._root_is_migrated`` was reaching it through ``get_hermes_home_path``,
+    # which couples a boot-path read to a contract row — and raises ``KeyError`` the moment that
+    # row is not there. That is the wrong way round for a marker: its reader must not be able to
+    # fail because a table changed.
+    #
+    # The bucket fits, and the difference from the three git names above is the whole point. A
+    # git name is the OPERATOR's file that Hermes neither creates nor classifies; this one is
+    # Hermes's own file that the layout deliberately declines to manage. Same consequence for the
+    # validator — skipped, reported in its own informational bucket, never a failure — reached
+    # for the same reason: the file is present in the home, it is ours, and the layout has
+    # nothing to say about where it belongs.
+    #
+    # It was a relocation row for one commit and is this instead from the next, so a home that
+    # ran the layout migration already carries a copy at ``state/.migrated-from-root.json``. The
+    # reader honours the ROOT spelling, which is where ``scripts/migrate_default_profile.py``
+    # writes it, and the profile-root copy is what the contract guarantees nothing about.
+    PROFILE: (".git", ".gitignore", ".gitattributes", ".migrated-from-root.json"),
     DATA: (".git", ".gitignore", ".gitattributes", ".machine-root-migrated.json"),
 }
 
@@ -505,15 +1033,17 @@ _LAZY_CATEGORIES: dict[str, dict[str, str]] = {
         "cache": "model catalogs and tool spill: written on first use, safe to wipe",
         "pending-messages": "outbound messages buffered by a shutdown that has not happened",
         "pastes": "a debug paste exists only once something has pasted",
-        "pending": "submitters queue on first request, awaiting approval",
+        # Not "submitters awaiting approval" -- there are no submitters in this tree. It is
+        # written by ``tools/write_approval.stage_write`` the first time a gated subsystem
+        # (memory or skills) proposes a write for review, and nothing else creates it.
+        "pending": "a staged memory or skills write exists only once one has been proposed",
         "checkpoints": "written per turn, so a home with none has had no turn",
-        "backups": "the first backup or pre-update snapshot writes it",
+        "backups": "the first backup, pre-update archive or quick snapshot writes it",
         "desktop": "the desktop app creates its own on launch, not the CLI",
         "gateway-service": "generated when a service is installed, not before",
         "lsp": "the first language-server install writes it",
         "platforms": "the first platform adapter writes its pairing/session state",
         "scripts": "user-authored alongside cron jobs; created by the user, not scaffolded",
-        "state-snapshots": "the first pre-update snapshot writes it",
     },
     DATA: {
         "runtimes": "a runtime is downloaded by an install the user asked for",
@@ -538,8 +1068,20 @@ def root_entries(side: str) -> dict[str, str]:
 
 
 def identity_files(side: str) -> tuple[str, ...]:
-    """Files pinned to the home root of *side* because identity detection reads them."""
+    """Names PINNED to the home root of *side* — never relocated, with the reason at the row."""
     return _IDENTITY_FILES[side]
+
+
+def markers(side: str) -> tuple[str, ...]:
+    """Names Hermes writes at the home root of *side* to be read by a person, not by code."""
+    _require_side(side)
+    return _MARKERS[side]
+
+
+def is_marker(side: str, name: str) -> bool:
+    """True when *name* is a declared marker of *side* — declared, and read by nothing."""
+    _require_side(side)
+    return name in _MARKERS[side]
 
 
 def classify(side: str, name: str) -> tuple[str, str] | None:
@@ -596,6 +1138,76 @@ def classify_derived(side: str, name: str) -> tuple[str | None, str] | None:
     return None
 
 
+def subcategories(side: str) -> tuple[Subcategory, ...]:
+    """The declared second-level groupings of *side*, in declaration order."""
+    _require_side(side)
+    return _SUBCATEGORIES[side]
+
+
+def classify_subcategory(side: str, name: str) -> Subcategory | None:
+    """The subcategory that OWNS home-root entry *name*, or ``None``.
+
+    Keyed on the home-root NAME, not on the destination: ``models_dev_cache.json`` is owned
+    by ``cache/models`` even though its row places it at a renamed ``models_dev.json``, and
+    answering the other way round would make a renamed entry the one entry in a grouping that
+    belongs to nothing.
+    """
+    _require_side(side)
+    for subcategory in _SUBCATEGORIES[side]:
+        if name in subcategory.entries:
+            return subcategory
+    return None
+
+
+def subcategory_disagreements(side: str) -> tuple[str, ...]:
+    """Where :data:`_SUBCATEGORIES` and :data:`_ROOT_ENTRIES` disagree about one entry.
+
+    Both directions, because they are one defect: a second-level grouping that exists in one
+    table and not the other is a grouping nobody has actually agreed on, and the path strings
+    still render and the validator still passes. The specific cases are a subcategory whose
+    ``parent`` is not a category of this side (a typo that would invent a top-level
+    directory), a subcategory listing a name that is not a home-root entry, a subcategory
+    listing a name placed somewhere else, one name claimed by two subcategories, and a row
+    placed inside a declared subcategory that the subcategory does not list.
+
+    Read by the contract generator, which refuses to render a page over a grouping that does
+    not hold. It is a statement about the TABLES, not about a home, so the validator does not
+    report it: a table defect is fixed here, and a home is fixed by the migration.
+    """
+    _require_side(side)
+    placements = _ROOT_ENTRIES[side]
+    problems: list[str] = []
+    owner: dict[str, str] = {}
+    for subcategory in _SUBCATEGORIES[side]:
+        if not is_category(side, subcategory.parent) or subcategory.name.split("/", 1)[0] != subcategory.parent:
+            problems.append(
+                f"{subcategory.name!r} names parent {subcategory.parent!r}, which is not a declared "
+                f"{side} category"
+            )
+        for name in subcategory.entries:
+            if name in owner:
+                problems.append(
+                    f"{name!r} is claimed by both {owner[name]!r} and {subcategory.name!r}"
+                )
+                continue
+            owner[name] = subcategory.name
+            target = placements.get(name)
+            if target is None:
+                problems.append(f"{subcategory.name} lists {name!r}, which is not a {side} home-root entry")
+            elif not (target == subcategory.name or target.startswith(subcategory.name + "/")):
+                problems.append(
+                    f"{name!r} is placed at {target!r}, which is not inside {subcategory.name!r}"
+                )
+    for name, target in placements.items():
+        for subcategory in _SUBCATEGORIES[side]:
+            if (target == subcategory.name or target.startswith(subcategory.name + "/")) \
+                    and name not in subcategory.entries:
+                problems.append(
+                    f"{name!r} is placed at {target!r}, but {subcategory.name} does not list it"
+                )
+    return tuple(problems)
+
+
 def is_unmanaged(side: str, name: str) -> bool:
     """True when *name* is present in a home that Hermes neither creates nor classifies."""
     _require_side(side)
@@ -622,9 +1234,14 @@ def undeclared_entries(side: str, names: Iterable[str]) -> tuple[str, ...]:
     Inventory order is preserved so a validator report reads like the directory
     listing the operator was looking at.
 
-    Unmanaged names and derived names are accounted for, so they are skipped:
-    a caller here wants real violations, not the operator's ``.git`` and not
-    ``state.db-wal``.
+    Unmanaged names, derived names and DECLARED MARKERS are accounted for, so they
+    are skipped: a caller here wants real violations, not the operator's ``.git``,
+    not ``state.db-wal``, and not a receipt this module's own migration writes. A
+    marker joins the skip list rather than the ``declared`` set it is compared
+    against only because the set is the one ``classify`` resolves against, and a
+    marker has no placement and no identity -- it is DECLARED-BUT-INERT, which is
+    a third disposition neither :data:`DATA_ROOT_IDENTITY_FILES` nor
+    :data:`UNMANAGED_ENTRIES` covers.
     """
     _require_side(side)
     declared = set(_IDENTITY_FILES[side]) | {c.name for c in _CATEGORIES[side]} | set(_ROOT_ENTRIES[side])
@@ -632,7 +1249,7 @@ def undeclared_entries(side: str, names: Iterable[str]) -> tuple[str, ...]:
     for name in names:
         if name in declared or name in undeclared:
             continue
-        if is_unmanaged(side, name) or classify_derived(side, name) is not None:
+        if is_unmanaged(side, name) or is_marker(side, name) or classify_derived(side, name) is not None:
             continue
         undeclared.append(name)
     return tuple(undeclared)

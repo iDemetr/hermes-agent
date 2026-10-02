@@ -85,8 +85,8 @@ def _pick_free_loopback_port() -> int:
 
 
 def _state_dir() -> Path:
-    from hermes_constants import get_hermes_home
-    path = Path(get_hermes_home()) / "cache" / "browser-use" / "lightpanda"
+    from hermes_constants import get_hermes_cache_path
+    path = get_hermes_cache_path("browser-use") / "lightpanda"
     path.mkdir(parents=True, exist_ok=True)
     return path
 

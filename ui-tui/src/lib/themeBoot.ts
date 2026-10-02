@@ -38,14 +38,16 @@ interface BootThemeFile {
 // _apply_profile_override) before spawning the TUI. Falling back to
 // ~/.hermes matches get_hermes_home()'s default.
 //
-// The file lives in the home's cache/ category, which is where
+// The file lives in the home's state/ category, which is where
 // hermes_home_layout.DATA_ROOT_ENTRIES places it: on a single-tree install
 // HERMES_HOME IS the data root, so this is the contract's own destination, and
 // under a profile it lands in a declared category directory instead of at a
-// root entry no table accounts for. mkdir because cache/ is created on first
-// write, and a hint that silently stops being written is a TUI that flashes
-// once per launch.
-const bootFilePath = () => join(process.env.HERMES_HOME ?? join(homedir(), '.hermes'), 'cache', 'tui-theme-boot.json')
+// root entry no table accounts for. It is state/ rather than cache/ because the
+// next launch REPLAYS it to dodge a frame of the wrong theme — it is a hint the
+// running TUI writes, not a regenerable download. mkdir because the category is
+// created on first write, and a hint that silently stops being written is a TUI
+// that flashes once per launch.
+const bootFilePath = () => join(process.env.HERMES_HOME ?? join(homedir(), '.hermes'), 'state', 'tui-theme-boot.json')
 
 // Never touch the user's real ~/.hermes from test runs (the TS suite has no
 // HERMES_HOME isolation fixture).

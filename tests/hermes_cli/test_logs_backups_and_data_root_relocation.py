@@ -20,6 +20,12 @@ and the earlier ones did not:
   nobody opens while each holder still reports that it holds the lock. So the data pass moves
   a base and its companions as a UNIT, and puts the unit back when the base cannot move
   (``test_the_unit_is_left_whole_when_the_base_cannot_move``).
+* the DATA root's APP_DATA/USER_DATA split. The two build receipts are the one pair here whose
+  move crosses ROOTS rather than categories, and the only reader of either
+  (``hermes_cli.gui_uninstall``) had to be repointed to a tree this file's other resolvers never
+  touch. They are machine payload now, so they have no data-root contract row at all and the
+  expectation comes from ``MACHINE_PAYLOAD`` instead of ``classify`` — stated here because this
+  file's rule is otherwise that every expectation comes from ``classify``.
 
 Every expectation is built from ``hermes_home_layout`` through ``classify`` /
 ``classify_derived``, never from a literal. A test that spelled the expected path out would
@@ -31,13 +37,14 @@ from __future__ import annotations
 
 import importlib
 import sqlite3
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
 import hermes_home_layout as layout
 from hermes_cli.layout_migration import (
     INSTALL_ROOT_OWNED_ENTRIES,
+    MACHINE_PAYLOAD,
     RELOCATED_DATA_ROOT_CATEGORIES,
     RELOCATED_PROFILE_CATEGORIES,
     _category_destination,
@@ -47,8 +54,10 @@ from hermes_cli.layout_migration import (
     derived_relocations,
     migrate_category_root,
     migrate_data_root,
+    migrate_machine_root,
     migrate_profile_home,
 )
+from hermes_home_layout_check import check_home
 from hermes_constants import get_data_root_path, get_hermes_home_path
 
 LOGS = "logs"
@@ -126,13 +135,6 @@ _DATA_READERS = {
     "kanban.db": lambda root: importlib.import_module("hermes_cli.kanban_db").kanban_db_path(),
     "shared-state.db": lambda root: importlib.import_module("gateway.hosted_rooms").default_db_path(),
     "bot_relay": lambda root: importlib.import_module("tools.bot_relay").relay_root(root),
-    # A list member rather than a bare path: ``source_built_gui_artifacts`` is a removal list
-    # and the receipt is the one entry whose name the contract places, so the callable finds
-    # its entry by that name instead of trusting a position.
-    "desktop-build-stamp.json": lambda root: _artifact(
-        importlib.import_module("hermes_cli.gui_uninstall").source_built_gui_artifacts(root),
-        "desktop-build-stamp.json",
-    ),
     LOCK: lambda root: _data_backup_lock(root),
 }
 
@@ -141,18 +143,32 @@ _DATA_READERS = {
 # justified set rather than a subtraction: a set that can absorb any leftover would stop
 # catching anything.
 #
-# ``web-ui-build-stamp.json``'s only writer is a shim —
-# ``hermes_cli.main_web_build._write_web_ui_build_stamp`` is now
-# ``stop_for_relaunch()`` and nothing else — and no reader was ever repointed because there is
-# none. It is RELOCATED rather than retired for a reason a reader of the table should have:
-# retiring the row would make the file this machine still carries an ``undeclared``
-# regression, which is a worse lie than a dead receipt in a disposable category.
-#
 # ``tui-theme-boot.json`` has a writer and a reader, and both are OUTSIDE Python:
 # ``ui-tui/src/lib/themeBoot.ts`` resolves the name against ``HERMES_HOME`` and was repointed
-# with them. There is no Python callable to call, which is why it is listed here rather than
-# left to be noticed.
-_DATA_READERLESS = frozenset({"web-ui-build-stamp.json", "tui-theme-boot.json"})
+# with them (``cache/`` -> ``state/``). There is no Python callable to call, which is why it is
+# listed here rather than left to be noticed. ``test_the_readerless_boot_hint_is_declared_where_
+# the_tui_writer_mkdirs_its_directory`` asserts the half of that pair this file can see.
+#
+# ``web-ui-build-stamp.json`` is NOT in this set because it is no longer a data-root row at
+# all: a build receipt belongs to the installation, so it moved to ``MACHINE_PAYLOAD`` and off
+# the contract entirely — see ``test_the_build_receipts_are_machine_payload_not_data_root_rows``.
+_DATA_READERLESS = frozenset({"tui-theme-boot.json"})
+
+# The two build receipts, by NAME only. Their destination is not written here: it is whatever
+# ``MACHINE_PAYLOAD`` declares, which is the whole point of the move — see ``_machine_relpath``.
+_BUILD_STAMPS = ("desktop-build-stamp.json", "web-ui-build-stamp.json")
+
+
+def _machine_relpath(name: str) -> str:
+    """The install-root-relative home ``MACHINE_PAYLOAD`` declares for the receipt called *name*.
+
+    Read off the table rather than written out, for the same reason every other expectation in
+    this file comes from ``classify``: the receipt's placement is a machine-side declaration, and
+    a literal here would keep passing after that table changed where the receipt goes.
+    """
+    relpaths = [entry.relpath for entry in MACHINE_PAYLOAD if PurePosixPath(entry.relpath).name == name]
+    assert len(relpaths) == 1, f"{name!r} is not a single MACHINE_PAYLOAD entry: {relpaths}"
+    return relpaths[0]
 
 
 def _record_gateway_start(home: Path) -> Path:
@@ -229,6 +245,20 @@ def data_root(home):
     return home.parent.parent
 
 
+@pytest.fixture
+def install_root(tmp_path, monkeypatch):
+    """A genuine SPLIT install: ``HERMES_INSTALL_DIR`` naming a tree beside the data root.
+
+    Not optional. ``get_install_root_dir()`` returns the data root when no install location is
+    declared, which is every single-tree install, so a test that omitted this fixture would pass
+    against a data-root spelling and prove nothing about the anchor the receipts moved to.
+    """
+    root = tmp_path / "install"
+    root.mkdir()
+    monkeypatch.setenv("HERMES_INSTALL_DIR", str(root))
+    return root
+
+
 def _seed_sqlite(path: Path) -> None:
     """Create a real database, closing the handle before returning.
 
@@ -284,6 +314,119 @@ def test_the_install_root_payload_is_not_the_data_roots_to_relocate():
         assert layout.classify(layout.DATA, name) is not None, "the row is still declared"
         assert name not in _DATA_RELOCATED
         assert name not in {entry.relpath for entry in category_relocations(layout.DATA, None)}
+
+
+# ---------------------------------------------------------------------------
+# The build receipts: machine payload, on the install side, with no data-root row
+# ---------------------------------------------------------------------------
+
+
+def test_the_build_receipts_are_machine_payload_not_data_root_rows(data_root):
+    """Why the two receipts are the one pair this file cannot hold to the data-root rule.
+
+    A receipt records what a build produced, and what it produced is the installation. So there
+    is no ``DATA_ROOT_ENTRIES`` row for either: the published contract describes the two HOME
+    roots and says nothing about the install root, and a row would have claimed a destination
+    for a file whose home is on the other side of the split. What is asserted instead is the
+    positive claim — ``MACHINE_PAYLOAD`` carries both, as loose files beside the install's
+    other caches — and that a copy sitting at the DATA ROOT is REPORTED rather than ignored,
+    which is what makes removing the row safe: the old spelling becomes an ``undeclared``
+    regression on the very next validator run instead of a silent no-op.
+    """
+    for name in _BUILD_STAMPS:
+        assert layout.classify(layout.DATA, name) is None, "the receipt still has a data-root row"
+        assert name not in {entry.relpath for entry in category_relocations(layout.DATA, None)}
+        relpath = _machine_relpath(name)
+        assert relpath in INSTALL_ROOT_OWNED_ENTRIES, "the install side is not excluded from the data pass"
+        entry = next(e for e in MACHINE_PAYLOAD if e.relpath == relpath)
+        assert entry.merge == "date", "a loose receipt merges by date, like install_id"
+
+    # A root copy is still reported. The validator judges home-ROOT entries, so this is the one
+    # position the contract can speak about at all.
+    (data_root / _BUILD_STAMPS[0]).write_text("{}", encoding="utf-8")
+    report = check_home(layout.DATA, data_root)
+    assert _BUILD_STAMPS[0] in report.undeclared, sorted(report.undeclared)
+
+
+def test_the_desktop_build_receipt_resolves_under_the_install_root(install_root, data_root):
+    """The one repointed reader whose anchor changed ROOTS, which is the whole risk in it.
+
+    ``source_built_gui_artifacts`` is handed the data root and has to answer with a path
+    underneath a different tree: a receipt that resolved back under its argument would look
+    right on every single-tree install, which is the layout that has never had a bug here.
+    Asserted by finding the entry by NAME (the callable returns a removal list, so position
+    proves nothing) and by showing the two anchors genuinely differ on this machine.
+    """
+    from hermes_cli.gui_uninstall import source_built_gui_artifacts
+
+    resolved = _artifact(source_built_gui_artifacts(data_root), "desktop-build-stamp.json")
+
+    assert resolved == install_root / _machine_relpath("desktop-build-stamp.json")
+    assert install_root != data_root, "the fixture did not split the roots; the anchor proves nothing"
+    assert resolved.is_relative_to(install_root)
+    assert not resolved.is_relative_to(data_root)
+    # The two data-side entries a reader CAN reach resolve under the data root instead.
+    assert not resolved.is_relative_to(
+        _category_destination(data_root, layout.DATA, "shared-state.db")
+    )
+    assert not resolved.is_relative_to(
+        _category_destination(data_root, layout.DATA, "tui-theme-boot.json")
+    )
+
+
+def test_the_machine_migration_moves_the_build_receipts_and_is_idempotent(install_root, data_root):
+    """The cross-root move, with the receipt's destination read off the declaration.
+
+    Seeded at ``<data root>/cache/<name>``, which is where a pre-split build put it and is the
+    ``relpath`` under the data-root source. The report is the assertion as much as the disk is:
+    a cross-root move has to name what it moved, because the caller is a bootstrap that logs
+    the report and nothing else. A second run is a no-op for the reason every pass here is —
+    the drained source is the marker.
+    """
+    seeded = {}
+    for name in _BUILD_STAMPS:
+        source = data_root / _machine_relpath(name)
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_text(f"built by {name}", encoding="utf-8")
+        seeded[name] = source
+
+    first = migrate_machine_root(install_root, data_root)
+
+    assert not first.conflicts, first.conflicts
+    assert first.changed
+    for name, source in seeded.items():
+        destination = install_root / _machine_relpath(name)
+        assert destination.is_file(), f"{name} did not cross onto the install root"
+        assert destination.read_text(encoding="utf-8") == f"built by {name}"
+        assert not source.exists(), f"{name} was copied, not moved"
+        assert str(source) in first.moved, sorted(first.moved)
+
+    second = migrate_machine_root(install_root, data_root)
+    assert not second.changed
+    assert not second.moved and not second.merged and not second.identical
+
+
+def test_the_readerless_boot_hint_is_declared_where_the_tui_writer_mkdirs_its_directory():
+    """The TUI's reader is TypeScript, so this asserts the half Python can actually see.
+
+    ``ui-tui/src/lib/themeBoot.ts`` resolves ``tui-theme-boot.json`` against ``HERMES_HOME`` and
+    mkdirs its own parent on first write, and there is no Python caller of either. Reading the
+    ``.ts`` to check its spelling would test the shape of the source rather than behaviour — it
+    passes on a rewire and cannot run against the bundled artifact — so the assertion is the
+    contract half: the name IS placed, its category is one a data root may carry, and that
+    category is scaffolded. Scaffolded is the load-bearing word for a relocated hint: the TUI
+    writer's ``mkdirSync`` stays correct either way, but a home whose directory the skeleton
+    already creates is one where a write cannot fail for want of a parent.
+    """
+    name = next(iter(_DATA_READERLESS))
+    resolved = layout.classify(layout.DATA, name)
+
+    assert resolved is not None and resolved[1] != name, "the readerless entry is not placed"
+    category = resolved[0]
+    assert category in layout.category_names(layout.DATA)
+    assert category in {d.split("/", 1)[0] for d in layout.skeleton_dirs(layout.DATA)}
+    # And it is genuinely data-root work: the destination is a relocation, so the pass moves it.
+    assert _category_destination(Path("root"), layout.DATA, name) == Path("root") / resolved[1]
 
 
 # ---------------------------------------------------------------------------

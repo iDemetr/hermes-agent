@@ -39,17 +39,28 @@ def source_built_gui_artifacts(hermes_home: Path) -> "list[Path]":
     install.sh uses). The Python agent runs from source + venv and never needs the Electron build output or
     node_modules (the workspace-root node_modules only carries Electron, ~200MB).
 
-    The build receipt is read through the contract rather than spelled: the data root declares
-    ``desktop-build-stamp.json`` under ``cache/``, and a cleaner that kept the old spelling would
-    report the receipt as still installed after the relocation moved it.
+    The build receipt is read off the INSTALL root, not the data root: a receipt records what a
+    build produced, and what it produced is this installation. ``get_install_root_dir()`` is the
+    anchor for exactly that, and ``layout_migration.MACHINE_PAYLOAD`` is what moves an existing
+    ``<data root>/cache/desktop-build-stamp.json`` to ``<install root>/cache/`` beside the install's
+    other caches — so a cleaner reading the old spelling would report the receipt as still
+    installed after the relocation moved it.
+
+    The spelling is literal, unlike the receipts' pre-move era when it came from the data-root
+    contract, because the published home-layout contract covers the two HOME roots only and
+    deliberately says nothing about the install root (``generate_home_layout_contract``'s
+    ``_INSTALL_ROOT_NOTE``). ``web-ui-build-stamp.json`` is its sibling and has NO reader here:
+    its only writer, ``hermes_cli.main_web_build._write_web_ui_build_stamp``, is now a
+    ``stop_for_relaunch()`` shim and nothing else, so there is nothing to repoint and no writer
+    to invent. ``MACHINE_PAYLOAD`` still carries the copy this install already has.
     """
-    from hermes_constants import get_data_root_path
+    from hermes_constants import get_install_root_dir
 
     agent_root = hermes_home / "hermes-agent"
     desktop_dir = agent_root / "apps" / "desktop"
     return [desktop_dir / "dist", desktop_dir / "release", desktop_dir / "node_modules",
             agent_root / "node_modules",
-            get_data_root_path("desktop-build-stamp.json", category="cache", root=hermes_home)]
+            get_install_root_dir() / "cache" / "desktop-build-stamp.json"]
 
 
 def packaged_gui_app_paths() -> "list[Path]":

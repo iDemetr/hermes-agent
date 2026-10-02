@@ -558,6 +558,22 @@ def _contract_home_path(side: str, name: str, *, category: str, base: Path) -> P
     resolved = home_layout.classify(side, name)
     if resolved is not None and resolved[0] == category and resolved[1] != name:
         target = resolved[1]
+        # A declared SECOND-LEVEL grouping (``home_layout.SUBcategories``) gets the same
+        # root-while-populated treatment one level down, because the same pre-migration shape
+        # exists there: a file that was loose in ``cache/`` before the contract grouped it
+        # into ``cache/models/``. Without this, repointing the reader would silently orphan a
+        # populated 368 KB catalog and re-download it on a home whose migration has simply not
+        # run yet -- the one window this resolver exists to keep a home serving in.
+        #
+        # The probe is ``<base>/<category>/<name>``: the CATEGORY root under the name the entry
+        # had when it was loose. A renamed entry (``models_dev_cache.json`` ->
+        # ``models_dev.json``) never sat there under its own name, so the probe misses and the
+        # canonical path wins, which is right -- that one really was at the home root, and the
+        # probe below covers it.
+        if home_layout.classify_subcategory(side, name) is not None:
+            loose = base / category / name
+            if _legacy_path_has_content(loose):
+                return loose
     else:
         derived = home_layout.classify_derived(side, name)
         if derived is None or derived[0] is None or derived[0] != category:
@@ -586,7 +602,9 @@ def get_hermes_home_path(name: str, *, category: str, home: Path | None = None) 
     A copy still sitting at the home ROOT wins while it has content, for the same reason
     ``get_hermes_dir`` keeps one: an install whose migration has not run yet must go on
     serving the state it has, and an empty stub must never shadow the canonical path with a
-    directory holding no data.
+    directory holding no data. For an entry inside a declared second-level grouping
+    (``hermes_home_layout.SUBcategories``) the same rule applies to a copy still loose in the
+    parent category, which is the shape that grouping replaced.
 
     A name the FILESYSTEM derives is resolved through the same entry point, because a
     derived name is a name like any other and its contract row says which category it
@@ -612,7 +630,7 @@ def get_data_root_path(name: str, *, category: str, root: Path | None = None) ->
     """``get_hermes_home_path`` for the DATA root (``get_default_hermes_root()``).
 
     The data root holds a second, different set of names (``kanban.db``, ``shared-state.db``,
-    the build stamps, the cross-profile locks), and its readers were spelling those names
+    the cross-profile locks), and its readers were spelling those names
     themselves until this resolver existed. Same behaviour, same contract row, same
     root-while-populated fallback, same ``KeyError`` on drift — and, like its twin, an
     ADJACENT derived name (``auth.lock``, ``kanban.db.init.lock``) resolves through neither:
