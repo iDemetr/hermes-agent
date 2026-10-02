@@ -939,6 +939,21 @@ def _print_plugin_compat_notice() -> None:
     print(f"\n{colour}⚠  {lines[0]}\033[0m\n   {lines[1]}")
 
 
+_log = logging.getLogger(__name__)
+
+
+def log_warn(message: str, *args: object) -> None:
+    """Surface a post-update notice to the operator's terminal, not just the log.
+
+    These steps run after the summary is printed, so a silent warning would
+    leave a half-converged layout with nothing on screen saying so.
+    """
+    text = message % args if args else message
+    with suppress(Exception):
+        print(text, file=sys.stderr)
+    _log.warning(text)
+
+
 def _print_post_update_notices_and_self_heals() -> None:
     """Best-effort notices (FTS optimize, curator) and self-heals (FHS PATH, ACP launcher,
     Windows bin launchers, cua-driver refresh) that run after the summary."""
@@ -951,12 +966,32 @@ def _print_post_update_notices_and_self_heals() -> None:
         from hermes_cli._install_repair import migrate_windows_bin_path
         migrate_windows_bin_path(_m().PROJECT_ROOT)
 
+    def _converge_layout() -> None:
+        # The machine payload follows the install side, but a machine that
+        # accumulated it under its data root still has it there, and the
+        # launcher heal below would write a second copy into the canonical tree
+        # rather than relocate the first. Running it here -- in the same pass
+        # that swapped the code -- is what makes the layout converge once,
+        # instead of leaving a transfer for after every update exit. Idempotent
+        # and a no-op on a single-tree install, so the next run costs a probe.
+        from hermes_cli.layout_migration import migrate_machine_root
+
+        report = migrate_machine_root()
+        if report.conflicts:
+            log_warn(
+                "Layout migration left %d file(s) in place to be resolved by hand: %s",
+                len(report.conflicts), ", ".join(sorted(report.conflicts)),
+            )
+        elif report.changed:
+            log_warn("Moved the machine payload to %s", report.install_root)
+
     for message, step in (
         # v23 FTS layout is opt-in (existing indexes untouched); surface the command here.
         ('FTS optimize notice failed: %s', _print_fts_optimize_available_notice),
         ('Curator first-run notice failed: %s', _print_curator_first_run_notice),
         ('Curator recent-run notice failed: %s', _print_curator_recent_run_notice),
         ('FHS PATH guard check failed: %s', _ensure_fhs_path_guard),
+        ('Layout migration failed: %s', _converge_layout),
         ('CLI launcher exposure failed: %s', lambda: _launchers.expose_cli(_m().PROJECT_ROOT)),
         ('Windows bin launcher migration failed: %s', _migrate_windows_bin_path),
         ('cua-driver refresh failed: %s', _refresh_cua_driver_after_update),
