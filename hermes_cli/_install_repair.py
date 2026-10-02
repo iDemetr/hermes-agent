@@ -68,12 +68,12 @@ def ensure_windows_bin_launchers(
     python with ``PYTHONPATH=<repo>;<venv>/site-packages``, never the venv
     interpreter (no-boot-through-venv; ``pyvenv.cfg`` is inert dead
     config). The canonical launcher home is
-    the managed binary dir — the default Hermes root's ``bin``
+    the managed binary dir — the install root's ``bin``
     (``%LOCALAPPDATA%\\hermes\\bin``, next to the managed uv) — which lives
     OUTSIDE the git checkout so no git operation can ever touch it. It is
     a per-machine dir shared by every profile: ``get_hermes_home()`` would
     point inside ``profiles\\<name>`` under ``hermes -p``, so the anchor
-    here is :func:`hermes_constants.get_default_hermes_root`.
+    here is :func:`hermes_constants.get_install_root_dir`.
 
     Earlier installer versions staged them at ``<checkout>\\bin`` instead —
     inside the git working tree — where ``hermes update``'s pre-update
@@ -91,7 +91,7 @@ def ensure_windows_bin_launchers(
     Two targets, two gates, both failing toward inaction:
 
     - canonical managed binary dir: only when *root* is the managed clone
-      (``root.parent == get_default_hermes_root()``), so source checkouts
+      (``root.parent == get_install_root_dir()``), so source checkouts
       elsewhere never gain launchers;
     - legacy ``<root>\\bin``: only when that dir is on the user PATH
       (registry value, process PATH as fallback), i.e. the install opted
@@ -110,14 +110,14 @@ def ensure_windows_bin_launchers(
 
     root = Path(root)
 
-    # Per-machine anchor: the DEFAULT Hermes root, not get_hermes_home() —
-    # under ``hermes -p <name>`` that returns ``profiles\\<name>``, which
-    # would fail the managed-clone gate below and silently skip the heal
-    # for profile users. The launcher dir serves the whole machine.
-    from hermes_constants import get_default_hermes_root
+    # Per-machine anchor: the INSTALL root, not get_hermes_home() — under
+    # ``hermes -p <name>`` that returns ``profiles\\<name>``, which would fail
+    # the managed-clone gate below and silently skip the heal for profile
+    # users. The launcher dir serves the whole machine.
+    from hermes_constants import get_install_root_dir
 
     try:
-        home = Path(get_default_hermes_root())
+        home = Path(get_install_root_dir())
     except Exception:
         return []
 
@@ -246,7 +246,7 @@ def migrate_windows_bin_path(
     read_user_path=None,
     write_user_path=None,
 ) -> bool:
-    """One-time PATH migration to the ``HERMES_HOME\\bin`` launcher layout.
+    """One-time PATH migration to the install root's ``bin`` launcher layout.
 
     Runs from the ``hermes update`` tail (and mirrors what install.ps1's
     Set-PathVariable does on fresh installs/repairs, which never reach
@@ -281,12 +281,14 @@ def migrate_windows_bin_path(
 
     root = Path(root)
 
-    # Same per-machine anchor as ensure_windows_bin_launchers (see there).
-    from hermes_constants import get_default_hermes_root
+    # Same per-machine anchor as ensure_windows_bin_launchers (see there), plus
+    # the data root it used to be, whose bin entry has to come off PATH.
+    from hermes_constants import get_default_hermes_root, get_install_root_dir
     from pm.environments import venv_bin_dir
 
     try:
-        home = Path(get_default_hermes_root())
+        home = Path(get_install_root_dir())
+        data_root = Path(get_default_hermes_root())
     except Exception:
         return False
     if _normalize_windows_path(root.parent) != _normalize_windows_path(home):
@@ -327,7 +329,17 @@ def migrate_windows_bin_path(
         # not where the venv lives now.
         _normalize_windows_path(venv_bin_dir(root / "venv", windows=True)),
     }
-    home_bin_key = _normalize_windows_path(home_bin)
+    # A machine that split APP_DATA from USER_DATA had its launchers written
+    # into the data root and that dir registered on PATH, because the payload
+    # used to follow HERMES_HOME. Now that it follows the install root, the old
+    # entry is dead weight that shadows the canonical one. Only strip it once
+    # the canonical dir is proven populated (the check above), and never strip
+    # the canonical entry itself.
+    stale_data_bin = _normalize_windows_path(data_root / "bin")
+    canonical_bin_key = _normalize_windows_path(home_bin)
+    if stale_data_bin != canonical_bin_key:
+        legacy_keys.add(stale_data_bin)
+    home_bin_key = canonical_bin_key
 
     def _entry_key(entry: str) -> str:
         return _normalize_windows_path(os.path.expandvars(entry))

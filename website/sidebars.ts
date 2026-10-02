@@ -35,6 +35,7 @@ const sidebars: SidebarsConfig = {
         'user-guide/windows-wsl-quickstart',
         'user-guide/switching-to-source',
         'user-guide/configuration',
+        'user-guide/home-layout-contract',
         'user-guide/managed-scope',
         'user-guide/configuring-models',
         {

@@ -695,6 +695,21 @@ if sys.argv[1:2] == ["pm"]:
 # resolving in every new terminal (venv\Scripts itself must stay off PATH — it shadows the user's
 # ``python``, #83797). Costs a few stat calls when healthy; gates fail toward inaction so source checkouts
 # are untouched.
+# Converge a split layout before anything resolves against it. The payload now
+# lives on the install side, but a machine that accumulated it in its user data
+# still has it there. This runs BEFORE the launcher heal below so the heal sees
+# the relocated launchers and can replace the stale venv-bound ones, rather than
+# the two racing over the same files. Cross-platform because the payload move
+# is; a no-op on a single-tree install, and a drained source means every later
+# start costs one directory probe. The install root is machine-scoped, so it
+# resolves the same before and after the profile override.
+try:
+    from hermes_cli.layout_migration import migrate_machine_root
+
+    migrate_machine_root()
+except Exception:
+    pass  # never let a layout repair block a CLI start
+
 if sys.platform == "win32":
     try:
         from hermes_cli import _install_repair as _install_repair_mod
