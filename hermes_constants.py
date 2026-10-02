@@ -547,6 +547,32 @@ def get_hermes_dir(new_subpath: str, old_name: str, *, home: Path | None = None)
 _CACHE_CATEGORY = "cache"
 
 
+def _contract_home_path(side: str, name: str, *, category: str, base: Path) -> Path:
+    """The one body both sides' resolvers ask, so a name cannot resolve two ways.
+
+    *side* picks the table (``hermes_home_layout.PROFILE`` or ``DATA``) and *base* is the root
+    that table describes. Everything else — the root-while-populated fallback, the derived-row
+    check, the refusal to resolve an ADJACENT name — is the behaviour documented on
+    :func:`get_hermes_home_path`.
+    """
+    resolved = home_layout.classify(side, name)
+    if resolved is not None and resolved[0] == category and resolved[1] != name:
+        target = resolved[1]
+    else:
+        derived = home_layout.classify_derived(side, name)
+        if derived is None or derived[0] is None or derived[0] != category:
+            table = "PROFILE" if side == home_layout.PROFILE else "DATA_ROOT"
+            raise KeyError(
+                f"{name!r} is not a {category}-category home-root entry of the {side} home. "
+                f"Declare it in hermes_home_layout.{table}_ENTRIES (or _DERIVED_ENTRIES "
+                f"for a name the filesystem derives) before resolving it here. An ADJACENT "
+                f"derived name belongs beside its base and is never relocatable."
+            )
+        target = f"{category}/{name}"
+    legacy = base / name
+    return legacy if _legacy_path_has_content(legacy) else base / target
+
+
 def get_hermes_home_path(name: str, *, category: str, home: Path | None = None) -> Path:
     """Resolve a home-root entry the contract places under *category* to the path a reader must use.
 
@@ -554,8 +580,8 @@ def get_hermes_home_path(name: str, *, category: str, home: Path | None = None) 
     ``hermes_home_layout.PROFILE_ROOT_ENTRIES`` gives *name*, so relocating an entry is a
     one-line edit to that table and every reader follows it. This is the file-shaped twin of
     :func:`get_hermes_dir` — the same emptiness rule, reached by NAME instead of by a
-    hand-written ``(new_subpath, old_name)`` pair, so a reader can no longer disagree with
-    the contract about where its own file lives.
+    hand-written ``(new_subpath, old_name)`` pair, so a reader can no longer disagree with the
+    contract about where its own file lives.
 
     A copy still sitting at the home ROOT wins while it has content, for the same reason
     ``get_hermes_dir`` keeps one: an install whose migration has not run yet must go on
@@ -573,23 +599,35 @@ def get_hermes_home_path(name: str, *, category: str, home: Path | None = None) 
     Raises ``KeyError`` for a name the contract does not place under *category*, including a
     pinned identity file. Falling back to a root-level guess would hide a reader that has
     drifted from the table, which is the one thing the table is there to make impossible.
+
+    The DATA root's twin is :func:`get_data_root_path`; both ask
+    :func:`_contract_home_path`, so the two sides cannot drift apart.
     """
-    resolved = home_layout.classify(home_layout.PROFILE, name)
-    if resolved is not None and resolved[0] == category and resolved[1] != name:
-        target = resolved[1]
-    else:
-        derived = home_layout.classify_derived(home_layout.PROFILE, name)
-        if derived is None or derived[0] is None or derived[0] != category:
-            raise KeyError(
-                f"{name!r} is not a {category}-category home-root entry of the profile home. "
-                f"Declare it in hermes_home_layout.PROFILE_ROOT_ENTRIES (or _DERIVED_ENTRIES "
-                f"for a name the filesystem derives) before resolving it here. An ADJACENT "
-                f"derived name belongs beside its base and is never relocatable."
-            )
-        target = f"{category}/{name}"
-    base = home or get_hermes_home()
-    legacy = base / name
-    return legacy if _legacy_path_has_content(legacy) else base / target
+    return _contract_home_path(
+        home_layout.PROFILE, name, category=category, base=home or get_hermes_home()
+    )
+
+
+def get_data_root_path(name: str, *, category: str, root: Path | None = None) -> Path:
+    """``get_hermes_home_path`` for the DATA root (``get_default_hermes_root()``).
+
+    The data root holds a second, different set of names (``kanban.db``, ``shared-state.db``,
+    the build stamps, the cross-profile locks), and its readers were spelling those names
+    themselves until this resolver existed. Same behaviour, same contract row, same
+    root-while-populated fallback, same ``KeyError`` on drift — and, like its twin, an
+    ADJACENT derived name (``auth.lock``, ``kanban.db.init.lock``) resolves through neither:
+    those stay beside a base, which is what the migration has to move as a unit.
+
+    A *root* that is not the data root is a tree this contract does not describe — an
+    ``HERMES_KANBAN_HOME`` override, a relay root pinned somewhere else — and gets the plain
+    root spelling back rather than a category this table never placed anything under. Same
+    rule, and the same reason, as ``get_hermes_db_lock_path``'s "only a database this
+    profile's contract covers gets a relocated lock".
+    """
+    base = Path(root) if root is not None else get_default_hermes_root()
+    if base != get_default_hermes_root():
+        return base / name
+    return _contract_home_path(home_layout.DATA, name, category=category, base=base)
 
 
 def get_hermes_home_derived_path(name: str, *, category: str, home: Path | None = None) -> Path:

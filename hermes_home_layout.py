@@ -373,6 +373,19 @@ _DERIVED_ENTRIES: dict[str, tuple[DerivedEntry, ...]] = {
         # the database path and may live under ``state/``.
         DerivedEntry("state.db", "", ".lock", "state"),
         DerivedEntry("state.db", "", ".bak", "backups"),
+        # RELOCATABLE, and the one derived row whose adjacency question has an answer worth
+        # writing down. ``config.yaml`` is PINNED, so the obvious reason to keep its backups
+        # beside it is that they are pinned too — and that reason does not hold. The writer
+        # (``hermes_cli.post_update._backup_existing``) COPIES the file (``shutil.copy2``), so
+        # the config it protects is never half-written and the pair never has to share a
+        # directory; the rollback (``_restore_backups``) walks the ``{original: backup}``
+        # mapping the writer returned rather than re-deriving a name from the home, so a
+        # restore finds exactly what the writer wrote wherever that is; and the write the copy
+        # precedes is ``atomic_config_write``, which stages and replaces inside
+        # ``config.yaml``'s own directory, so its atomicity is a property of THAT directory.
+        # ``hermes_cli.config_backups`` had already made the same move for its own copies and
+        # recorded why: ``backups/`` is excluded from full backups, so copies there never nest.
+        # A name this row does not match keeps the beside-the-original spelling it always had.
         DerivedEntry("config.yaml", ".bak-", "", "backups"),
     ),
     # The data side declares no ADJACENT rows for SQLite itself: its two databases

@@ -704,16 +704,22 @@ if sys.argv[1:2] == ["pm"]:
 # start costs one directory probe. The install root is machine-scoped, so it
 # resolves the same before and after the profile override.
 try:
-    from hermes_cli.layout_migration import migrate_machine_root, migrate_profile_home
+    from hermes_cli.layout_migration import migrate_data_root, migrate_machine_root, migrate_profile_home
 
     migrate_machine_root()
-    # Same rule one scope over: a profile home's relocated categories (cache, state, runtime)
-    # hold their entries under their category directories now, and the readers resolve them from
-    # the contract. A home whose relocation has not run keeps its copies at the root until this
-    # does -- which is why it runs here, beside the machine payload, rather than as a separate
-    # repair nobody triggers. Sits AFTER the profile override, so `hermes -p <name>` converges
-    # that profile's own home.
+    # Same rule one scope over: a profile home's relocated categories (cache, state, runtime,
+    # logs, backups) hold their entries under their category directories now, and the readers
+    # resolve them from the contract. A home whose relocation has not run keeps its copies at
+    # the root until this does -- which is why it runs here, beside the machine payload, rather
+    # than as a separate repair nobody triggers. Sits AFTER the profile override, so
+    # `hermes -p <name>` converges that profile's own home.
     migrate_profile_home()
+    # And one scope out again, on the tree that holds every profile: the data root's kanban
+    # database, the shared state database, the relay and the receipts move under their
+    # categories, with the paths derived from each database travelling beside it. The machine
+    # pass above runs first because it owns two of the data root's names outright
+    # (INSTALL_ROOT_OWNED_ENTRIES) — moving them here as well would give one name two homes.
+    migrate_data_root()
 except Exception:
     pass  # never let a layout repair block a CLI start
 

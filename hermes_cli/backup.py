@@ -129,9 +129,11 @@ _EXCLUDED_SUFFIXES = (".pyc", ".pyo", *_SQLITE_SIDECAR_SUFFIXES)
 # File names to skip (runtime state that's meaningless on another machine)
 _EXCLUDED_NAMES = {".backup.lock", "gateway.pid", "cron.pid"}
 
-# The desktop updater's pre-flight drops ``state.db.pre-update-emergency-<ts>.bak`` at the root
-# — a backup artifact like ``backups/``. Prefix-matched because the name carries a timestamp;
-# a plain ``.bak`` suffix rule would drop user files.
+# The desktop updater's pre-flight drops ``state.db.pre-update-emergency-<ts>.bak`` where the
+# contract puts it — a backup artifact like ``backups/``. Prefix-matched because the name carries a
+# timestamp; a plain ``.bak`` suffix rule would drop user files. Kept for the ROOT spelling too: a
+# home whose backups relocation has not run still carries one there, and a full backup must not
+# ship a second copy of the store it is about to replace.
 # Retired-WAL capture dirs (``<name>.retired-wal-<ts>-<pid>/``) are excluded whole: a
 # ``sqlite3.backup()`` snapshot of the live db paired with the captured ``-wal`` is exactly the
 # torn-restore hazard the sidecar exclusion below exists to prevent, and the capture is an
@@ -181,9 +183,22 @@ class _SQLiteSnapshotError(RuntimeError):
 
 
 @contextmanager
-def _backup_operation_lock(hermes_home: Path, timeout_seconds: float = 0.25):
-    """Acquire one cross-process backup slot for full and quick snapshots."""
-    lock_path = get_hermes_home_path(".backup.lock", category="runtime", home=hermes_home)
+def _backup_operation_lock(hermes_home: Path, timeout_seconds: float = 0.25, *, side: str = "profile"):
+    """Acquire one cross-process backup slot for full and quick snapshots.
+
+    *side* is what makes this one function serve two roots: a quick snapshot takes the lock in
+    a PROFILE home (``runtime/backup.lock``) and a full/pre-update one takes it at the DATA
+    root (``state/.backup.lock``), which is where the contract puts each. It is a call-site
+    argument rather than a comparison against ``get_default_hermes_root()`` because on a
+    single-tree install the two roots are one directory, and a comparison there would answer
+    for both and leave the profile row unreachable.
+    """
+    if side == "data":
+        from hermes_constants import get_data_root_path
+
+        lock_path = get_data_root_path(".backup.lock", category="state", root=hermes_home)
+    else:
+        lock_path = get_hermes_home_path(".backup.lock", category="runtime", home=hermes_home)
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     handle = lock_path.open("a+b")
     acquired = False
@@ -604,7 +619,7 @@ def run_backup(args) -> bool:
         sys.exit(1)
 
     try:
-        with _backup_operation_lock(hermes_root):
+        with _backup_operation_lock(hermes_root, side="data"):
             return _run_backup_locked(args, hermes_root)
     except BackupInProgressError as exc:
         print(f"Error: {exc}")
@@ -1119,7 +1134,10 @@ _QUICK_STATE_FILES = (
     *_contract("response_store.db"),     # gateway conversation history / tool payloads
     *_contract("memory_store.db"),       # holographic memory facts/entities
     *_contract("verification_evidence.db"),  # agent verification audit trail
-    "kanban.db",                        # default board (back-compat <root>/kanban.db)
+    # The default board's database, in BOTH spellings, from the DATA-side contract row. A
+    # snapshot covers the live location whichever of the two a home still carries, and the
+    # destination is read from the table rather than spelled here.
+    *_contract("kanban.db", side="data"),
     "kanban/boards",                    # non-default boards (workspaces/ + attachments/ skipped as regenerable)
     # Pairing stores (generic + per-platform JSONs outside state.db)
     "pairing",                          # legacy location (gateway/pairing.py)
@@ -2107,7 +2125,7 @@ def run_quick_backup(args) -> None:
 def _write_full_zip_backup(out_path: Path, hermes_root: Path) -> Optional[Path]:
     """Single-flight wrapper for automatic full zip backups."""
     try:
-        with _backup_operation_lock(hermes_root):
+        with _backup_operation_lock(hermes_root, side="data"):
             return _write_full_zip_backup_locked(out_path, hermes_root)
     except BackupInProgressError as exc:
         logger.warning("Full-zip backup skipped: %s", exc)

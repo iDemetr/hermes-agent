@@ -109,6 +109,19 @@ LEGACY_SPLIT_PAYLOAD: tuple[PayloadEntry, ...] = (
     PayloadEntry("tools", probe="uv-store"),
 )
 
+# The names this module already moves ONTO THE INSTALL SIDE. They are read there and only
+# there — `hermes_cli.install_identity.read_or_create_install_id` resolves `install_id`
+# through `get_install_root_dir()`, and the Desktop reads `spawn-ledger.json` RAW off the
+# install root (`apps/desktop/electron/backend-discovery.ts`) without consulting any Python
+# table — so they are not the data root's to relocate even though `DATA_ROOT_ENTRIES` also
+# gives them a `state/` destination. Two tables claiming one name is exactly the contradiction
+# `DATA_ROOT_ENTRIES` documents at `active_profile`, and the machine pass is the one with a
+# reader. Derived from `MACHINE_PAYLOAD` rather than written out, so a payload entry added
+# there is excluded here automatically instead of by a second list that could forget.
+INSTALL_ROOT_OWNED_ENTRIES: frozenset[str] = frozenset(
+    entry.relpath for entry in MACHINE_PAYLOAD
+)
+
 
 @dataclass
 class MigrationReport:
@@ -385,7 +398,16 @@ def _write_marker(install_root: Path, report: MigrationReport) -> None:
 # per-category constant (a ``STATE_CATEGORY`` beside this) would be a second home for a fact the
 # placement table already carries as each row's first path segment. Adding a category here is the
 # switch that says its readers are repointed.
-RELOCATED_PROFILE_CATEGORIES: tuple[str, ...] = ("cache", "state", "runtime")
+RELOCATED_PROFILE_CATEGORIES: tuple[str, ...] = (
+    "cache", "state", "runtime", "logs", "backups",
+)
+
+# The DATA-root categories this module relocates, same rule: a category is here because every
+# reader of its entries was repointed at the contract path. ``state`` and ``cache`` come last
+# because they are the ones holding the databases and the receipts, and a category that moves a
+# live SQLite file wants its companions resolved before the file does (see
+# ``migrate_category_root``).
+RELOCATED_DATA_ROOT_CATEGORIES: tuple[str, ...] = ("kanban", "platforms", "cache", "state")
 
 
 def category_relocations(
@@ -414,11 +436,16 @@ def category_relocations(
     ``_PROFILE_IDENTITY_MARKERS`` read to answer "is this a Hermes home" and "is this a live
     profile"; moving one makes the profile stop being listed, served and resolvable with
     ``-p``. A name cannot be both pinned and placed — ``classify``'s own docstring says so,
-    and :data:`DATA_ROOT_ENTRIES` documents at ``active_profile`` why — so a table that says
+    and :data:`DATA_ROOT_ENTRIES` documents at ``active_profile` why — so a table that says
     both is a contradiction, and it is raised rather than resolved in favour of whichever
     table happens to be read first. The second guarantee does not need the raise:
     ``classify`` resolves identity ahead of placement, so a pinned file is unreachable
     from any category filter no matter how the table is written.
+
+    One name class is skipped rather than raised: on the DATA side, a name
+    :data:`INSTALL_ROOT_OWNED_ENTRIES` already moves onto the install root has a reader there
+    and none here, so relocating it from this side would give one name two homes and two
+    spellings. Skipped here (not in a caller) so every list built from this function agrees.
     """
     if category is not None and category not in layout.category_names(side):
         raise ValueError(
@@ -437,6 +464,8 @@ def category_relocations(
         )
     entries: list[PayloadEntry] = []
     for name in placements:
+        if side == layout.DATA and name in INSTALL_ROOT_OWNED_ENTRIES:
+            continue
         resolved = layout.classify(side, name)
         if resolved is None or resolved[1] == name:
             continue
@@ -444,6 +473,7 @@ def category_relocations(
             continue
         entries.append(PayloadEntry(name, merge="date" if PurePosixPath(name).suffix else "unit"))
     return tuple(entries)
+
 
 
 def derived_relocations(
@@ -504,6 +534,106 @@ def adjacent_derived_names(home: Path, side: str = layout.PROFILE) -> tuple[str,
     )
 
 
+# SQLite resolves a sidecar against the EXACT database path, and a cross-process lock is named
+# FROM the path of the database it guards, so a companion is defined by a SUFFIX off its base
+# rather than by a contract row. The data side declares no rows for its own databases' sidecars
+# precisely because the relocation of the database accounts for them: they move with it.
+_SQLITE_SIDECAR_SUFFIXES: tuple[str, ...] = ("-wal", "-shm", "-journal")
+
+
+def adjacent_companions(home: Path, base: str, side: str = layout.PROFILE) -> tuple[PayloadEntry, ...]:
+    """The names at *home* that belong immediately beside *base*, sorted.
+
+    ADJACENT means "stays with its base", and a base that is itself relocating changes what that
+    sentence means: the companions have to end up in the base's NEW directory, or the database
+    they guard moves out from under them. That is the whole failure this function exists to
+    prevent, and it is silent in both directions — a lock left at the old root protects a
+    database nobody opens any more, and it still reports that it holds.
+
+    Two sources, because two derivations are load-bearing and neither is expressible as a
+    ``base + prefix + * + suffix`` row: the ADJACENT rows of the derived table (a name the
+    contract already declares beside *base*), and SQLite's own sidecar suffixes. Merge is
+    ``destination-wins`` for all of them, for the reason ``derived_relocations`` gives: a lock's
+    byte is a holder record that means nothing once its holder is gone, and a date merge would
+    hand a live holder a new inode under its feet.
+    """
+    if not home.is_dir():
+        return ()
+    names: set[str] = set()
+    for entry in home.iterdir():
+        name = entry.name
+        derived = layout.classify_derived(side, name)
+        if derived is not None and derived[0] is None and derived[1] == base:
+            names.add(name)
+        elif any(name == f"{base}{suffix}" for suffix in _SQLITE_SIDECAR_SUFFIXES):
+            names.add(name)
+    return tuple(PayloadEntry(name, merge="destination-wins") for name in sorted(names))
+
+
+def _move_unit(
+    base_src: Path, base_dst: Path, companions: tuple[PayloadEntry, ...], base_merge: str
+) -> tuple[list[tuple[str, Path, Path]], list[str]]:
+    """Move *base* and its ADJACENT companions as ONE unit. Return (actions, conflicts).
+
+    Each action is ``(merge_tree verdict, source, destination)``, in the order they happened,
+    so a caller reports exactly what moved and ``_undo_companions`` knows what to put back.
+
+    A unit is a database and the guards derived from its path, so half of one is the failure
+    this function refuses to produce, and it has to refuse it in BOTH orders: a base that moved
+    with its locks left behind leaves the init and dispatch guards flocking files beside a
+    database nobody opens, and both locks are advisory, so each holder would still conclude it
+    had exclusive access.
+
+    Companions move FIRST and the base LAST, and a companion that cannot move puts the whole
+    unit back. The rollback is what makes the order safe rather than merely tidy: the first
+    direction is recoverable because a companion that has not moved is still in place, and the
+    second is recoverable because the companions are renamed back to a root they no longer
+    hold. Renames only — a merge that dropped a source copy cannot be undone, so a companion
+    the destination already has is left there and counts as moved, which is the same
+    destination-wins rule its lock semantics call for.
+    """
+    actions: list[tuple[str, Path, Path]] = []
+    conflicts: list[str] = []
+    for companion in companions:
+        src = base_src.parent / companion.relpath
+        dst = base_dst.parent / companion.relpath
+        if not src.exists() and not src.is_symlink():
+            continue
+        action, entry_conflicts = merge_tree(src, dst, mode=companion.merge)
+        conflicts.extend(entry_conflicts)
+        if action not in ("moved", "merged", "identical"):
+            _undo_companions(actions, conflicts)
+            conflicts.append(
+                f"{base_src} (companion {companion.relpath} did not move; the base stays beside it)"
+            )
+            return [], conflicts
+        actions.append((action, src, dst))
+    action, entry_conflicts = merge_tree(base_src, base_dst, mode=base_merge)
+    conflicts.extend(entry_conflicts)
+    if action not in ("moved", "merged", "identical"):
+        _undo_companions(actions, conflicts)
+        conflicts.append(f"{base_src} (its companions were put back; the unit stays whole)")
+        return [], conflicts
+    actions.append((action, base_src, base_dst))
+    return actions, conflicts
+
+
+def _undo_companions(actions: list[tuple[str, Path, Path]], conflicts: list[str]) -> None:
+    """Put the companions a half-finished unit already moved back beside the base.
+
+    Only ``moved`` is undone, and only by a rename: a ``merged`` companion's source copy is
+    already gone (the destination's was authoritative) and putting it back would resurrect a
+    lock that was never held. A refusal here is reported like any other move refusal, so a
+    rollback that could not finish is something an operator reads about rather than a file
+    quietly left under the category.
+    """
+    for action, src, dst in reversed(actions):
+        if action != "moved":
+            continue
+        _move_entry(dst, src, conflicts)
+    actions.clear()
+
+
 def _empty_legacy_dirs(side: str, category: str) -> tuple[tuple[str, str], ...]:
     """``(legacy_dir, canonical)`` pairs whose canonical home is under *category*.
 
@@ -525,7 +655,7 @@ def _empty_legacy_dirs(side: str, category: str) -> tuple[tuple[str, str], ...]:
 def migrate_category_root(
     home: Path | None = None, *, category: str, side: str = layout.PROFILE
 ) -> MigrationReport:
-    """Move one profile home's *category* root entries under their declared directory.
+    """Move one home's *category* root entries under their declared directory.
 
     Reuses :func:`merge_tree` and :class:`MigrationReport` rather than a second mover: the
     "never guess a collision, always say what was left behind" behaviour is the part of
@@ -537,6 +667,13 @@ def migrate_category_root(
     (:func:`derived_relocations`). Both end in the same :func:`merge_tree` call, so a derived
     lock is moved with the same never-guess rules as a catalog.
 
+    A literal entry moves as a UNIT with the names that belong beside it
+    (:func:`_move_unit`), which is what makes the data root's ``kanban.db`` safe to relocate:
+    its ``.init.lock``/``.dispatch.lock`` are declared ADJACENT precisely so that they can
+    never be relocated on their own, and a base that moved without them would leave the
+    guards flocking a file beside a database nobody opens. A sidecar of the same database
+    travels for the same reason — SQLite resolves it against the exact path.
+
     Idempotent by construction — an entry whose source is already drained is not a row the
     report records — and a no-op on a home that never held one. Never raises for an ordinary
     filesystem refusal: a locked or unreadable source is reported as a conflict so a
@@ -545,22 +682,41 @@ def migrate_category_root(
     *category* has no default, and that is the point: this pass exists to move ONE category, and
     the caller saying which one is what makes a half-migrated home reviewable.
     """
-    from hermes_constants import _legacy_path_has_content, get_hermes_home
+    from hermes_constants import _legacy_path_has_content, get_default_hermes_root, get_hermes_home
 
-    base = Path(home) if home is not None else Path(get_hermes_home())
-    # One root, not two: a profile-side relocation moves within a single home. The field
-    # names are the machine root's, kept so one report shape serves both and the marker
-    # JSON does not change; this pass writes no marker, so it never serialises them.
+    if home is not None:
+        base = Path(home)
+    else:
+        base = Path(get_default_hermes_root() if side == layout.DATA else get_hermes_home())
+    # One root, not two: a relocation moves within a single home. The field names are the
+    # machine root's, kept so one report shape serves both and the marker JSON does not change;
+    # this pass writes no marker, so it never serialises them.
     report = MigrationReport(install_root=base, data_root=base)
     if not base.is_dir():
         return report
 
+    literal = category_relocations(side, category)
+    relocating = {entry.relpath for entry in literal}
     for name in adjacent_derived_names(base, side):
+        derived = layout.classify_derived(side, name)
+        if derived is not None and derived[1] in relocating:
+            continue  # travels with its base below; naming it as refused would be a lie
         report.kept.append(
-            f"{base / name} (adjacent to its base; must never be relocated)"
+            f"{base / name} (adjacent to its base; never relocated on its own)"
         )
 
-    for entry in (*category_relocations(side, category), *derived_relocations(base, side, category)):
+    for entry in literal:
+        src, dst = base / entry.relpath, _category_destination(base, side, entry.relpath)
+        if not src.exists() and not src.is_symlink():
+            continue
+        actions, conflicts = _move_unit(
+            src, dst, adjacent_companions(base, entry.relpath, side), entry.merge
+        )
+        report.conflicts.extend(conflicts)
+        for action, moved, _destination in actions:
+            getattr(report, action).append(str(moved))
+
+    for entry in derived_relocations(base, side, category):
         src, dst = base / entry.relpath, _category_destination(base, side, entry.relpath)
         if not src.exists() and not src.is_symlink():
             continue
@@ -631,6 +787,39 @@ def migrate_profile_home(
     return report
 
 
+def migrate_data_root(
+    root: Path | None = None,
+    *,
+    categories: tuple[str, ...] = RELOCATED_DATA_ROOT_CATEGORIES,
+) -> MigrationReport:
+    """Move the DATA root's relocated categories, and merge the reports.
+
+    The data root's twin of :func:`migrate_profile_home`, and the same pass with ``side`` set:
+    two roots hold different things, but they hold them under the same contract, so a second
+    mover would be the second thing to drift. The default root is
+    ``get_default_hermes_root()`` rather than the profile home, because that is the tree the
+    data-side table describes.
+
+    It runs at the same point in the start sequence as the profile pass and for the same
+    reason — the readers resolve through the contract in the same commit, so a file is never
+    in the new place while the code still looks in the old one — with one extra caution that
+    needs no code here: the data root holds the LIVE kanban database, so a move can collide
+    with a running dispatcher. That collision is a reported conflict, not an exception
+    (:func:`_move_entry`), and the next start retries it, which is why a base whose companions
+    could not move is left whole.
+    """
+    from hermes_constants import get_default_hermes_root
+
+    base = Path(root) if root is not None else Path(get_default_hermes_root())
+    report = MigrationReport(install_root=base, data_root=base)
+    for category in categories:
+        one = migrate_category_root(base, category=category, side=layout.DATA)
+        for field in ("moved", "merged", "identical", "kept", "conflicts"):
+            getattr(report, field).extend(getattr(one, field))
+    report.sources.append(base)
+    return report
+
+
 def main() -> int:
     """Entry point for `python -m hermes_cli.layout_migration` (manual repair)."""
     report = migrate_machine_root()
@@ -639,6 +828,17 @@ def main() -> int:
         print("hermes: single-tree layout — the machine payload is already in place")
     else:
         exit_code = max(exit_code, _print_report(report, f"hermes: machine payload now lives under {report.install_root}"))
+
+    data = migrate_data_root()
+    if data.changed or data.conflicts:
+        exit_code = max(
+            exit_code,
+            _print_report(
+                data,
+                "hermes: data-root entries now live under the data root's "
+                f"{'/, '.join(RELOCATED_DATA_ROOT_CATEGORIES)}/",
+            ),
+        )
 
     profile = migrate_profile_home()
     if profile.changed or profile.kept or profile.conflicts:
