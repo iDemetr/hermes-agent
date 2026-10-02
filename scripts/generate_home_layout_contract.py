@@ -74,22 +74,125 @@ _SIDE_HOLDS = {
     ),
 }
 
-# The predicates that read a side's pinned files, so the sentence under each table names
-# the code that makes the pinning load-bearing.
-_IDENTITY_READERS = {
-    layout.PROFILE: (
-        "`hermes_constants._PROFILE_IDENTITY_MARKERS` and `_HERMES_HOME_MARKERS` for "
-        "identity, and the Electron desktop, the Tauri updater and "
-        "`scripts/desktop-update` for `.hermes-update-in-progress`"
+# Why each PINNED name cannot move, keyed by ``(side, name)``.
+#
+# It is a table and not a paragraph because the members no longer share one reason. The
+# table this renders was the identity-detection list, and the six profile-side names here
+# are still exactly that — they are ``hermes_constants._PROFILE_IDENTITY_MARKERS`` itself;
+# the rest are pinned for reasons that have nothing to do with identity detection -- an
+# owner outside Python, a live cross-process handshake, a path-length budget. A generated
+# page that said "each of these is read by identity detection" for all of them would be a
+# page asserting something false about most of its own rows, which is the exact failure
+# this document exists to end. It asserted exactly that about two names it no longer
+# carries (``HERMES.md`` and ``IDENTITY.md``, which nothing in that constant reads), which
+# is why the map is keyed per name and never generated from the constant.
+#
+# A missing entry raises rather than rendering a blank cell: this runs as a build step, and
+# a new pinned name with no reason is a contract claim nobody has made yet, which should
+# stop the build rather than ship a table with a hole in it. Keyed by side because
+# ``auth.json`` is pinned on both roots for entirely different reasons.
+_PIN_REASONS: dict[tuple[str, str], str] = {
+    (layout.PROFILE, "config.yaml"): (
+        "Identity detection. `hermes_constants._HERMES_HOME_MARKERS` reads it to decide a "
+        "directory is a Hermes home at all, so moving it makes the home an ordinary folder."
     ),
-    layout.DATA: (
-        "`hermes_constants._root_is_migrated` and "
-        "`hermes_cli.profiles._get_active_profile_marker`"
+    (layout.PROFILE, ".env"): (
+        "Identity detection (`_HERMES_HOME_MARKERS`), and the directory becomes unlistable "
+        "and unservable with `-p` without it."
+    ),
+    (layout.PROFILE, "SOUL.md"): "Identity detection (`_PROFILE_IDENTITY_MARKERS`).",
+    (layout.PROFILE, "auth.json"): (
+        "Identity detection (`_PROFILE_IDENTITY_MARKERS`), and it is the credential store "
+        "`hermes_cli.auth._auth_store_lock` derives its `auth.lock` beside."
+    ),
+    (layout.PROFILE, "state.db"): (
+        "Identity detection (`_HERMES_HOME_MARKERS`), and SQLite resolves `-wal`/`-shm` "
+        "against this exact path, so its sidecars are pinned with it."
+    ),
+    (layout.PROFILE, "profile.yaml"): "Identity detection (`_PROFILE_IDENTITY_MARKERS`).",
+    (layout.PROFILE, ".hermes-update-in-progress"): (
+        "Read at the home root by four owners that are **not Python** and none of which "
+        "reads this table: the Electron desktop (`apps/desktop/electron/update-marker.ts`, "
+        "`remote-lifecycle.ts`, `managed-ssh-update.ts`), the Tauri updater "
+        "(`apps/bootstrap-installer/src-tauri/src/paths.rs` plus twelve sites in `update.rs`), "
+        "`scripts/desktop-update/posix.sh` and `scripts/desktop-update/windows.ps1`. "
+        "Relocating it put the update guard in two files, and two updaters — one Python, one "
+        "not — would each have held \"the\" lock at once."
+    ),
+    (layout.PROFILE, ".hermes-update-in-progress.mutex"): (
+        "The desktop's sidecar mutex (the same `remote-lifecycle.ts` sites as the marker it "
+        "guards). It travels with the marker and is pinned for the same reason."
+    ),
+    (layout.PROFILE, "gateway.sock"): (
+        "**Its location is part of what it is.** `gateway/control_socket."
+        "resolve_server_socket_path` keeps the socket at the home root only while the whole "
+        "path fits `_MAX_UNIX_PATH` (100 bytes, a margin under the `sun_path` cap); a deeper "
+        "home gets the socket in the temp dir plus the pointer below. Inserting `state/` "
+        "makes every path six bytes longer, which does not move that boundary — it pushes "
+        "*more* homes over it. It is also a live bind address: the migration renames, and a "
+        "renamed socket is an address every already-connected client is still holding."
+    ),
+    (layout.PROFILE, "gateway.sock.path"): (
+        "The only durable record of where a fallback socket was bound, written by the server "
+        "and read by every client, and written exactly when `gateway.sock` is **absent**. "
+        "Move one without the other and the pointer names a socket nothing binds."
+    ),
+    (layout.PROFILE, ".gateway-planned-stop.json"): (
+        "A **60-second handshake between two live processes**, only one of which is this "
+        "commit. `hermes gateway stop` writes it and waits; the gateway it is stopping "
+        "consumes it, and a home is routinely upgraded while its gateway keeps serving. If "
+        "the running target cannot see the marker, a deliberate stop reads as an unexpected "
+        "signal death and the target exits 1, so the supervisor revives the gateway the "
+        "operator just stopped. The TTL bounds how long a *stale* marker hurts; it does "
+        "nothing about a marker the target cannot see at all."
+    ),
+    (layout.PROFILE, ".gateway-takeover.json"): (
+        "The same handshake for `--replace`, with the replacer vouching for the target's "
+        "identity instead of for its own intent. Same reasoning, same TTL, same consequence "
+        "of a missed consume."
+    ),
+    (layout.DATA, "MIGRATED_TO_PROFILES_DEFAULT.md"): (
+        "Identity detection: `hermes_constants._root_is_migrated` reads it to decide a root "
+        "already went through the default-profile move."
+    ),
+    (layout.DATA, "active_profile"): (
+        "The sticky profile pointer, read at the **root** by `_warn_profile_fallback_once` "
+        "and `hermes_cli.profiles._get_active_profile_marker` — which is why it must not also "
+        "carry a `state/` placement row: two spellings cannot both be true."
+    ),
+    (layout.DATA, "auth.json"): (
+        "The machine-wide credential store "
+        "(`hermes_cli.auth._global_auth_file_path`), held at the root by the pinned table "
+        "rather than by the `shared` category, because the category's own rows are relocation "
+        "rows and this name is the one its `auth.lock` is derived from."
     ),
 }
 
+
+def _pin_reason(side: str, name: str) -> str:
+    """Why *name* is pinned on *side*. Raises for a name with no recorded reason.
+
+    Deliberately a hard failure rather than a placeholder cell: this table is generated,
+    so a pinned name nobody has argued for would otherwise ship as a row that claims
+    nothing while looking like every other row that does.
+    """
+    try:
+        return _PIN_REASONS[(side, name)]
+    except KeyError:
+        raise KeyError(
+            f"{side!r} pins {name!r} with no reason. Add one to "
+            f"scripts/generate_home_layout_contract.py::_PIN_REASONS, or unpin it."
+        ) from None
+
+
 # What an unmanaged name IS. Keyed by the declared name, with a fallback that claims
-# nothing: the point of the list is that Hermes neither creates nor classifies these.
+# nothing: the point of the list is that the layout has no placement opinion about these.
+#
+# The fallback is the one line here that can be WRONG rather than merely thin, so the two
+# kinds of unmanaged name get their own text. A git name is the operator's file that Hermes
+# neither creates nor classifies; the migration marker is the opposite — Hermes's own file that
+# the layout DECLINES to manage. Rendering the marker under "Neither created nor classified by
+# Hermes" would be the same class of falsehood the pinned table used to carry.
 _UNMANAGED_NOTES = {
     ".git": "The operator's own repository. The data root very often IS a git checkout.",
     ".gitignore": "Version-control ignore rules the operator wrote.",
@@ -97,6 +200,14 @@ _UNMANAGED_NOTES = {
     ".machine-root-migrated.json": (
         "This series' own convergence marker. Hermes writes it, but the operator owns "
         "the neighbourhood."
+    ),
+    ".migrated-from-root.json": (
+        "**Hermes's own file, deliberately outside this contract.** "
+        "`scripts/migrate_default_profile.py` writes it into the profile home after the "
+        "root→`profiles/default` move, and `hermes_constants._root_is_migrated` reads it from "
+        "there — directly, on the boot path, where a `KeyError` from a contract row would be a "
+        "machine that cannot start. No placement row, no category, and the validator reports it "
+        "as unmanaged rather than misplaced: the layout has nothing to say about where it goes."
     ),
 }
 
@@ -221,29 +332,79 @@ def _categories_section() -> str:
     return "\n\n".join(blocks)
 
 
+def _subcategory_section() -> str:
+    """The declared second-level groupings, with the entries each one owns.
+
+    Renders the SUBCATEGORY table, not the path strings: a reader looking at
+    ``cache/models/`` in the relocation table below sees twelve rows that happen to share a
+    prefix and cannot tell that the prefix means something. What makes it mean something is
+    this section, which is why it is generated from the table rather than inferred from the
+    rows.
+
+    Refuses to render over a grouping that does not hold
+    (:func:`hermes_home_layout.subcategory_disagreements`), for the same reason
+    :func:`_pin_reason` refuses a pinned name with no reason: a page that renders a
+    grouping nobody agreed on teaches the reader that the grouping is real.
+    """
+    blocks = ["## Subcategories", _SUBCATEGORY_WHY]
+    for side in _SIDES:
+        disagreements = layout.subcategory_disagreements(side)
+        if disagreements:
+            raise KeyError(
+                f"The {_SIDE_LABELS[side]} subcategory table disagrees with its placement table: "
+                + "; ".join(disagreements)
+            )
+        subcategories = layout.subcategories(side)
+        if not subcategories:
+            continue
+        blocks.append(f"### {_SIDE_LABELS[side]}")
+        for subcategory in subcategories:
+            blocks += [
+                f"#### `{subcategory.name}` (inside `{subcategory.parent}`)",
+                subcategory.purpose,
+                _table(
+                    ["Entry at the home root", "Lives now at"],
+                    [
+                        (f"`{name}`", f"`{layout.root_entries(side)[name]}`")
+                        for name in subcategory.entries
+                    ],
+                ),
+            ]
+    if len(blocks) == 2:
+        return ""
+    return "\n\n".join(blocks)
+
+
+_SUBCATEGORY_WHY = (
+    "A category says which directory; a subcategory says which of the entries that land in "
+    "it belong together, and what they are. They are declared as DATA because a grouping "
+    "nobody wrote down is not a grouping — the one this page started with, `cache/models/`, "
+    "existed only because five home-root rows happened to point into a directory nothing "
+    "had declared, and the resulting split tracked arrival order rather than meaning: a "
+    "prompt snapshot sat loose in `cache/` while a context-length table sat in "
+    "`cache/models/`."
+)
+
+
 def _identity_section() -> str:
     blocks = [
-        "## Pinned identity files",
+        "## Pinned names",
         ":::warning Never move one of these\n"
-        "These files are what identity detection reads to answer \"is this a Hermes home\" "
-        "and \"is this a live profile\". Move one and the directory starts looking like an "
-        "arbitrary folder: the profile drops out of `hermes profile list` and stops being "
-        "resolvable with `-p`. Nothing indexes a home, so there is no index to rebuild — "
-        "the files themselves are the answer. A name is listed here for the same reason when "
-        "an owner OUTSIDE Python reads it at the home root: only every one of those owners, "
-        "changed together, can move it — which is why `.hermes-update-in-progress` is pinned "
-        "rather than relocated.\n"
+        "These names must stay at their side's home root. They are not all pinned for the "
+        "same reason, so the table gives each one its own — what actually breaks if it "
+        "moves. What they share is that the thing that breaks is a reader **this page's "
+        "table cannot repoint in the same commit**: identity detection, an owner outside "
+        "Python, another process already running, or a constraint in the path itself. A "
+        "name whose every reader is in this tree relocates instead, however short-lived it "
+        "is.\n"
         ":::",
     ]
     for side in _SIDES:
         blocks.append(f"### {_SIDE_LABELS[side]}")
         blocks.append(
-            f"Each of these is read at this side's home root: {_IDENTITY_READERS[side]}."
-        )
-        blocks.append(
             _table(
-                ["Pinned at the home root"],
-                [(f"`{name}`",) for name in layout.identity_files(side)],
+                ["Pinned at the home root", "Why it cannot move"],
+                [(f"`{name}`", _pin_reason(side, name)) for name in layout.identity_files(side)],
             )
         )
     return "\n\n".join(blocks)
@@ -393,7 +554,10 @@ def _unmanaged_section() -> str:
             "Entries that can sit at a home root without being Hermes's to classify. A "
             "validator that reports them as violations cries wolf on every real machine and "
             "teaches the operator to ignore the validator, so they are declared and skipped "
-            "rather than excused ad hoc.",
+            "rather than excused ad hoc. They are two kinds — a name the OPERATOR owns and "
+            "Hermes does not create, and a name HERMES owns and the layout declines to manage "
+            "— and the last column says which is which, because a table that blurred the two "
+            "would be making a claim about each of them that one of the two does not support.",
             _table(["Name", "Side", "What it is"], rows),
         ]
     )
@@ -417,6 +581,7 @@ def render_contract() -> str:
                 _two_sides(),
                 _INSTALL_ROOT_NOTE,
                 _categories_section(),
+                _subcategory_section(),
                 _identity_section(),
                 _relocation_section(),
                 _derived_section(),

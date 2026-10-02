@@ -28,10 +28,10 @@ Every top-level directory a home can hold, and what may be deleted from it. The 
 | Directory | Purpose | Disposable | Fresh home |
 | --- | --- | --- | --- |
 | `cache` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. | Yes | Created on first write |
-| `state` | Runtime state safe to lose between runs: gateway status, queues, heartbeats, db locks. | Yes | Created on first write |
+| `state` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. | No | Created on first write |
 | `runtime` | Ephemeral process state: active sessions, sandboxes, spawn trees, install locks. | Yes | Created on first write |
 | `logs` | Append-only diagnostics: agent.log, errors.log, gateway.log, curator/. | Yes | Scaffolded |
-| `backups` | Operator-recoverable copies: config backups, pre-update db snapshots. | No | Created on first write |
+| `backups` | Operator-recoverable copies, kept so a previous state can be restored: pre-update full archives, pre-update quick snapshots, config backups and the pre-update db .bak files. | No | Created on first write |
 | `platforms` | Per-platform adapter state: pairing stores, sessions, tokens, sidecars. | No | Created on first write |
 | `sessions` | Gateway session records and exports. | No | Scaffolded |
 | `memories` | Long-lived agent memory: MEMORY.md, USER.md. | No | Scaffolded |
@@ -40,14 +40,13 @@ Every top-level directory a home can hold, and what may be deleted from it. The 
 | `cron` | Scheduled jobs, job locks, execution ledger. | No | Scaffolded |
 | `hooks` | User hooks. | No | Scaffolded |
 | `checkpoints` | Turn checkpoints and rollback state. | No | Created on first write |
-| `state-snapshots` | Pre-update quick snapshots, one directory per profile. | No | Created on first write |
-| `lsp` | Language servers and their node_modules. | No | Created on first write |
+| `lsp` | Regenerable npm staging tree for language servers: node_modules plus the linked binaries in bin/. | Yes | Created on first write |
 | `desktop` | Desktop app per-profile state. | No | Created on first write |
 | `gateway-service` | Generated service wrappers (gateway.cmd/.vbs). | No | Created on first write |
 | `skins` | User skins. | No | Scaffolded |
 | `pets` | Pet mascots: one directory per slug holding pet.json and its spritesheet, plus cached thumbnails. | No | Scaffolded |
 | `pastes` | Debug pastes and pending pastes. | Yes | Created on first write |
-| `pending` | Pending submitters awaiting approval or install. | Yes | Created on first write |
+| `pending` | Staged authored content awaiting /memory pending or /skills pending review: pending/<memory\|skills>/<id>.json, each a proposed write nothing has applied yet. | No | Created on first write |
 | `scripts` | User scripts referenced by cron and webhooks. | No | Created on first write |
 | `pending-messages` | Outbound messages buffered during shutdown. | Yes | Created on first write |
 
@@ -58,44 +57,67 @@ Every top-level directory a home can hold, and what may be deleted from it. The 
 | `profiles` | Every profile home, including the default. | No | Scaffolded |
 | `kanban` | Kanban boards, workspaces and the kanban database. | No | Scaffolded |
 | `platforms` | Cross-profile platform state and relay queues. | No | Scaffolded |
-| `shared` | Shared credential stores the user manages. Never moved. | No | Scaffolded |
+| `shared` | Cross-profile state the user manages: the shared credential stores and the shared state database. | No | Scaffolded |
 | `cache` | Regenerable cross-profile data. Safe to delete. | Yes | Scaffolded |
-| `state` | Cross-profile runtime state and the shared state database. | Yes | Scaffolded |
+| `state` | Cross-profile runtime state: the backup slot, spawn ledger, install id and the TUI's boot hint. | Yes | Scaffolded |
 | `runtimes` | Downloaded local runtimes (llama.cpp and friends). | Yes | Created on first write |
 | `models` | Downloaded model weights. | Yes | Created on first write |
 
-## Pinned identity files
+## Subcategories
+
+A category says which directory; a subcategory says which of the entries that land in it belong together, and what they are. They are declared as DATA because a grouping nobody wrote down is not a grouping — the one this page started with, `cache/models/`, existed only because five home-root rows happened to point into a directory nothing had declared, and the resulting split tracked arrival order rather than meaning: a prompt snapshot sat loose in `cache/` while a context-length table sat in `cache/models/`.
+
+### Profile side
+
+#### `cache/models` (inside `cache`)
+
+Fetched provider model catalogs and the capability metadata derived from them: which models a provider offers, their context lengths, and what they can do.
+
+| Entry at the home root | Lives now at |
+| --- | --- |
+| `models_dev_cache.json` | `cache/models/models_dev.json` |
+| `models_dev_cache.etag` | `cache/models/models_dev.etag` |
+| `provider_models_cache.json` | `cache/models/provider.json` |
+| `ollama_cloud_models_cache.json` | `cache/models/ollama_cloud.json` |
+| `context_length_cache.yaml` | `cache/models/context_length.yaml` |
+| `openrouter_model_metadata.json` | `cache/models/openrouter_model_metadata.json` |
+| `endpoint_model_metadata.json` | `cache/models/endpoint_model_metadata.json` |
+| `reasoning_caps.json` | `cache/models/reasoning_caps.json` |
+| `nous_recommended_cache.json` | `cache/models/nous_recommended_cache.json` |
+| `model_catalog.json` | `cache/models/model_catalog.json` |
+| `openrouter_curated_catalog.json` | `cache/models/openrouter_curated_catalog.json` |
+| `router_catalog.json` | `cache/models/router_catalog.json` |
+
+## Pinned names
 
 :::warning Never move one of these
-These files are what identity detection reads to answer "is this a Hermes home" and "is this a live profile". Move one and the directory starts looking like an arbitrary folder: the profile drops out of `hermes profile list` and stops being resolvable with `-p`. Nothing indexes a home, so there is no index to rebuild — the files themselves are the answer. A name is listed here for the same reason when an owner OUTSIDE Python reads it at the home root: only every one of those owners, changed together, can move it — which is why `.hermes-update-in-progress` is pinned rather than relocated.
+These names must stay at their side's home root. They are not all pinned for the same reason, so the table gives each one its own — what actually breaks if it moves. What they share is that the thing that breaks is a reader **this page's table cannot repoint in the same commit**: identity detection, an owner outside Python, another process already running, or a constraint in the path itself. A name whose every reader is in this tree relocates instead, however short-lived it is.
 :::
 
 ### Profile side
 
-Each of these is read at this side's home root: `hermes_constants._PROFILE_IDENTITY_MARKERS` and `_HERMES_HOME_MARKERS` for identity, and the Electron desktop, the Tauri updater and `scripts/desktop-update` for `.hermes-update-in-progress`.
-
-| Pinned at the home root |
-| --- |
-| `config.yaml` |
-| `.env` |
-| `SOUL.md` |
-| `auth.json` |
-| `state.db` |
-| `profile.yaml` |
-| `HERMES.md` |
-| `IDENTITY.md` |
-| `.hermes-update-in-progress` |
-| `.hermes-update-in-progress.mutex` |
+| Pinned at the home root | Why it cannot move |
+| --- | --- |
+| `config.yaml` | Identity detection. `hermes_constants._HERMES_HOME_MARKERS` reads it to decide a directory is a Hermes home at all, so moving it makes the home an ordinary folder. |
+| `.env` | Identity detection (`_HERMES_HOME_MARKERS`), and the directory becomes unlistable and unservable with `-p` without it. |
+| `SOUL.md` | Identity detection (`_PROFILE_IDENTITY_MARKERS`). |
+| `auth.json` | Identity detection (`_PROFILE_IDENTITY_MARKERS`), and it is the credential store `hermes_cli.auth._auth_store_lock` derives its `auth.lock` beside. |
+| `state.db` | Identity detection (`_HERMES_HOME_MARKERS`), and SQLite resolves `-wal`/`-shm` against this exact path, so its sidecars are pinned with it. |
+| `profile.yaml` | Identity detection (`_PROFILE_IDENTITY_MARKERS`). |
+| `.hermes-update-in-progress` | Read at the home root by four owners that are **not Python** and none of which reads this table: the Electron desktop (`apps/desktop/electron/update-marker.ts`, `remote-lifecycle.ts`, `managed-ssh-update.ts`), the Tauri updater (`apps/bootstrap-installer/src-tauri/src/paths.rs` plus twelve sites in `update.rs`), `scripts/desktop-update/posix.sh` and `scripts/desktop-update/windows.ps1`. Relocating it put the update guard in two files, and two updaters — one Python, one not — would each have held "the" lock at once. |
+| `.hermes-update-in-progress.mutex` | The desktop's sidecar mutex (the same `remote-lifecycle.ts` sites as the marker it guards). It travels with the marker and is pinned for the same reason. |
+| `gateway.sock` | **Its location is part of what it is.** `gateway/control_socket.resolve_server_socket_path` keeps the socket at the home root only while the whole path fits `_MAX_UNIX_PATH` (100 bytes, a margin under the `sun_path` cap); a deeper home gets the socket in the temp dir plus the pointer below. Inserting `state/` makes every path six bytes longer, which does not move that boundary — it pushes *more* homes over it. It is also a live bind address: the migration renames, and a renamed socket is an address every already-connected client is still holding. |
+| `gateway.sock.path` | The only durable record of where a fallback socket was bound, written by the server and read by every client, and written exactly when `gateway.sock` is **absent**. Move one without the other and the pointer names a socket nothing binds. |
+| `.gateway-planned-stop.json` | A **60-second handshake between two live processes**, only one of which is this commit. `hermes gateway stop` writes it and waits; the gateway it is stopping consumes it, and a home is routinely upgraded while its gateway keeps serving. If the running target cannot see the marker, a deliberate stop reads as an unexpected signal death and the target exits 1, so the supervisor revives the gateway the operator just stopped. The TTL bounds how long a *stale* marker hurts; it does nothing about a marker the target cannot see at all. |
+| `.gateway-takeover.json` | The same handshake for `--replace`, with the replacer vouching for the target's identity instead of for its own intent. Same reasoning, same TTL, same consequence of a missed consume. |
 
 ### Data side
 
-Each of these is read at this side's home root: `hermes_constants._root_is_migrated` and `hermes_cli.profiles._get_active_profile_marker`.
-
-| Pinned at the home root |
-| --- |
-| `MIGRATED_TO_PROFILES_DEFAULT.md` |
-| `active_profile` |
-| `auth.json` |
+| Pinned at the home root | Why it cannot move |
+| --- | --- |
+| `MIGRATED_TO_PROFILES_DEFAULT.md` | Identity detection: `hermes_constants._root_is_migrated` reads it to decide a root already went through the default-profile move. |
+| `active_profile` | The sticky profile pointer, read at the **root** by `_warn_profile_fallback_once` and `hermes_cli.profiles._get_active_profile_marker` — which is why it must not also carry a `state/` placement row: two spellings cannot both be true. |
+| `auth.json` | The machine-wide credential store (`hermes_cli.auth._global_auth_file_path`), held at the root by the pinned table rather than by the `shared` category, because the category's own rows are relocation rows and this name is the one its `auth.lock` is derived from. |
 
 ## Relocated entries
 
@@ -103,20 +125,40 @@ Entries that once sat at a home root and now live inside a category. Rows are or
 
 ### Profile side
 
-22 further root entries map a category to itself and are left out of the table: they are the categories of this side, and the category table above is where they live, saying which 9 of them a fresh home scaffolds and which 14 appear on first write.
+21 further root entries map a category to itself and are left out of the table: they are the categories of this side, and the category table above is where they live, saying which 9 of them a fresh home scaffolds and which 13 appear on first write.
 
 | At the home root | Canonical path | What it is |
 | --- | --- | --- |
+| `state-snapshots` | `backups` | Operator-recoverable copies, kept so a previous state can be restored: pre-update full archives, pre-update quick snapshots, config backups and the pre-update db .bak files. |
+| `browser-use` | `cache/browser-use` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
 | `moa-traces` | `cache/moa-traces` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
 | `context_length_cache.yaml` | `cache/models/context_length.yaml` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
+| `endpoint_model_metadata.json` | `cache/models/endpoint_model_metadata.json` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
+| `model_catalog.json` | `cache/models/model_catalog.json` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
 | `models_dev_cache.etag` | `cache/models/models_dev.etag` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
 | `models_dev_cache.json` | `cache/models/models_dev.json` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
+| `nous_recommended_cache.json` | `cache/models/nous_recommended_cache.json` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
 | `ollama_cloud_models_cache.json` | `cache/models/ollama_cloud.json` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
+| `openrouter_curated_catalog.json` | `cache/models/openrouter_curated_catalog.json` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
+| `openrouter_model_metadata.json` | `cache/models/openrouter_model_metadata.json` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
 | `provider_models_cache.json` | `cache/models/provider.json` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
+| `reasoning_caps.json` | `cache/models/reasoning_caps.json` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
+| `router_catalog.json` | `cache/models/router_catalog.json` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
+| `oauth_heal_clean.json` | `cache/oauth_heal_clean.json` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
 | `plugin-update-checks` | `cache/plugin-update-checks` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
+| `plugin_toolset_keys.json` | `cache/plugin_toolset_keys.json` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
 | `.skills_prompt_snapshot.json` | `cache/prompt-snapshot.json` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
+| `schema_columns.json` | `cache/schema_columns.json` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
 | `source-checks` | `cache/source-checks` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
+| `terminal` | `cache/terminal` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
+| `tool_discovery_cache.json` | `cache/tool_discovery_cache.json` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
+| `gateway-exit-diag.log` | `logs/gateway-exit-diag.log` | Append-only diagnostics: agent.log, errors.log, gateway.log, curator/. |
+| `gateway-shutdown-watchdog.log` | `logs/gateway-shutdown-watchdog.log` | Append-only diagnostics: agent.log, errors.log, gateway.log, curator/. |
 | `gateway-starts.log` | `logs/gateway-starts.log` | Append-only diagnostics: agent.log, errors.log, gateway.log, curator/. |
+| `gateway-stdio.log` | `logs/gateway-stdio.log` | Append-only diagnostics: agent.log, errors.log, gateway.log, curator/. |
+| `gateway.error.log` | `logs/gateway.error.log` | Append-only diagnostics: agent.log, errors.log, gateway.log, curator/. |
+| `gateway.log` | `logs/gateway.log` | Append-only diagnostics: agent.log, errors.log, gateway.log, curator/. |
+| `gateway_faulthandler.log` | `logs/gateway_faulthandler.log` | Append-only diagnostics: agent.log, errors.log, gateway.log, curator/. |
 | `interrupt_debug.log` | `logs/interrupt_debug.log` | Append-only diagnostics: agent.log, errors.log, gateway.log, curator/. |
 | `pending_messages` | `pending-messages` | Outbound messages buffered during shutdown. |
 | `a2a_audit.jsonl` | `platforms/a2a/audit.jsonl` | Per-platform adapter state: pairing stores, sessions, tokens, sidecars. |
@@ -139,23 +181,27 @@ Entries that once sat at a home root and now live inside a category. Rows are or
 | `spawn-trees` | `runtime/spawn-trees` | Ephemeral process state: active sessions, sandboxes, spawn trees, install locks. |
 | `.sync.lock` | `runtime/sync.lock` | Ephemeral process state: active sessions, sandboxes, spawn trees, install locks. |
 | `terminal-sessions` | `runtime/terminal-sessions` | Ephemeral process state: active sessions, sandboxes, spawn trees, install locks. |
-| `.migrated-from-root.json` | `state/.migrated-from-root.json` | Runtime state safe to lose between runs: gateway status, queues, heartbeats, db locks. |
-| `channel_aliases.json` | `state/channel_aliases.json` | Runtime state safe to lose between runs: gateway status, queues, heartbeats, db locks. |
-| `channel_directory.json` | `state/channel_directory.json` | Runtime state safe to lose between runs: gateway status, queues, heartbeats, db locks. |
-| `gateway_state.json` | `state/gateway_state.json` | Runtime state safe to lose between runs: gateway status, queues, heartbeats, db locks. |
-| `gateway_voice_mode.json` | `state/gateway_voice_mode.json` | Runtime state safe to lose between runs: gateway status, queues, heartbeats, db locks. |
-| `.hermes_history` | `state/history` | Runtime state safe to lose between runs: gateway status, queues, heartbeats, db locks. |
-| `local-patches.stamp` | `state/local-patches.stamp` | Runtime state safe to lose between runs: gateway status, queues, heartbeats, db locks. |
-| `honcho.json` | `state/memory/honcho.json` | Runtime state safe to lose between runs: gateway status, queues, heartbeats, db locks. |
-| `mem0.json` | `state/memory/mem0.json` | Runtime state safe to lose between runs: gateway status, queues, heartbeats, db locks. |
-| `memory_store.db` | `state/memory_store.db` | Runtime state safe to lose between runs: gateway status, queues, heartbeats, db locks. |
-| `processes.json` | `state/processes.json` | Runtime state safe to lose between runs: gateway status, queues, heartbeats, db locks. |
-| `projects.db` | `state/projects.db` | Runtime state safe to lose between runs: gateway status, queues, heartbeats, db locks. |
-| `response_store.db` | `state/response_store.db` | Runtime state safe to lose between runs: gateway status, queues, heartbeats, db locks. |
-| `sticker_cache.json` | `state/sticker_cache.json` | Runtime state safe to lose between runs: gateway status, queues, heartbeats, db locks. |
-| `telemetry` | `state/telemetry` | Runtime state safe to lose between runs: gateway status, queues, heartbeats, db locks. |
-| `.update_check` | `state/update_check` | Runtime state safe to lose between runs: gateway status, queues, heartbeats, db locks. |
-| `verification_evidence.db` | `state/verification_evidence.db` | Runtime state safe to lose between runs: gateway status, queues, heartbeats, db locks. |
+| `.gateway-launchd-unsupported` | `state/.gateway-launchd-unsupported` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. |
+| `channel_aliases.json` | `state/channel_aliases.json` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. |
+| `channel_directory.json` | `state/channel_directory.json` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. |
+| `gateway.heartbeat` | `state/gateway.heartbeat` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. |
+| `gateway.lifecycle.json` | `state/gateway.lifecycle.json` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. |
+| `gateway.start-attestation.json` | `state/gateway.start-attestation.json` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. |
+| `gateway_migration.json` | `state/gateway_migration.json` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. |
+| `gateway_state.json` | `state/gateway_state.json` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. |
+| `gateway_voice_mode.json` | `state/gateway_voice_mode.json` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. |
+| `.hermes_history` | `state/history` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. |
+| `local-patches.stamp` | `state/local-patches.stamp` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. |
+| `honcho.json` | `state/memory/honcho.json` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. |
+| `mem0.json` | `state/memory/mem0.json` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. |
+| `memory_store.db` | `state/memory_store.db` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. |
+| `processes.json` | `state/processes.json` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. |
+| `projects.db` | `state/projects.db` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. |
+| `response_store.db` | `state/response_store.db` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. |
+| `sticker_cache.json` | `state/sticker_cache.json` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. |
+| `telemetry` | `state/telemetry` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. |
+| `.update_check` | `state/update_check` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. |
+| `verification_evidence.db` | `state/verification_evidence.db` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. |
 
 ### Data side
 
@@ -163,15 +209,13 @@ Entries that once sat at a home root and now live inside a category. Rows are or
 
 | At the home root | Canonical path | What it is |
 | --- | --- | --- |
-| `desktop-build-stamp.json` | `cache/desktop-build-stamp.json` | Regenerable cross-profile data. Safe to delete. |
-| `tui-theme-boot.json` | `cache/tui-theme-boot.json` | Regenerable cross-profile data. Safe to delete. |
-| `web-ui-build-stamp.json` | `cache/web-ui-build-stamp.json` | Regenerable cross-profile data. Safe to delete. |
 | `kanban.db` | `kanban/kanban.db` | Kanban boards, workspaces and the kanban database. |
 | `bot_relay` | `platforms/relay` | Cross-profile platform state and relay queues. |
-| `.backup.lock` | `state/.backup.lock` | Cross-profile runtime state and the shared state database. |
-| `install_id` | `state/install_id` | Cross-profile runtime state and the shared state database. |
-| `shared-state.db` | `state/shared-state.db` | Cross-profile runtime state and the shared state database. |
-| `spawn-ledger.json` | `state/spawn-ledger.json` | Cross-profile runtime state and the shared state database. |
+| `shared-state.db` | `shared/shared-state.db` | Cross-profile state the user manages: the shared credential stores and the shared state database. |
+| `.backup.lock` | `state/.backup.lock` | Cross-profile runtime state: the backup slot, spawn ledger, install id and the TUI's boot hint. |
+| `install_id` | `state/install_id` | Cross-profile runtime state: the backup slot, spawn ledger, install id and the TUI's boot hint. |
+| `spawn-ledger.json` | `state/spawn-ledger.json` | Cross-profile runtime state: the backup slot, spawn ledger, install id and the TUI's boot hint. |
+| `tui-theme-boot.json` | `state/tui-theme-boot.json` | Cross-profile runtime state: the backup slot, spawn ledger, install id and the TUI's boot hint. |
 
 ## Derived names
 
@@ -226,13 +270,14 @@ A legacy path is used while it still has content and is ignored the moment it is
 
 ## Unmanaged names
 
-Entries that can sit at a home root without being Hermes's to classify. A validator that reports them as violations cries wolf on every real machine and teaches the operator to ignore the validator, so they are declared and skipped rather than excused ad hoc.
+Entries that can sit at a home root without being Hermes's to classify. A validator that reports them as violations cries wolf on every real machine and teaches the operator to ignore the validator, so they are declared and skipped rather than excused ad hoc. They are two kinds — a name the OPERATOR owns and Hermes does not create, and a name HERMES owns and the layout declines to manage — and the last column says which is which, because a table that blurred the two would be making a claim about each of them that one of the two does not support.
 
 | Name | Side | What it is |
 | --- | --- | --- |
 | `.git` | Profile side | The operator's own repository. The data root very often IS a git checkout. |
 | `.gitignore` | Profile side | Version-control ignore rules the operator wrote. |
 | `.gitattributes` | Profile side | Version-control attribute rules the operator wrote. |
+| `.migrated-from-root.json` | Profile side | **Hermes's own file, deliberately outside this contract.** `scripts/migrate_default_profile.py` writes it into the profile home after the root→`profiles/default` move, and `hermes_constants._root_is_migrated` reads it from there — directly, on the boot path, where a `KeyError` from a contract row would be a machine that cannot start. No placement row, no category, and the validator reports it as unmanaged rather than misplaced: the layout has nothing to say about where it goes. |
 | `.git` | Data side | The operator's own repository. The data root very often IS a git checkout. |
 | `.gitignore` | Data side | Version-control ignore rules the operator wrote. |
 | `.gitattributes` | Data side | Version-control attribute rules the operator wrote. |

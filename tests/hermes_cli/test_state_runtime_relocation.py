@@ -18,11 +18,17 @@ proves only the first would pass just as happily on a mover that swept the sidec
 Every expectation is built from ``hermes_home_layout`` via ``classify``/``classify_derived``,
 never from a literal. A test that spelled the expected path out would keep passing after the
 contract changed the destination, which is precisely the drift this file exists to catch.
+
+The ``pending-messages`` section at the end is the one entry where the write side and the read
+side must resolve DIFFERENTLY, and it is the reason it is here rather than in a file of its own:
+the category is lazy, the row renames the entry (underscore -> hyphen), and a shutdown spool is
+the only thing in this series whose missed read is a lost user message rather than a stale cache.
 """
 
 from __future__ import annotations
 
 import importlib
+import json
 from pathlib import Path
 
 import pytest
@@ -91,9 +97,14 @@ def _reader_set() -> dict[str, object]:
             "gateway_voice_mode.json", category=STATE
         ),
         ".hermes_history": lambda: get_hermes_home_path(".hermes_history", category=STATE),
-        ".migrated-from-root.json": lambda: get_hermes_home_path(
-            ".migrated-from-root.json", category=STATE
-        ),
+        # NOT a reader of a relocated name any more: ``.migrated-from-root.json`` left
+        # ``PROFILE_ROOT_ENTRIES`` and is now an UNMANAGED entry (``hermes_home_layout``), so
+        # ``category_relocations`` no longer offers it and listing it here would fail the
+        # two-directional coverage assertion below as an orphan. Its one reader,
+        # ``hermes_constants._root_is_migrated``, reads the profile root directly and
+        # deliberately does not go through the contract — it runs before any layout resolution
+        # and must not be able to raise. ``test_home_layout_contract.py`` is where that
+        # arrangement is asserted.
         # --- runtime -------------------------------------------------------------
         "gateway.pid": lambda: importlib.import_module("gateway.status")._get_pid_path(),
         "gateway.lock": lambda: importlib.import_module("gateway.status")._get_gateway_lock_path(),
@@ -560,3 +571,112 @@ def _category_of(name: str) -> str:
     resolved = layout.classify(layout.PROFILE, name)
     assert resolved is not None
     return resolved[0]
+
+
+# ---------------------------------------------------------------------------
+# pending-messages: the shutdown spool, where a missed legacy read is lost user messages
+# ---------------------------------------------------------------------------
+
+# The contract's home-root NAME for the shutdown spool, and the row it relocates. The category
+# spells a hyphen where the entry spells an underscore, so this row RENAMES the entry into the
+# category rather than moving it as-is — which is what makes the root spelling ``misplaced`` and
+# what makes the write side's job "create the category, never the root name again".
+_SPOOL_ENTRY = "pending_messages"
+
+
+def _spool_home(home: Path) -> Path:
+    """Where the contract puts the shutdown spool, read back off the table like every other
+    expectation in this file."""
+    resolved = layout.classify(layout.PROFILE, _SPOOL_ENTRY)
+    assert resolved is not None, f"{_SPOOL_ENTRY!r} is no longer a placed home-root entry"
+    return home / resolved[1]
+
+
+def _pending_payload(text: str, session_id: str = "20260930_120000_spool") -> dict:
+    """A payload shaped the way ``flush_pending_to_file`` writes one, carrying the ``session_id``
+    a real flush payload lacks so recovery needs no key resolver to route the append."""
+    return {
+        "session_key": f"agent:main:cli:{session_id}",
+        "reason": "shutdown",
+        "ts": 1759243200,
+        "data": {"text": text, "session_id": session_id},
+    }
+
+
+class _RecordingDB:
+    """The single method ``_recover_one_payload`` needs. What is under test is which files the
+    recovery pass reaches, not what ``SessionDB`` does with a message."""
+
+    def __init__(self):
+        self.appended: list[tuple[str, str, str]] = []
+
+    def append_message(self, *, session_id, role, content, timestamp=None):
+        self.appended.append((session_id, role, content))
+
+
+def test_a_flush_payload_lands_under_the_pending_messages_category(home):
+    """The write side follows the contract, and the LAZY category is still created by this module
+    alone: a resolved path that already existed would mean the resolver had started materialising
+    it, and the ``mkdir`` belongs to the flush dir exactly as it did before the relocation."""
+    flush = importlib.import_module("gateway.shutdown_flush")
+    canonical = _spool_home(home)
+    assert "pending-messages" in layout.lazy_categories(layout.PROFILE)
+    assert canonical.name != _SPOOL_ENTRY, "the contract no longer relocates this entry"
+    assert not canonical.exists(), "resolving the spool must not create its category"
+
+    assert flush.flush_pending_to_file({"agent:main:cli:x": "the only surviving copy"}) == 1
+
+    assert [path.name for path in canonical.glob("*.json")], "the payload missed the category"
+    assert not (home / _SPOOL_ENTRY).exists(), "a write recreated the root spelling"
+
+
+def test_a_payload_left_at_the_legacy_root_spelling_is_still_recovered(home):
+    """The data-loss guard, and the reason this is not a plain rename.
+
+    Under FTS5 corruption this payload is a user's only surviving copy, so the read side consults
+    the pre-relocation directory as well as the canonical one. Deliberately seeded with the
+    canonical directory EMPTY, because that is the state where trusting the resolver's single
+    answer happens to work: the write side is what has to refuse that answer.
+    """
+    flush = importlib.import_module("gateway.shutdown_flush")
+    legacy = home / _SPOOL_ENTRY
+    legacy.mkdir()
+    (legacy / "pending-legacy.json").write_text(
+        json.dumps(_pending_payload("written before the move")), encoding="utf-8"
+    )
+
+    db = _RecordingDB()
+    assert flush.recover_pending_to_db(session_db=db) == 1
+
+    assert db.appended == [("20260930_120000_spool", "user", "written before the move")]
+    assert not (legacy / "pending-legacy.json").exists(), "the payload is left to be replayed"
+
+
+def test_a_legacy_payload_is_recovered_exactly_once_even_beside_a_live_spool(home):
+    """The case the resolver alone cannot serve, and the reason the recovery side reads BOTH
+    directories instead of one: with the canonical spool non-empty the resolver names only the
+    canonical directory, so a payload at the root beside it is the one that would be missed
+    forever. Each is replayed once, and a second pass finds nothing — including at the root
+    spelling, which no longer being reported ``misplaced`` depends on it being drained away.
+    """
+    flush = importlib.import_module("gateway.shutdown_flush")
+    canonical = _spool_home(home)
+    canonical.mkdir(parents=True)
+    (canonical / "pending-new.json").write_text(
+        json.dumps(_pending_payload("after the move")), encoding="utf-8"
+    )
+    legacy = home / _SPOOL_ENTRY
+    legacy.mkdir()
+    (legacy / "pending-old.json").write_text(
+        json.dumps(_pending_payload("before the move")), encoding="utf-8"
+    )
+
+    db = _RecordingDB()
+    assert flush.recover_pending_to_db(session_db=db) == 2
+
+    assert sorted(content for _session_id, _role, content in db.appended) == [
+        "after the move",
+        "before the move",
+    ]
+    assert flush.recover_pending_to_db(session_db=_RecordingDB()) == 0, "a payload was replayed twice"
+    assert not (home / _SPOOL_ENTRY).exists(), "the drained root spelling is still left behind"
