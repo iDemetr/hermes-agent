@@ -18,18 +18,13 @@ Run `hermes setup --portal` — one OAuth gets you a model provider and all four
 
 ## Directory Structure
 
-```text
-~/.hermes/
-├── config.yaml     # Settings (model, terminal, TTS, compression, etc.)
-├── .env            # API keys and secrets
-├── auth.json       # OAuth provider credentials (Nous Portal, etc.)
-├── SOUL.md         # Primary agent identity (slot #1 in system prompt)
-├── memories/       # Persistent memory (MEMORY.md, USER.md)
-├── skills/         # Agent-created skills (managed via skill_manage tool)
-├── cron/           # Scheduled jobs
-├── sessions/       # Gateway sessions
-└── logs/           # Logs (errors.log, gateway.log — secrets auto-redacted)
-```
+A Hermes home has two roots — a profile home and the data root holding every profile — and
+each holds many more directories than a short tree can honestly list: cache, state, runtime,
+platforms, backups and the rest, most of which the code creates on first write. The layout
+is declared once, in `hermes_home_layout.py`, and
+[the home layout contract](./home-layout-contract.md) is generated from those tables. Read
+that page rather than a tree here, and read `hermes_home_layout.py` when you need the
+tables themselves.
 
 ## Managing Configuration
 
