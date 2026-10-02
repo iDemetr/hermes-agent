@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 from hermes_constants import get_hermes_home
+from hermes_home_layout_remove import remove_tree_unless_link
 
 from hermes_cli.colors import Colors, color
 
@@ -434,7 +435,7 @@ def remove_portable_tooling_windows(hermes_home: Path) -> list[Path]:
     """Delete the PortableGit / Node / gateway-service dirs the Windows installer created under
     ``hermes_home`` (isolated from any system Git / Node, so nothing else breaks)."""
     targets = (hermes_home / sub for sub in ("git", "node", "gateway-service"))
-    return _remove_each((t for t in targets if t.exists()), lambda t: shutil.rmtree(t) or True)
+    return _remove_each((t for t in targets if t.exists()), _rmtree_if_exists)
 
 
 def _xdg_leftover_paths(full_uninstall: bool) -> "tuple[list[Path], list[Path]]":
@@ -489,7 +490,9 @@ def _remove_path_or_tree(path: Path) -> bool:
         if path.is_symlink() or path.is_file():
             path.unlink()
         else:
-            shutil.rmtree(path)
+            # A junction answers True to ``is_symlink()`` on some versions and False on others;
+            # the link-aware removal settles it by reparse tag instead of guessing.
+            remove_tree_unless_link(path)
         return True
     except OSError:
         return False
@@ -514,7 +517,7 @@ def remove_legacy_runtime_trees(hermes_home: Path) -> list[Path]:
     node_tree = hermes_home / "node"
     if node_tree.is_dir():
         try:
-            shutil.rmtree(node_tree, ignore_errors=False)
+            remove_tree_unless_link(node_tree)
             removed.append(node_tree)
         except Exception as e:
             log_warn(f"Could not remove {node_tree}: {e}")
@@ -895,10 +898,14 @@ def _remove_step(label: str, remove, success_fmt: str, none_msg: str) -> None:
 
 
 def _rmtree_step(path: Path, *, indent: str = "", fully: bool = True) -> None:
-    """Best-effort ``rmtree`` with the shared success/warning lines."""
+    """Best-effort removal with the shared success/warning lines.
+
+    Link-aware, and the ``_rmtree_step(hermes_home)`` call is the reason: a profile home may
+    hold a category that is a junction to a shared tree, and this is the routine that deletes
+    a home. A plain ``rmtree`` would follow it and take the shared assets with it."""
     try:
         if path.exists():
-            shutil.rmtree(path)
+            remove_tree_unless_link(path)
             log_success(f"{indent}Removed {path}")
     except Exception as e:
         log_warn(f"{indent}Could not {'fully ' if fully else ''}remove {path}: {e}")
@@ -925,7 +932,7 @@ def _rmtree_if_exists(path: Path) -> bool:
     """``_remove_each`` remover: True (after removing) when *path* exists, else False."""
     if not path.exists():
         return False
-    shutil.rmtree(path)
+    remove_tree_unless_link(path)
     return True
 
 

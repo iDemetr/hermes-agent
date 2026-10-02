@@ -296,10 +296,20 @@ def _legacy(home: Path, names: Sequence[str]) -> tuple[Legacy, ...]:
 def _is_directory(entry: os.DirEntry) -> bool:
     """Whether *entry* is a directory for the contract's purposes.
 
-    A symlink or junction counts WITHOUT being resolved. ``lsp`` and ``pets`` in a
-    real profile are junctions into a shared tree, so following one would classify
-    that tree's contents against this home's contract. Judged by NAME, the link is
-    exactly what the table declares it to be.
+    A symlink or junction counts WITHOUT being resolved, and that is DELIBERATE rather than
+    merely convenient. ``lsp`` and ``pets`` are declared as categories that MAY be a link to one
+    shared tree (``hermes_home_layout.SHARED_CATEGORY_LINKS``, at ``<data root>/shared/<name>``),
+    so on a real machine they ARE junctions in a real profile home. Following one would classify
+    the target's contents -- another tree, shared with every other profile -- against THIS home's
+    contract, and report as violations every name in it that this home never declared. Judged by
+    NAME, the link is exactly what the table declares it to be: a directory, called ``lsp``,
+    holding whatever it holds.
+
+    The mirror of this decision is the removal guard
+    (:func:`hermes_home_layout_remove.remove_tree_unless_link`), which is what makes declaring the
+    convention safe to have: a link is never walked INTO here, and never recursed into on the way
+    out. Neither half alone would do -- validating the contents of a tree this home does not own,
+    or unlinking a link that the validator had already descended through.
     """
     if entry.is_symlink() or _is_junction(entry):
         return True
@@ -307,7 +317,16 @@ def _is_directory(entry: os.DirEntry) -> bool:
 
 
 def _is_junction(entry: os.DirEntry) -> bool:
-    """``DirEntry.is_junction`` where it exists; 3.11 folds junctions into ``is_symlink``."""
+    """``DirEntry.is_junction`` where it exists; 3.11 folds junctions into ``is_symlink``.
+
+    The ``DirEntry`` twin of ``pm.filesystem.is_junction``, which is the Path-level authority
+    and the one the removal guard asks. Two predicates for one fact, deliberately not one: this
+    one answers from an already-scanned directory entry with no extra syscall on the validator's
+    single ``iterdir()``, and the Path one has to work where a ``Path`` is all a caller has. The
+    three-way ``is_symlink() or _is_junction() or is_dir()`` above is what makes the pair agree
+    about the same entry, and why neither alone is enough -- on 3.11 a mount-point reparse point
+    is invisible to ``is_symlink()``.
+    """
     check = getattr(entry, "is_junction", None)
     return bool(check()) if check is not None else False
 

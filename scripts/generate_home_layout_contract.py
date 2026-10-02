@@ -563,6 +563,41 @@ def _unmanaged_section() -> str:
     )
 
 
+_SHARED_LINK_WHY = (
+    "A category directory **may** be a link to one shared tree instead of a tree of its own. "
+    "This is a convention, and it is declared here rather than managed: nothing creates these "
+    "links, nothing repairs them, and nothing resolves them. A category named below is not "
+    "required to be one.\n\n"
+    "The reasoning is that these categories hold only **downloaded assets** and no per-profile "
+    "configuration, so five profiles each keeping their own copy means five redundant downloads "
+    "of the same bytes. The convention location is `<data root>/shared/<category>` — on Windows a "
+    "directory junction per profile.\n\n"
+    "Two things follow, and both are load-bearing. A **reader** is unaffected: it opens "
+    "`<home>/<category>/…` and gets the same bytes either way, so the category stays a category. "
+    "A **deleter** is not: `shutil.rmtree` refuses a POSIX symlink but FOLLOWS a Windows "
+    "junction, so any code that removes a profile home or a category directory must remove the "
+    "link entry and never recurse into it — otherwise one profile's delete would take the shared "
+    "tree for every profile at once. That is `hermes_home_layout_remove."
+    "remove_tree_unless_link`, and it is why declaring the convention here is safe to have."
+)
+
+
+def _shared_link_section() -> str:
+    blocks = ["## Categories that may be a shared link", _SHARED_LINK_WHY]
+    for side in _SIDES:
+        rows = [
+            (f"`{category}`", f"`<data root>/{layout.SHARED_CATEGORY_LINKS[category]}`",
+             f"`{side}` category — {_destinations(side).get(category, category)}")
+            for category in layout.category_names(side)
+            if category in layout.SHARED_CATEGORY_LINKS
+        ]
+        if not rows:
+            continue
+        blocks.append(f"### {_SIDE_LABELS[side]}")
+        blocks.append(_table(["Category", "Convention location", "What it holds"], rows))
+    return "\n\n".join(blocks) if len(blocks) > 2 else ""
+
+
 def render_contract() -> str:
     """The complete contract document.
 
@@ -581,6 +616,7 @@ def render_contract() -> str:
                 _two_sides(),
                 _INSTALL_ROOT_NOTE,
                 _categories_section(),
+                _shared_link_section(),
                 _subcategory_section(),
                 _identity_section(),
                 _relocation_section(),

@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from hermes_cli.home_data_layout import contract_relpaths
+from hermes_home_layout_remove import remove_tree_unless_link
 from hermes_constants import (
     LOCAL_RUNTIME_ROOT_DIRS, _get_platform_default_hermes_home, get_default_hermes_root, get_hermes_home,
     get_hermes_home_path,
@@ -1346,7 +1347,7 @@ def _create_quick_snapshot_locked(
         suffix += 1
     snap_dir = root / snap_id
     staging_dir = root / f".{snap_id}.{os.getpid()}.partial"
-    shutil.rmtree(staging_dir, ignore_errors=True)
+    remove_tree_unless_link(staging_dir, ignore_errors=True)
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     if os.name != "nt":
         os.chmod(root, 0o700)
@@ -1457,7 +1458,7 @@ def _create_quick_snapshot_locked(
         )
 
     if not manifest:
-        shutil.rmtree(staging_dir, ignore_errors=True)
+        remove_tree_unless_link(staging_dir, ignore_errors=True)
         if failed_dbs:
             # Distinguish "nothing to snapshot" from "state.db present but unreadable"
             print(
@@ -2118,7 +2119,9 @@ def _prune_quick_snapshots(root: Path, keep: int = _QUICK_DEFAULT_KEEP) -> int:
     deleted = 0
     for d in dirs[keep:]:
         try:
-            shutil.rmtree(d)
+            # Link-aware: a home whose ``backups/`` is itself a link must have its entry removed,
+            # not the tree behind it walked, and this is the code that decides a snapshot is old.
+            remove_tree_unless_link(d)
             deleted += 1
         except OSError as exc:
             logger.warning("Failed to prune snapshot %s: %s", d.name, exc)

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import stat
 
-from pm.filesystem import is_junction
+from hermes_home_layout_remove import is_reparse_point
 
 
 @dataclass(frozen=True)
@@ -62,7 +62,7 @@ def plan_data_removal(home: Path, project: Path, userdata: Path | None = None) -
         resolved = path.resolve()
         if any(path == root or resolved == root or path.is_relative_to(root) for root in protected):
             keep.add(path)
-        elif path.is_symlink() or is_junction(path):
+        elif is_reparse_point(path):
             remove.append(path)  # Remove the directory entry, never its target.
         elif any(root.is_relative_to(path) for root in protected):
             if stat.S_ISDIR(mode):
@@ -86,7 +86,7 @@ def plan_data_removal(home: Path, project: Path, userdata: Path | None = None) -
 
 
 def remove_data(plan: DataRemovalPlan) -> tuple[list[Path], list[tuple[Path, str]]]:
-    import shutil
+    from hermes_home_layout_remove import remove_tree_unless_link
 
     removed: list[Path] = []
     failed: list[tuple[Path, str]] = []
@@ -94,13 +94,11 @@ def remove_data(plan: DataRemovalPlan) -> tuple[list[Path], list[tuple[Path, str
         try:
             if path.parent.resolve() != path.parent:
                 raise OSError("parent directory changed after confirmation; refusing to follow a link")
-            mode = path.lstat().st_mode
-            if path.is_symlink() or not stat.S_ISDIR(mode):
-                path.unlink()
-            elif is_junction(path):
-                path.rmdir()
-            else:
-                shutil.rmtree(path)
+            # One call, one rule: a symlink is unlinked, a junction is rmdir'd, and only a real
+            # directory is recursed into. ``plan_data_removal`` already put links in ``remove``
+            # rather than ``keep``; this is the other half of the same promise, and the two
+            # staying in one helper is what stops a link silently becoming a tree walk.
+            remove_tree_unless_link(path)
             removed.append(path)
         except FileNotFoundError:
             continue

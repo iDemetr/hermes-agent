@@ -5,7 +5,20 @@ identity file is never also movable, the skeleton only names declared and
 non-lazy categories). They deliberately do not assert the current contents: the
 inventory grows with every release, and a test that freezes it would fail on
 every routine addition while proving nothing.
+
+The last two are about the two rules that sit around the tables rather than
+inside them: a name the operator's own migration owns, which the layout must
+neither relocate nor report, and the removal guard that makes a shared
+category link safe. Both are here because the file is the root-level test for
+the layout engine, and both were worth proving where the tables they justify
+are declared.
 """
+
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
 
 import hermes_home_layout as layout
 
@@ -315,4 +328,141 @@ def test_the_root_migration_marker_is_ours_and_the_layout_does_not_manage_it(tmp
     root = tmp_path
     assert _root_is_migrated(root) is True
     assert _root_is_migrated(tmp_path / "not-migrated") is False
+
+
+def _make_directory_link(link: Path, target: Path) -> str | None:
+    """Make *link* a real link to the *target* directory. Returns None, or a skip reason.
+
+    A real one, not a mock, because the whole claim is about how a real filesystem entry
+    behaves: on Windows a mount-point REPARSE POINT, created with ``mklink /J`` because that
+    needs no privilege (``os.symlink`` on Windows usually does); on POSIX a directory
+    symlink. The host-native link is the artefact the code must not recurse into, and a
+    ``unittest.mock`` would pass identically whether or not the guard existed.
+    """
+    if os.name == "nt":
+        result = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(link), str(target)],
+            capture_output=True, text=True, check=False,
+        )
+        if result.returncode != 0 or not link.exists():
+            return f"could not create a junction here: {result.stdout.strip()} {result.stderr.strip()}"
+        return None
+    link.symlink_to(target, target_is_directory=True)
+    return None
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the Windows arm is the one pathlib cannot see")
+def test_a_windows_junction_is_never_a_tree_walk(tmp_path):
+    """Removing a profile home must remove the LINK, never the shared tree behind it.
+
+    The whole hazard, in one behaviour. ``lsp`` and ``pets`` hold only downloaded assets and
+    carry no per-profile configuration, so the operator points them at one shared tree per
+    machine -- on Windows a junction per profile. Nothing about that is exotic; what is
+    catastrophic is that ``shutil.rmtree`` REFUSES a POSIX symlink and FOLLOWS a Windows
+    junction. So a profile delete, a data wipe or an uninstall that recursed into one would
+    delete the assets for every profile at once, from a routine maintenance command, with no
+    error to notice.
+
+    ``Path.is_symlink()`` is the predicate that looks right and is not: it answers False for a
+    mount-point reparse point on every Python this tree still supports, which is why the guard
+    asks ``pm.filesystem.is_junction`` (the reparse tag) instead. The assertions are on what is
+    left on disk -- the shared target's contents, and the link's absence -- because that is the
+    property, not the mechanism.
+
+    Two sites, because a helper nothing calls is a helper that protects nothing:
+    :func:`hermes_home_layout_remove.remove_tree_unless_link` itself, and
+    ``hermes_cli.data_cleanup.remove_data``, which is the data-wipe path and the one place the
+    rule used to be written out by hand.
+    """
+    from hermes_cli.data_cleanup import DataRemovalPlan, remove_data
+    from hermes_home_layout_remove import remove_tree_unless_link
+
+    shared = tmp_path / "shared" / "lsp"
+    (shared / "node_modules" / "pyright").mkdir(parents=True)
+    (shared / "node_modules" / "pyright" / "index.js").write_text("downloads", encoding="utf-8")
+    (shared / "node_modules" / "yaml-language-server").mkdir(parents=True)
+
+    def _profile(name: str) -> Path:
+        home = tmp_path / "profiles" / name
+        home.mkdir(parents=True)
+        (home / "config.yaml").write_text("model: {}\n", encoding="utf-8")
+        reason = _make_directory_link(home / "lsp", shared)
+        assert reason is None, reason
+        return home
+
+    # 1. A profile delete: the home goes, the entry inside it that is a link does not recurse.
+    home = _profile("default")
+    remove_tree_unless_link(home)
+    assert not home.exists()
+    assert (shared / "node_modules" / "pyright" / "index.js").read_text(encoding="utf-8") == "downloads"
+    assert (shared / "node_modules" / "yaml-language-server").is_dir()
+
+    # 2. The data wipe, through the site that used to carry its own copy of the rule.
+    other = _profile("work")
+    removed, failed = remove_data(DataRemovalPlan(home=tmp_path, remove=(other / "lsp",), keep=()))
+    assert not failed and removed == [other / "lsp"]
+    assert not (other / "lsp").exists(), "the link entry itself must be gone"
+    assert (shared / "node_modules" / "pyright" / "index.js").is_file(), (
+        "the shared tree is every OTHER profile's assets too; one wipe must not take it"
+    )
+
+
+def test_a_shared_category_link_is_declared_and_the_convention_lands_where_it_says(tmp_path):
+    """``lsp`` and ``pets`` MAY be one shared tree, and the contract records where — nothing more.
+
+    The convention is the operator's: those two categories hold only downloaded assets, so five
+    profiles keeping five copies is five redundant downloads. What is asserted here is the shape
+    of the DECLARATION, because "declared, not managed" is a claim that is easy to make and easy
+    to erode:
+
+    * it names real categories of a real side, and the convention location is
+      ``<data root>/shared/<category>`` — the same path for both, so one rule covers them;
+    * declaring one does not make it REQUIRED. A profile with a plain ``pets/`` directory is
+      conforming, and the assertions below check a real home holding a real directory and a real
+      link side by side to say so;
+    * nothing creates a link. The home a fresh profile is built with is built by
+      ``hermes_home_layout``'s own tables, and the link table is not one of them — a category
+      appearing in it must not be able to make the skeleton write a link into an operator's home,
+      which is the invasive move the operator has twice declined.
+    """
+    from hermes_home_layout_check import check_home
+
+    links = layout.SHARED_CATEGORY_LINKS
+    assert set(links) == {"lsp", "pets"}, "the convention is these two categories and no others"
+    for category, convention in links.items():
+        assert layout.is_category(layout.PROFILE, category), f"{category!r} is not a profile category"
+        assert convention == f"shared/{category}", (
+            "the convention is one location shape for every shared category: "
+            "<data root>/shared/<category>"
+        )
+
+    # A home is conforming whether the category is a real directory or a link, and the validator
+    # never resolves one to find out.
+    plain = tmp_path / "plain"
+    (plain / "pets" / "boba").mkdir(parents=True)
+    (plain / "pets" / "boba" / "pet.json").write_text("{}", encoding="utf-8")
+    assert check_home(layout.PROFILE, plain).is_failure is False
+
+    linked = tmp_path / "linked"
+    linked.mkdir()
+    reason = _make_directory_link(linked / "pets", plain / "pets")
+    if reason is None:
+        assert check_home(layout.PROFILE, linked).is_failure is False, (
+            "a category that is a link to a shared tree is still the category the table declares"
+        )
+
+    # And declaring it is not scaffolding it: the tables a fresh home is created from carry no
+    # link at all, so no code path can turn the convention into an action.
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    for directory in layout.skeleton_dirs(layout.PROFILE):
+        (fresh / directory).mkdir(parents=True, exist_ok=True)
+    assert not any((fresh / category).is_symlink() for category in links), (
+        "nothing in the skeleton may create a shared link in an operator's home unasked"
+    )
+    assert not (set(links) & set(layout.category_names(layout.DATA))), (
+        "the convention is per-profile; a category named here must not also be a data-root "
+        "category, or the 'shared' location would be ambiguous"
+    )
+
 
