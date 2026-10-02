@@ -11,7 +11,8 @@ import {
   normalizeHermesHomeRoot,
   pathEnvKey,
   POSIX_SANE_PATH_ENTRIES,
-  profileBackendParentEnv
+  profileBackendParentEnv,
+  storeFirstPath
 } from './backend-env'
 import { applyLoginShellPath } from './shell-path'
 
@@ -273,4 +274,41 @@ test('Windows matches profile homes and dotenv names case-insensitively', () => 
 
   assert.deepEqual(scoped('default'), currentEnv)
   assert.deepEqual(scoped('urbot'), { HERMES_HOME: currentEnv.HERMES_HOME, Path: 'C:\\Windows' })
+})
+
+test('the store stays first on a machine that split APP_DATA from USER_DATA', () => {
+  // HERMES_INSTALL_DIR says the installation lives in %LOCALAPPDATA% while
+  // HERMES_HOME holds only user data. The store then sits under the install
+  // root, so recognising it as store-owned must key on that root, not the home.
+  const installRoot = 'C:\\Users\\u\\AppData\\Local\\hermes'
+  const currentEnv: Record<string, string> = {
+    HERMES_HOME: 'C:\\Users\\u\\.hermes\\current',
+    HERMES_INSTALL_DIR: installRoot,
+    Path: 'C:\\Users\\u\\.nvm\\node;C:\\Windows'
+  }
+  const storeUv = `${installRoot}\\tools\\uv-0.12.3-win32-x64`
+  const storeNode = `${installRoot}\\tools\\node-26.7.0-win32-x64\\bin`
+
+  const reordered = storeFirstPath(
+    ['C:\\Users\\u\\.nvm\\node', storeNode, 'C:\\Windows', storeUv].join(';'),
+    { currentEnv, platform: 'win32', homedir: 'C:\\Users\\u' }
+  )
+
+  assert.deepEqual(reordered.split(';').slice(0, 2), [storeNode, storeUv], 'store entries lead the backend PATH')
+  assert.equal(reordered.split(';').length, 4, 'no entries are lost or duplicated')
+})
+
+test('the store stays first on a single-tree install', () => {
+  // Without HERMES_INSTALL_DIR the data root IS the install root, so the
+  // pre-split behaviour is unchanged.
+  const home = 'C:\\Users\\u\\.hermes'
+  const currentEnv: Record<string, string> = { HERMES_HOME: home, Path: 'C:\\Windows' }
+  const storeUv = `${home}\\tools\\uv-0.12.3-win32-x64`
+
+  const reordered = storeFirstPath(
+    ['C:\\Users\\u\\.nvm\\node', storeUv, 'C:\\Windows'].join(';'),
+    { currentEnv, platform: 'win32', homedir: 'C:\\Users\\u' }
+  )
+
+  assert.equal(reordered.split(';')[0], storeUv)
 })

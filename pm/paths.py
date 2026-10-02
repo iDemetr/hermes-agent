@@ -47,16 +47,16 @@ def store_root() -> Path:
 def partials_root() -> Path:
     """The downloader's managed partials area: machine-scoped and shared
     (keyed by sha256(url), so two callers or two profiles reuse one
-    partial), but anchored to the DEFAULT hermes root — NOT the byte
-    store. The store can live inside a read-only sealed payload
+    partial), but anchored to the INSTALL root -- NOT the byte store. The
+    store can live inside a read-only sealed payload
     (WindowsApps/agent-payload), and partials are mutable state the
     downloader writes continuously, so they must land somewhere writable
     on every install kind: ``%LOCALAPPDATA%\\hermes\\cache\\partials`` on
     Windows, ``~/.hermes/cache/partials`` on POSIX.
     """
-    from hermes_constants import get_default_hermes_root
+    from hermes_constants import get_install_root_dir
 
-    return get_default_hermes_root() / "cache" / "partials"
+    return get_install_root_dir() / "cache" / "partials"
 
 
 def facts_path() -> Path:
@@ -66,9 +66,9 @@ def facts_path() -> Path:
 def writable_store_root() -> Path:
     if not (store_root().parent / "manifest.json").is_file():
         return store_root()
-    from hermes_constants import get_default_hermes_root
+    from hermes_constants import get_install_root_dir
 
-    return get_default_hermes_root() / "tools"
+    return get_install_root_dir() / "tools"
 
 
 def runtime_facts_path() -> Path:

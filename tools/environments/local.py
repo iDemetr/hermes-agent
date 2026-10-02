@@ -692,21 +692,23 @@ def _managed_runtime_path_entries() -> list[str]:
     - the pm store's node/npm entries — installed to satisfy the desktop and
       browser toolchain. ``tools/browser_tool.py`` already does this for its own
       subprocesses; the agent's shell deserves the same.
-    - ``$HERMES_HOME/bin`` — the managed ``uv``. ``install.sh`` writes it there
-      and nothing has ever put that directory on PATH, so an install whose only
-      uv is the managed one looks uv-less to both the agent and the model.
+    - the install root's ``bin`` — the managed ``uv``. ``install.sh`` writes it
+      there and nothing has ever put that directory on PATH, so an install whose
+      only uv is the managed one looks uv-less to both the agent and the model.
 
     Resolved per call rather than cached in a module constant because
-    ``get_hermes_home()`` is profile-scoped and a managed runtime can appear
-    mid-process (a lazy pm install, a first browser install).
+    a managed runtime can appear mid-process (a lazy pm install, a first
+    browser install), and the install root is machine-scoped while
+    ``get_hermes_home()`` is profile-scoped — under ``hermes -p`` the latter
+    names ``<root>/profiles/<name>``, where no managed bin exists.
     """
     try:
         import pm
-        from hermes_constants import get_hermes_home
+        from hermes_constants import get_install_root_dir
 
         env = pm.env_for("npm", base_env={"PATH": ""})
         managed = [Path(d) for d in env.get("PATH", "").split(os.pathsep) if d]
-        candidates = [*managed, get_hermes_home() / "bin"]
+        candidates = [*managed, get_install_root_dir() / "bin"]
         return [str(d) for d in candidates if d.is_dir()]
     except Exception:
         return []
