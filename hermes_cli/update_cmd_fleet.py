@@ -1154,8 +1154,9 @@ def _gateway_home_for_pid(pid: int):
     with suppress(Exception):
         from hermes_cli.update_receipt import _profile_homes
         from gateway.status import read_runtime_status
+        from hermes_constants import get_hermes_home_path
         for _profile, home in _profile_homes():
-            record = read_runtime_status(home / "gateway_state.json") or {}
+            record = read_runtime_status(get_hermes_home_path("gateway_state.json", category="state", home=home)) or {}
             if record.get("pid") == pid:
                 return home
     return None

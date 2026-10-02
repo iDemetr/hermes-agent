@@ -8,17 +8,28 @@ those imports do I/O. So the tables declare and this module reads, and the only
 thing it imports from ``hermes_constants`` is the one authority on what "populated"
 means for a legacy path.
 
-Four buckets, because they mean different things to whoever reads the report:
+Five buckets, because they mean different things to whoever reads the report:
 
 ``misplaced``
     A name the contract KNOWS, sitting somewhere it should not: a relocated entry
     still at the root (the migration has not run), a filesystem-derived name
     declared relocatable (a ``state.db.<kind>.lock`` beside its database), or a
     declared category that is not a directory. This is the "we have work to do"
-    bucket.
+    bucket. A row whose destination sits inside a declared second-level grouping
+    names that grouping, read from ``hermes_home_layout.SUBCATEGORIES`` -- the one
+    place the report can say which grouping it is, since it never walks into one.
 ``undeclared``
     A name no table accounts for at all. This is the regression bucket: a new
     subsystem dropped a file at the home root and nobody told the contract.
+``markers``
+    A DECLARED marker: a name Hermes writes at the root to be read by a person,
+    which no code reads back. This is the bucket neither of the other two could
+    hold honestly -- an identity file is read by code and a marker is not, an
+    unmanaged entry is not Hermes's to have written and a marker is -- so a marker
+    that landed in either would have been a false statement about the contract in
+    exchange for not crying wolf. Naming it here is the third thing: DECLARED, and
+    INERT. It is never a failure, and it is reported so the operator can see that
+    the file at their root is accounted for rather than tolerated.
 ``unmanaged``
     The operator's own files (``.git``, ``.gitignore``, ``.gitattributes``, the
     convergence marker). Informational only, never a failure -- a validator that
@@ -56,6 +67,7 @@ from hermes_constants import _legacy_path_has_content
 _SECTIONS: tuple[tuple[str, str], ...] = (
     ("misplaced", "a name the contract knows, in the wrong place"),
     ("undeclared", "a name no table accounts for"),
+    ("markers", "declared: written at the root to be read, read back by no code"),
     ("unmanaged", "the operator's own files; never a failure"),
     ("legacy", "a populated legacy path; the migration retires it"),
 )
@@ -78,11 +90,18 @@ class Misplaced:
     verdict is taken from the root alone -- which is also the only way to take it
     without walking into directories that may be junctions pointing out of the
     home.
+
+    ``grouping`` is the declared second-level grouping the destination sits in
+    (``cache/models``), or ``""``. The validator never walks INTO a category -- that is
+    what keeps it off the junctions ``lsp`` and ``pets`` really are -- so this is the one
+    place the report can say which grouping an entry belongs to, and it comes from
+    :data:`hermes_home_layout.SUBCATEGORIES` rather than from parsing the path.
     """
 
     name: str
     reason: str
     belongs: str
+    grouping: str = ""
 
 
 @dataclass(frozen=True)
@@ -108,6 +127,7 @@ class Report:
     home_exists: bool
     misplaced: tuple[Misplaced, ...] = ()
     undeclared: tuple[str, ...] = ()
+    markers: tuple[str, ...] = ()
     unmanaged: tuple[str, ...] = ()
     legacy: tuple[Legacy, ...] = ()
 
@@ -115,7 +135,9 @@ class Report:
     def is_failure(self) -> bool:
         """Whether this home needs work: something misplaced, or something undeclared.
 
-        ``legacy`` is excluded on purpose. A populated legacy path is a home the
+        ``markers``, ``unmanaged`` and ``legacy`` are excluded on purpose, each
+        for its own reason. A marker is a receipt: declared, and read by nobody, so
+        there is nothing to fix about it. A populated legacy path is a home the
         fallback is still serving correctly, and the migration is what retires it
         -- calling it broken would make the check fight the fix.
         """
@@ -129,10 +151,16 @@ class Report:
             "home_exists": self.home_exists,
             "is_failure": self.is_failure,
             "misplaced": [
-                {"name": entry.name, "reason": entry.reason, "belongs": entry.belongs}
+                {
+                    "name": entry.name,
+                    "reason": entry.reason,
+                    "belongs": entry.belongs,
+                    "grouping": entry.grouping,
+                }
                 for entry in self.misplaced
             ],
             "undeclared": list(self.undeclared),
+            "markers": list(self.markers),
             "unmanaged": list(self.unmanaged),
             "legacy": [{"name": entry.name, "canonical": entry.canonical} for entry in self.legacy],
         }
@@ -186,6 +214,7 @@ def check_home(side: str, home: Path) -> Report:
         home_exists=True,
         misplaced=_misplaced(side, entries),
         undeclared=_undeclared(side, names),
+        markers=tuple(sorted(name for name in names if layout.is_marker(side, name))),
         unmanaged=tuple(sorted(layout.unmanaged_entries(side, names))),
         legacy=_legacy(home, names),
     )
@@ -210,14 +239,25 @@ def _misplaced(side: str, entries: Sequence[os.DirEntry]) -> tuple[Misplaced, ..
             continue
         target = placements.get(name)
         if target is not None and target != name:
-            found.append(Misplaced(name, "relocated", target))
+            found.append(Misplaced(name, "relocated", target, _grouping(side, name)))
             continue
         derived = layout.classify_derived(side, name)
         if derived is not None and derived[0] is not None:
             # ADJACENT derived names (a SQLite ``-wal``/``-shm``) carry category
             # None and are left alone: they belong beside their base forever.
-            found.append(Misplaced(name, "derived", derived[0]))
+            found.append(Misplaced(name, "derived", derived[0], _grouping(side, name)))
     return tuple(sorted(found, key=lambda entry: entry.name))
+
+
+def _grouping(side: str, name: str) -> str:
+    """The declared second-level grouping *name* belongs under, or ``""``.
+
+    Asked of the subcategory TABLE rather than read off the destination string, so a
+    grouping that exists only as a path prefix -- the state ``subcategory_disagreements``
+    exists to catch -- cannot be reported as a grouping here.
+    """
+    subcategory = layout.classify_subcategory(side, name)
+    return subcategory.name if subcategory is not None else ""
 
 
 def _undeclared(side: str, names: Sequence[str]) -> tuple[str, ...]:
@@ -256,10 +296,20 @@ def _legacy(home: Path, names: Sequence[str]) -> tuple[Legacy, ...]:
 def _is_directory(entry: os.DirEntry) -> bool:
     """Whether *entry* is a directory for the contract's purposes.
 
-    A symlink or junction counts WITHOUT being resolved. ``lsp`` and ``pets`` in a
-    real profile are junctions into a shared tree, so following one would classify
-    that tree's contents against this home's contract. Judged by NAME, the link is
-    exactly what the table declares it to be.
+    A symlink or junction counts WITHOUT being resolved, and that is DELIBERATE rather than
+    merely convenient. ``lsp`` and ``pets`` are declared as categories that MAY be a link to one
+    shared tree (``hermes_home_layout.SHARED_CATEGORY_LINKS``, at ``<data root>/shared/<name>``),
+    so on a real machine they ARE junctions in a real profile home. Following one would classify
+    the target's contents -- another tree, shared with every other profile -- against THIS home's
+    contract, and report as violations every name in it that this home never declared. Judged by
+    NAME, the link is exactly what the table declares it to be: a directory, called ``lsp``,
+    holding whatever it holds.
+
+    The mirror of this decision is the removal guard
+    (:func:`hermes_home_layout_remove.remove_tree_unless_link`), which is what makes declaring the
+    convention safe to have: a link is never walked INTO here, and never recursed into on the way
+    out. Neither half alone would do -- validating the contents of a tree this home does not own,
+    or unlinking a link that the validator had already descended through.
     """
     if entry.is_symlink() or _is_junction(entry):
         return True
@@ -267,7 +317,16 @@ def _is_directory(entry: os.DirEntry) -> bool:
 
 
 def _is_junction(entry: os.DirEntry) -> bool:
-    """``DirEntry.is_junction`` where it exists; 3.11 folds junctions into ``is_symlink``."""
+    """``DirEntry.is_junction`` where it exists; 3.11 folds junctions into ``is_symlink``.
+
+    The ``DirEntry`` twin of ``pm.filesystem.is_junction``, which is the Path-level authority
+    and the one the removal guard asks. Two predicates for one fact, deliberately not one: this
+    one answers from an already-scanned directory entry with no extra syscall on the validator's
+    single ``iterdir()``, and the Path one has to work where a ``Path`` is all a caller has. The
+    three-way ``is_symlink() or _is_junction() or is_dir()`` above is what makes the pair agree
+    about the same entry, and why neither alone is enough -- on 3.11 a mount-point reparse point
+    is invisible to ``is_symlink()``.
+    """
     check = getattr(entry, "is_junction", None)
     return bool(check()) if check is not None else False
 
@@ -276,7 +335,11 @@ def _rows(report: Report, bucket: str) -> list[tuple[str, str]]:
     """``(name, note)`` pairs for one bucket, in the order the report stores them."""
     if bucket == "misplaced":
         return [
-            (entry.name, _MISPLACED_WHY[entry.reason].format(belongs=entry.belongs))
+            (
+                entry.name,
+                _MISPLACED_WHY[entry.reason].format(belongs=entry.belongs)
+                + (f", under {entry.grouping}" if entry.grouping else ""),
+            )
             for entry in report.misplaced
         ]
     if bucket == "legacy":

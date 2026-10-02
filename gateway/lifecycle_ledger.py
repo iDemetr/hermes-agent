@@ -37,8 +37,18 @@ def _home_path(home: Optional[Path], *relative: str) -> Path:
 
 
 def get_lifecycle_sentinel_path(home: Optional[Path] = None) -> Path:
-    """Return ``<HERMES_HOME>/state/gateway.lifecycle.json``."""
-    return _home_path(home, "state", "gateway.lifecycle.json")
+    """The contract's path for the sentinel: ``<HERMES_HOME>/state/gateway.lifecycle.json``.
+
+    Resolved by NAME through ``hermes_home_layout`` (``gateway.lifecycle.json`` is a declared
+    ``state``-category entry) rather than by joining the destination here: three readers and
+    one writer spell this file, and a declared row nobody resolves is how a relocation and a
+    reader drift apart.
+    """
+    from hermes_constants import get_hermes_home_path
+
+    return get_hermes_home_path(
+        "gateway.lifecycle.json", category="state", home=_home_path(home)
+    )
 
 
 def _now_iso() -> str:
@@ -98,7 +108,11 @@ def _write_sentinel(payload: dict[str, Any], home: Optional[Path]) -> None:
 def _append_exit_diag(record: dict[str, Any], home: Optional[Path]) -> None:
     """Append a JSON line to gateway-exit-diag.log (same format as the CLI's ``_exit_diag``)."""
     try:
-        path = _home_path(home, "logs", "gateway-exit-diag.log")
+        from hermes_constants import get_hermes_home_path
+
+        path = get_hermes_home_path(
+            "gateway-exit-diag.log", category="logs", home=_home_path(home)
+        )
         from hermes_constants import mkdir_under_hermes_home
 
         mkdir_under_hermes_home(path.parent)

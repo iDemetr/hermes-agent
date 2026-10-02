@@ -333,12 +333,21 @@ fi
 # (issue #19788, PR #19795). The list mirrors the top-level *file*
 # entries of hermes_cli.profile_distribution.USER_OWNED_EXCLUDE plus the
 # runtime lock files; keep them in sync if that set changes.
+#
+# The category-relative spellings are listed BESIDE the root ones, not
+# instead of them: a home the state/runtime relocation has already
+# converged writes them under state/ and runtime/ (hermes_home_layout's
+# PROFILE_ROOT_ENTRIES), and one that has not still writes them here. The
+# [ -e ] guard makes the absent half free.
 for f in \
     auth.json auth.lock .env \
     state.db state.db-shm state.db-wal \
     hermes_state.db \
     response_store.db response_store.db-shm response_store.db-wal \
     gateway.pid gateway.lock gateway_state.json processes.json \
+    state/gateway_state.json state/processes.json \
+    state/response_store.db state/response_store.db-shm state/response_store.db-wal \
+    runtime/gateway.pid runtime/gateway.lock \
     active_profile; do
     if [ -e "$HERMES_HOME/$f" ]; then
         if refuse_symlinked_path "chown" "$HERMES_HOME/$f"; then
@@ -708,6 +717,14 @@ fi
 # gateway_state.json: declare the gateway's INITIAL supervised state on a
 # fresh volume. Same first-boot-only env-seed pattern as auth.json above.
 #
+# Seeded at state/gateway_state.json, where the reconciler
+# (gateway/status._get_runtime_status_path, resolved through
+# hermes_home_layout's contract) reads it — the root spelling is dead on a
+# converged home, so writing there left the reconciler re-seeding nothing
+# while a file nobody reads sat at the root. The root copy is still checked
+# before seeding: a home that has not been relocated yet serves that copy,
+# and a gateway the operator deliberately stopped must stay stopped.
+#
 # On a blank volume there is no gateway_state.json, so the boot reconciler
 # (cont-init.d/02-reconcile-profiles → container_boot.reconcile_profile_gateways)
 # registers the gateway-default s6 slot but leaves it DOWN — it only
@@ -730,14 +747,17 @@ fi
 # Only a literal "running" is honoured (the sole value in the reconciler's
 # _AUTOSTART_STATES); any other value is ignored so a typo can't write a
 # bogus state the reconciler would treat as "no prior state" anyway.
-if [ ! -f "$HERMES_HOME/gateway_state.json" ] && \
+if [ ! -f "$HERMES_HOME/state/gateway_state.json" ] && \
+        [ ! -f "$HERMES_HOME/gateway_state.json" ] && \
         [ "${HERMES_GATEWAY_BOOTSTRAP_STATE:-}" = "running" ]; then
-    if refuse_symlinked_path "seed" "$HERMES_HOME/gateway_state.json"; then
+    if refuse_symlinked_path "seed" "$HERMES_HOME/state/gateway_state.json"; then
         :
     else
-        printf '{"gateway_state":"running"}\n' > "$HERMES_HOME/gateway_state.json"
-        chown hermes:hermes "$HERMES_HOME/gateway_state.json" 2>/dev/null || true
-        chmod 644 "$HERMES_HOME/gateway_state.json"
+        # state/ is a LAZY category: on a blank volume it does not exist yet.
+        mkdir -p "$HERMES_HOME/state"
+        printf '{"gateway_state":"running"}\n' > "$HERMES_HOME/state/gateway_state.json"
+        chown hermes:hermes "$HERMES_HOME/state/gateway_state.json" 2>/dev/null || true
+        chmod 644 "$HERMES_HOME/state/gateway_state.json"
     fi
 fi
 

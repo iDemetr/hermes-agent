@@ -252,7 +252,8 @@ def test_non_blocking_listing_opens_no_socket(monkeypatch, tmp_path):
     for key in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "GROQ_API_KEY",
                 "MISTRAL_API_KEY", "XAI_API_KEY", "OPENROUTER_API_KEY"):
         monkeypatch.setenv(key, "dummy")
-    (tmp_path / "provider_models_cache.json").write_text("{}", encoding="utf-8")
+    models_mod._provider_models_cache_path().parent.mkdir(parents=True, exist_ok=True)
+    models_mod._provider_models_cache_path().write_text("{}", encoding="utf-8")
     monkeypatch.setattr("agent.models_dev.fetch_models_dev", lambda *a, **k: {})
 
     live: list[str] = []

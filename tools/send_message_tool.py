@@ -366,11 +366,13 @@ def _not_configured_error(platform_name, platform, entry):
     # never reads this profile's .env at all.
     try:
         from gateway.status import read_runtime_status, runtime_status_pid_is_live
-        from hermes_constants import get_default_hermes_root, hermes_home_key
+        from hermes_constants import get_default_hermes_root, get_hermes_home_path, hermes_home_key
         root = get_default_hermes_root()
         gateways = [(home, read_runtime_status())]
         if hermes_home_key(root) != hermes_home_key(home):
-            gateways.append((root, read_runtime_status(root / "gateway_state.json")))
+            gateways.append(
+                (root, read_runtime_status(get_hermes_home_path("gateway_state.json", category="state", home=root)))
+            )
         for gw_home, record in gateways:
             state = ((record or {}).get("platforms") or {}).get(platform_name, {}).get("state")
             if state != "connected" or "present" in dotenv_state or not runtime_status_pid_is_live(record):

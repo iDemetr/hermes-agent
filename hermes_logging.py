@@ -21,7 +21,7 @@ from time import monotonic as _monotonic
 from typing import Optional, Sequence
 
 from hermes_constants import (
-    get_config_path, get_hermes_home, mkdir_under_hermes_home, named_profile_is_deleted,
+    get_config_path, get_hermes_home, get_hermes_home_path, mkdir_under_hermes_home, named_profile_is_deleted,
 )
 
 # setup_logging() is idempotent: a second call is a no-op unless ``force=True``.
@@ -399,11 +399,18 @@ def setup_logging(
         ("gateway.log", logging.INFO, 5 * 1024 * 1024, 3, "gateway"),
         ("gui.log", logging.INFO, 10 * 1024 * 1024, 5, "gui"),
     )
+    # ``gateway.log`` is a DECLARED ``logs``-category entry (``hermes_home_layout``), so its
+    # path comes from the contract rather than from a join on ``log_dir``: a relocation the
+    # table declares then moves this writer with it, instead of leaving a declared row whose
+    # only reader is this table. The other three filenames are bare names under the very
+    # directory this function already resolved, and the contract has no row for them.
+    gateway_log = get_hermes_home_path("gateway.log", category="logs", home=home)
     for filename, lvl, size, count, component in handler_specs:
         if component is not None and mode != component:
             continue
         _add_rotating_handler(
-            log_dir / filename, level=lvl, max_bytes=size, backup_count=count,
+            gateway_log if filename == "gateway.log" else log_dir / filename,
+            level=lvl, max_bytes=size, backup_count=count,
             formatter=RedactingFormatter(_LOG_FORMAT),
             log_filter=_ComponentFilter(COMPONENT_PREFIXES[component]) if component else None,
         )

@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from hermes_cli.auth_constants import _decode_jwt_claims
+from hermes_constants import get_hermes_cache_path
 from utils import file_signature
 
 # Log-record parity with the origin module (caplog tests pin "hermes_cli.auth").
@@ -312,11 +313,19 @@ def _json_shape(fingerprint: tuple) -> list:
 
 
 def _oauth_heal_clean_mark_path() -> Optional[Path]:
-    """Where the persisted clean marks live, or None when unavailable."""
+    """Where the persisted clean marks live, or None when unavailable.
+
+    Resolved through the contract (``oauth_heal_clean.json`` is a declared ``cache``-category
+    entry) so this writer follows a declared relocation. The home is the auth store's own
+    directory, which is where the fingerprint has to be measured from: it records the CREDENTIAL
+    STORES, and a mark written beside a different profile's store would vouch for the wrong one.
+    """
     try:
         from hermes_cli.auth import _auth_file_path
 
-        return _auth_file_path().parent / "cache" / _OAUTH_HEAL_CLEAN_MARK_FILENAME
+        return get_hermes_cache_path(
+            _OAUTH_HEAL_CLEAN_MARK_FILENAME, home=_auth_file_path().parent
+        )
     except Exception:
         return None
 

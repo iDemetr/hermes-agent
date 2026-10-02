@@ -191,9 +191,9 @@ docs/superpowers/*
 # cron SQLite stores (executions/deliveries/notepad, WAL-mode like the root
 # ones), gateway lock/pid/state files and per-launch markers, cache/spill
 # directories, and the profile's own config/credential/
-# memory/profile/pairing roots, the pre-update backups (the very copies a
-# swept state.db is restored from) and the secret vault are Hermes-managed
-# runtime state, never code changes. (`*-snapshots/` above already covers state-snapshots/.)
+# memory/profile/pairing roots, the pre-update backups and quick snapshots (the
+# very copies a swept state.db is restored from) and the secret vault are
+# Hermes-managed runtime state, never code changes.
 # Ignore them so `hermes update`'s `git stash push --include-untracked` cannot
 # sweep the live state.db/-wal into the stash and unlink it under the running
 # gateway (#110648). Nested installs keep all of this under $HERMES_HOME outside

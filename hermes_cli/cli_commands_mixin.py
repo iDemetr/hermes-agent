@@ -685,7 +685,7 @@ class CLICommandsMixin(CLICommandsSessionToolsMixin):
         handler(parts)
 
     def _snapshot_list(self, parts) -> None:
-        from hermes_cli.backup import list_quick_snapshots
+        from hermes_cli.backup import _QUICK_SNAPSHOTS_DIR, list_quick_snapshots
         snaps = list_quick_snapshots()
         if not snaps:
             return _pr(f"  {_t('snapshot.none_yet')}", f"  {_t('snapshot.create_hint')}")
