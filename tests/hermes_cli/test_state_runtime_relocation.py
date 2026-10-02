@@ -123,11 +123,11 @@ def _reader_set() -> dict[str, object]:
         # NOT a reader of a relocated name any more: ``.migrated-from-root.json`` left
         # ``PROFILE_ROOT_ENTRIES`` and is now an UNMANAGED entry (``hermes_home_layout``), so
         # ``category_relocations`` no longer offers it and listing it here would fail the
-        # two-directional coverage assertion below as an orphan. Its one reader,
-        # ``hermes_constants._root_is_migrated``, reads the profile root directly and
-        # deliberately does not go through the contract — it runs before any layout resolution
-        # and must not be able to raise. ``test_home_layout_contract.py`` is where that
-        # arrangement is asserted.
+        # two-directional coverage assertion below as an orphan. It has no reader on
+        # this branch — the default-profile move that brings one is not here — but the
+        # reader that move adds takes the profile root directly and deliberately does not go
+        # through the contract: it runs before any layout resolution and must not be able to
+        # raise. ``test_home_layout_contract.py`` is where that arrangement is asserted.
         # --- runtime -------------------------------------------------------------
         "gateway.pid": lambda: importlib.import_module("gateway.status")._get_pid_path(),
         "gateway.lock": lambda: importlib.import_module("gateway.status")._get_gateway_lock_path(),
