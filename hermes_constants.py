@@ -265,9 +265,20 @@ CONNECTOR_DOWNLOADS_SUBDIR = Path("downloads", "connectors")
 # fresh when a test or plugin mutates either input; saves ~80us/call at 31+ sites.
 _default_hermes_root_memo: tuple[str, str, Path] | None = None
 
+# get_install_root_dir() memo keyed on (HERMES_INSTALL_DIR, expanded install_dir,
+# data root) so it stays fresh when a test or plugin mutates any of the three.
+_install_root_memo: "tuple[str, str, str, Path] | None" = None
+
 
 def get_default_hermes_root(*, home: str | Path | None = None) -> Path:
-    """Root of an explicit home, or the process home when none is supplied."""
+    """DATA root: the tree holding profiles, per-profile state and user content.
+
+    This is where ``HERMES_HOME`` points and where every profile lives. It is
+    NOT the machine root — executables and the tool store follow
+    :func:`get_install_root_dir`, so re-homing this tree never drags a payload
+    into user data. The two coincide unless an install declares a separate
+    install location via ``HERMES_INSTALL_DIR``.
+    """
     global _default_hermes_root_memo
     native_home = _get_platform_default_hermes_home()
     env_home = str(home).strip() if home is not None else os.environ.get("HERMES_HOME", "").strip()
@@ -279,6 +290,50 @@ def get_default_hermes_root(*, home: str | Path | None = None) -> Path:
     result = _hermes_root_of(native_home, env_path)
     _default_hermes_root_memo = (*memo_key, result)
     return result
+
+
+def get_install_root_dir() -> Path:
+    """INSTALL root: the tree holding this installation and its machine-wide payload.
+
+    Launchers, the PM tool store and per-install dependency state belong to the
+    installation, not to the user's data, so they anchor here rather than on
+    ``HERMES_HOME``. Keeping them on the data root made a re-homed
+    ``HERMES_HOME`` silently become the machine root — the launcher heal and
+    PATH migration both gate on the data root matching the checkout's parent,
+    so on a split install they never ran, and the payload was written into
+    user data on every update.
+
+    ``HERMES_INSTALL_DIR`` names the install location (the same spelling the
+    desktop's runtime resolver and ``scripts/install.sh`` read); the checkout
+    lives at ``<install root>/hermes-agent``. An unset variable keeps the
+    classic single-tree layout, so installs that never split are unchanged.
+    """
+    global _install_root_memo
+    raw = os.environ.get("HERMES_INSTALL_DIR", "").strip()
+    expanded = str(_expand_hermes_home(raw)) if raw else ""
+    data_root = get_default_hermes_root()
+    memo_key = (raw, expanded, str(data_root))
+    memo = _install_root_memo
+    if memo is not None and memo[:3] == memo_key:
+        return memo[3]
+    result = data_root
+    if expanded:
+        install_dir = Path(expanded)
+        # The install location is the parent of the checkout. install.sh has
+        # long spelled HERMES_INSTALL_DIR as the checkout itself, so accept that
+        # shape too rather than resolving the payload to <checkout>/bin — the
+        # in-checkout dir git can sweep. scripts/install.sh carries the
+        # canonical spelling.
+        if _is_hermes_checkout(install_dir):
+            install_dir = install_dir.parent
+        result = install_dir
+    _install_root_memo = (*memo_key, result)
+    return result
+
+
+def _is_hermes_checkout(path: Path) -> bool:
+    """Does *path* name a Hermes checkout root rather than its parent?"""
+    return (path / "hermes_constants.py").is_file() and (path / "hermes_cli").is_dir()
 
 
 # Tombstone lives beside the profile dir (not inside) so a stale mkdir or rmtree cannot erase it.

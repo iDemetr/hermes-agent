@@ -14,7 +14,7 @@ import re
 import shlex
 from pathlib import Path
 
-from hermes_constants import get_default_hermes_root, project_venv_dir
+from hermes_constants import get_install_root_dir, project_venv_dir
 
 
 def install_key(project_root: Path) -> str:
@@ -23,11 +23,16 @@ def install_key(project_root: Path) -> str:
 
 
 def dependency_home_root() -> Path:
-    """Scope dependency state like a process launched in the active home."""
+    """Scope dependency state like a process launched in the active home.
+
+    An explicit override still resolves through the data root so a named
+    profile's context lands on that profile's root, not on the profile dir
+    itself; only the un-overridden case follows the install side.
+    """
     from hermes_constants import get_default_hermes_root, get_hermes_home_override
 
     override = get_hermes_home_override()
-    return get_default_hermes_root(home=override) if override else get_default_hermes_root()
+    return get_default_hermes_root(home=override) if override else get_install_root_dir()
 
 
 def installs_root() -> Path:
@@ -233,10 +238,10 @@ def store_root(project_root: Path, *, honor_runtime_override: bool = True) -> Pa
             try:
                 data = json.loads(stamp.read_text(encoding="utf-8-sig"))
             except (OSError, ValueError):
-                return _unstamped_store(root)
+                return get_install_root_dir() / "tools"
             value = data.get("runtimeDir") if isinstance(data, dict) else None
-            return Path(value).resolve() if value else _unstamped_store(root)
-    return get_default_hermes_root() / "tools"
+            return Path(value).resolve() if value else get_install_root_dir() / "tools"
+    return get_install_root_dir() / "tools"
 
 
 def _unstamped_store(project_root: Path) -> Path:
