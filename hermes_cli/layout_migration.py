@@ -12,23 +12,26 @@ install identity in its user data -- and the two heal gates in
 :mod:`hermes_cli._install_repair`, which compare the checkout's parent against that same
 anchor, could never match, so nothing ever moved them back.
 
-**A profile home's ``cache`` entries** move out of the home root and under ``cache/``. The
-list is not written here: it is read from ``hermes_home_layout.PROFILE_ROOT_ENTRIES`` and
-filtered to one category, so the mover cannot fall behind the contract that declares it. A
-reader resolves its own path through ``hermes_constants.get_hermes_cache_path`` from the
-same table, which is what makes this safe to run in the same commit as the repoint: a file
-is never in the new place while the code still looks in the old one.
+**A profile home's relocated categories** move out of the home root and under their category
+directory. The list is not written here: it is read from ``hermes_home_layout.PROFILE_ROOT_ENTRIES``
+(plus the derived table for the names the filesystem derives, which no literal table can hold), so
+the mover cannot fall behind the contract that declares it. A reader resolves its own path through
+``hermes_constants.get_hermes_home_path`` from the same table, which is what makes this safe to run
+in the same commit as the repoint: a file is never in the new place while the code still looks in
+the old one.
 
 Both are deliberately narrow:
 
 * only entries the declaration names move -- profile data, credentials and the shared auth
-  store are never touched, and a pinned identity file is refused outright rather than
-  relocated (:func:`cache_relocations`);
+  store are never touched, a pinned identity file is refused outright rather than relocated
+  (:func:`category_relocations`), and a name the contract declares ADJACENT is structurally
+  unreachable from any relocation list (:func:`derived_relocations`);
 * files merge by modification time, so the newer of two same-named files wins and an
   equal-time conflict is left alone for a human rather than guessed at; directories merge
   as a unit, because a same-named entry in both places is the same artifact already
-  unpacked in both;
-* re-running is a no-op, because a drained source has nothing left to move. The cache
+  unpacked in both; and a derived LOCK merges destination-wins, because a date merge would
+  hand a live holder a new inode under its feet;
+* re-running is a no-op, because a drained source has nothing left to move. The profile
   relocation writes no marker of its own for that reason, and for a second one: a marker is
   a home-root entry, and one the contract does not declare is a violation in
   ``hermes_home_layout_check``. The drained-source probe is the marker.
@@ -161,28 +164,40 @@ def merge_tree(src: Path, dst: Path, *, mode: str = "unit") -> tuple[str, list[s
     ``merged``  -- the destination's copy won wholesale, or files were merged in
     ``conflict``-- an unresolvable collision was left in place
 
-    ``mode="date"`` merges file by file on mtime. ``mode="unit"`` (the default,
-    for versioned tool/dependency trees) does not recurse into a subdirectory
-    both sides already have: the destination's copy of a same-named entry is
-    the authoritative one and the source copy is removed whole. Interleaving two
-    extractions of the same toolchain by timestamp would leave a store that
-    looks complete and is not.
+    ``mode="date"`` merges file by file on mtime. ``mode="unit"`` (the default, for
+    versioned tool/dependency trees) does not recurse into a subdirectory both sides
+    already have: the destination's copy of a same-named entry is the authoritative one
+    and the source copy is removed whole. Interleaving two extractions of the same
+    toolchain by timestamp would leave a store that looks complete and is not.
+
+    ``mode="destination-wins"`` extends ``unit``'s rule to a top-level FILE: the
+    destination's copy is kept and the source's is dropped. This is the mode the derived
+    lock relocations use, and the reason is advisory-lock semantics rather than tidiness.
+    ``flock``/``msvcrt.locking`` ride the OPEN FILE DESCRIPTION, so a plain ``rename`` (what
+    ``shutil.move`` is, same filesystem) keeps a live holder's exclusion intact under the new
+    name -- which is why a lock with no destination can simply move. But a date merge
+    unlinks the destination and renames the source into its place, producing a NEW inode
+    while the holder still holds the old one: two processes then each hold "the" lock and
+    neither is excluded. A lock's byte is a holder record that means nothing once its holder
+    is gone, so the destination's copy is authoritative and the source copy is dropped.
     """
     conflicts: list[str] = []
     if not src.exists() and not src.is_symlink():
         return "absent", conflicts
     if src.is_symlink() or src.is_file():
+        if mode == "destination-wins" and (dst.exists() or dst.is_symlink()):
+            _discard_file(src, conflicts)
+            return "merged", conflicts
         return _merge_file(src, dst, conflicts), conflicts
     if not dst.exists():
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(src), str(dst))
+        _move_entry(src, dst, conflicts)
         return "moved", conflicts
     for child in sorted(src.iterdir()):
         target = dst / child.name
-        if mode == "unit" and target.is_dir() and not target.is_symlink() and child.is_dir():
+        if mode in ("unit", "destination-wins") and target.is_dir() and not target.is_symlink() and child.is_dir():
             _discard_tree(child, conflicts)
             continue
-        if mode == "unit" and target.exists() and child.is_file():
+        if mode in ("unit", "destination-wins") and target.exists() and child.is_file():
             # A unit's own files belong to the destination's copy. This matters
             # for facts.json in particular: it is the store's index, and a
             # timestamp merge would let an abandoned store's index -- newer,
@@ -201,6 +216,23 @@ def merge_tree(src: Path, dst: Path, *, mode: str = "unit") -> tuple[str, list[s
     except OSError:
         pass  # leftovers stay put; the next run re-reads them
     return "merged", conflicts
+
+
+def _move_entry(src: Path, dst: Path, conflicts: list[str]) -> None:
+    """Move *src* onto *dst*, reporting a refusal rather than raising.
+
+    The one place a plain move can fail on a healthy machine: a live process holds the source
+    open, and on Windows that makes the move a ``PermissionError``. A derived lock is exactly
+    that case — ``hermes_state_repair._open_lock_file`` keeps its handle for the length of a
+    schema surgery — and an unhandled raise here would abort the whole pass, so the home would
+    silently never be migrated. Reported as a conflict: the source stays, and the next run
+    retries it once the holder is gone.
+    """
+    try:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(src), str(dst))
+    except OSError as exc:
+        conflicts.append(f"{src} (in use: {exc.strerror or exc})")
 
 
 def _discard_file(path: Path, conflicts: list[str]) -> None:
@@ -233,9 +265,9 @@ def _discard_tree(path: Path, conflicts: list[str]) -> None:
 def _merge_file(src: Path, dst: Path, conflicts: list[str]) -> str:
     """Move one file onto *dst* by modification time. Never guesses."""
     if not (dst.exists() or dst.is_symlink()):
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(src), str(dst))
-        return "moved"
+        before = len(conflicts)
+        _move_entry(src, dst, conflicts)
+        return "conflict" if len(conflicts) > before else "moved"
     try:
         if src.is_symlink() or not src.is_file() or not dst.is_file():
             conflicts.append(str(src))
@@ -348,16 +380,17 @@ def _write_marker(install_root: Path, report: MigrationReport) -> None:
 # Profile side: a home-root cache entry relocates under ``cache/``
 # ---------------------------------------------------------------------------
 
-# The category whose root entries this pass moves. One category per commit: the readers
-# repoint in the same commit, and a pass that relocated ``state/`` while the state readers
-# still looked at the root would strand a live database. Adding a category here is the
-# switch that says its readers are ready.
-CACHE_CATEGORY = "cache"
+# The profile-home categories whose home-root entries move under their category directory, in the
+# order the passes landed. ONE list, and the category is otherwise an argument everywhere: a second
+# per-category constant (a ``STATE_CATEGORY`` beside this) would be a second home for a fact the
+# placement table already carries as each row's first path segment. Adding a category here is the
+# switch that says its readers are repointed.
+RELOCATED_PROFILE_CATEGORIES: tuple[str, ...] = ("cache", "state", "runtime")
 
 
-def cache_relocations(
+def category_relocations(
     side: str = layout.PROFILE,
-    category: str = CACHE_CATEGORY,
+    category: str | None = None,
 ) -> tuple[PayloadEntry, ...]:
     """The home-root entries of *category* the contract says belong elsewhere.
 
@@ -366,7 +399,8 @@ def cache_relocations(
     first place: a table row added for a new subsystem would relocate a file on the next
     run while nothing declared that a reader existed for it, or a reader would keep looking
     at the root for an entry this list had already forgotten. One source, so neither can
-    happen silently.
+    happen silently. *category* None means every entry the table relocates, which is what a
+    whole-home pass wants.
 
     Merge mode follows the entry's *kind*, which the placement table does not record, so it
     is read off the name: an entry with no filename extension is a directory, and a
@@ -386,7 +420,7 @@ def cache_relocations(
     ``classify`` resolves identity ahead of placement, so a pinned file is unreachable
     from any category filter no matter how the table is written.
     """
-    if category not in layout.category_names(side):
+    if category is not None and category not in layout.category_names(side):
         raise ValueError(
             f"{side} home declares no {category!r} category; "
             f"declared: {', '.join(layout.category_names(side))}."
@@ -404,10 +438,70 @@ def cache_relocations(
     entries: list[PayloadEntry] = []
     for name in placements:
         resolved = layout.classify(side, name)
-        if resolved is None or resolved[0] != category or resolved[1] == name:
+        if resolved is None or resolved[1] == name:
+            continue
+        if category is not None and resolved[0] != category:
             continue
         entries.append(PayloadEntry(name, merge="date" if PurePosixPath(name).suffix else "unit"))
     return tuple(entries)
+
+
+def derived_relocations(
+    home: Path,
+    side: str = layout.PROFILE,
+    category: str | None = None,
+) -> tuple[PayloadEntry, ...]:
+    """The DERIVED names present at *home* that the contract relocates into *category*.
+
+    The placement table holds literal names, so it cannot list ``state.db.fts_rebuild.lock`` --
+    a name the filesystem derives from a declared entry. The derived table holds the *pattern*,
+    which is not a path either. This is where the two meet the disk: one ``iterdir()``, each name
+    classified, and the ones the contract places under *category* returned as relocation entries.
+
+    ADJACENT names are excluded STRUCTURALLY, not by a name list. ``classify_derived`` returns
+    ``category=None`` for a name that must stay beside its base, and ``None`` is not a category
+    this function was asked for, so ``state.db-wal`` cannot reach a relocation list even if the
+    pattern that matches it is edited to look relocatable. That is the difference between a
+    comment saying the sidecars do not move and it being impossible for them to: SQLite resolves
+    ``-wal``/``-shm``/``-journal`` against the EXACT database path, and ``state.db`` is pinned to
+    the home root, so a sidecar that moved would be a corrupted database rather than a stray file.
+
+    Merge mode is ``destination-wins`` for every one of them, because every derived row is a
+    lock: a lock guards WORK, its content is a holder record that means nothing once the holder is
+    gone, and the holder created the file itself. A date merge would unlink the destination and
+    rename the source over it -- a new inode, while a live holder still holds the old one, so two
+    processes would each conclude they had exclusive access. When the destination already has a
+    lock it is therefore the one that stays, and the source copy is dropped.
+    """
+    if not home.is_dir():
+        return ()
+    entries: list[PayloadEntry] = []
+    for name in sorted(entry.name for entry in home.iterdir()):
+        derived = layout.classify_derived(side, name)
+        if derived is None or derived[0] is None:
+            continue  # not derived, or ADJACENT — never relocated, structurally
+        if category is not None and derived[0] != category:
+            continue
+        entries.append(PayloadEntry(name, merge="destination-wins"))
+    return tuple(entries)
+
+
+def adjacent_derived_names(home: Path, side: str = layout.PROFILE) -> tuple[str, ...]:
+    """The ADJACENT derived names present at *home* — the ones this pass refused to move.
+
+    Reported rather than silently skipped, so a run that walked past ``state.db-wal`` says so in
+    its own report and a test can assert the refusal instead of inferring it from an absence.
+    """
+    if not home.is_dir():
+        return ()
+    return tuple(
+        sorted(
+            entry.name
+            for entry in home.iterdir()
+            if (derived := layout.classify_derived(side, entry.name)) is not None
+            and derived[0] is None
+        )
+    )
 
 
 def _empty_legacy_dirs(side: str, category: str) -> tuple[tuple[str, str], ...]:
@@ -428,22 +522,28 @@ def _empty_legacy_dirs(side: str, category: str) -> tuple[tuple[str, str], ...]:
     )
 
 
-def migrate_cache_root(home: Path | None = None, *, category: str = CACHE_CATEGORY) -> MigrationReport:
-    """Move a profile home's *category* root entries under their declared directory.
+def migrate_category_root(
+    home: Path | None = None, *, category: str, side: str = layout.PROFILE
+) -> MigrationReport:
+    """Move one profile home's *category* root entries under their declared directory.
 
     Reuses :func:`merge_tree` and :class:`MigrationReport` rather than a second mover: the
     "never guess a collision, always say what was left behind" behaviour is the part of
     this series that was already hardened, and a second implementation of it would be the
     second thing to drift.
 
+    Two sources, because the contract has two shapes: the literal placement rows
+    (:func:`category_relocations`) and the filesystem-derived names it cannot list
+    (:func:`derived_relocations`). Both end in the same :func:`merge_tree` call, so a derived
+    lock is moved with the same never-guess rules as a catalog.
+
     Idempotent by construction — an entry whose source is already drained is not a row the
     report records — and a no-op on a home that never held one. Never raises for an ordinary
     filesystem refusal: a locked or unreadable source is reported as a conflict so a
     bootstrap can log it without failing a start.
 
-    *category* defaults to the ``cache`` category and nothing else moves. The other
-    categories' readers still look at the home root, and relocating their data now would
-    strand it.
+    *category* has no default, and that is the point: this pass exists to move ONE category, and
+    the caller saying which one is what makes a half-migrated home reviewable.
     """
     from hermes_constants import _legacy_path_has_content, get_hermes_home
 
@@ -455,8 +555,13 @@ def migrate_cache_root(home: Path | None = None, *, category: str = CACHE_CATEGO
     if not base.is_dir():
         return report
 
-    for entry in cache_relocations(layout.PROFILE, category):
-        src, dst = base / entry.relpath, base / layout.classify(layout.PROFILE, entry.relpath)[1]
+    for name in adjacent_derived_names(base, side):
+        report.kept.append(
+            f"{base / name} (adjacent to its base; must never be relocated)"
+        )
+
+    for entry in (*category_relocations(side, category), *derived_relocations(base, side, category)):
+        src, dst = base / entry.relpath, _category_destination(base, side, entry.relpath)
         if not src.exists() and not src.is_symlink():
             continue
         action, conflicts = merge_tree(src, dst, mode=entry.merge)
@@ -464,7 +569,7 @@ def migrate_cache_root(home: Path | None = None, *, category: str = CACHE_CATEGO
         if action in ("moved", "merged", "identical"):
             getattr(report, action).append(str(src))
 
-    for legacy, canonical in _empty_legacy_dirs(layout.PROFILE, category):
+    for legacy, canonical in _empty_legacy_dirs(side, category):
         path = base / legacy
         if not path.is_dir() or _legacy_path_has_content(path):
             # A populated legacy directory is still being served by the reader's own
@@ -482,6 +587,50 @@ def migrate_cache_root(home: Path | None = None, *, category: str = CACHE_CATEGO
     return report
 
 
+def _category_destination(base: Path, side: str, name: str) -> Path:
+    """Where the contract puts home-root (or derived) *name*, as a path under *base*.
+
+    One place both relocation sources ask, so a literal row and a derived pattern can never
+    resolve through different rules — which is the drift this whole series is about.
+    """
+    resolved = layout.classify(side, name)
+    target = resolved[1] if resolved is not None and resolved[1] != name else None
+    if target is None:
+        derived = layout.classify_derived(side, name)
+        if derived is None or derived[0] is None:
+            raise ValueError(f"{name!r} is neither a placed home-root entry nor a relocatable derived name.")
+        target = f"{derived[0]}/{name}"
+    return base / target
+
+
+def migrate_profile_home(
+    home: Path | None = None,
+    *,
+    categories: tuple[str, ...] = RELOCATED_PROFILE_CATEGORIES,
+) -> MigrationReport:
+    """Move every relocated category of one profile home, and merge the reports.
+
+    One pass, one report: an operator reading the output of a bootstrap repair wants to know what
+    the home looks like now, not one paragraph per category. A category that raises (a contract that
+    pins and places the same file) stops the pass rather than being skipped -- the same refusal the
+    single-category pass makes, and a partial relocation is worse than none.
+
+    Idempotent and markerless for the reason ``migrate_category_root`` gives: a drained source has
+    nothing left to move, and a marker would be a home-root entry this series' own validator
+    reports as undeclared.
+    """
+    from hermes_constants import get_hermes_home
+
+    base = Path(home) if home is not None else Path(get_hermes_home())
+    report = MigrationReport(install_root=base, data_root=base)
+    for category in categories:
+        one = migrate_category_root(base, category=category)
+        for field in ("moved", "merged", "identical", "kept", "conflicts"):
+            getattr(report, field).extend(getattr(one, field))
+    report.sources.append(base)
+    return report
+
+
 def main() -> int:
     """Entry point for `python -m hermes_cli.layout_migration` (manual repair)."""
     report = migrate_machine_root()
@@ -491,11 +640,15 @@ def main() -> int:
     else:
         exit_code = max(exit_code, _print_report(report, f"hermes: machine payload now lives under {report.install_root}"))
 
-    cache = migrate_cache_root()
-    if cache.changed or cache.kept or cache.conflicts:
+    profile = migrate_profile_home()
+    if profile.changed or profile.kept or profile.conflicts:
         exit_code = max(
             exit_code,
-            _print_report(cache, f"hermes: {CACHE_CATEGORY} entries now live under the home's {CACHE_CATEGORY}/"),
+            _print_report(
+                profile,
+                "hermes: profile entries now live under the home's "
+                f"{'/, '.join(RELOCATED_PROFILE_CATEGORIES)}/",
+            ),
         )
     return exit_code
 

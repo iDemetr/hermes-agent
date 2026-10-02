@@ -44,6 +44,12 @@ def update_marker_path() -> Path:
     Uses the *process* Hermes home (never the context-local profile override): the Rust
     updater resolves ``$HERMES_HOME`` or the platform default and the desktop pins that same
     value into the updater's env, so a profile-scoped path would be one the other owners never look at.
+
+    The home ROOT, not a category-relative path, and not a decision this module is free to
+    make: ``hermes_home_layout.PROFILE_IDENTITY_FILES`` pins the name there because four
+    non-Python owners -- the Electron desktop, the Tauri updater, and the posix/windows
+    desktop-update shims -- read it at the root, and a relocation applied from Python alone
+    would split the update lock in two rather than move it.
     """
     from hermes_constants import get_process_hermes_home
     return get_process_hermes_home() / MARKER_NAME

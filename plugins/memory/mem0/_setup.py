@@ -16,7 +16,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from hermes_constants import get_hermes_home  # noqa: F401 — patched by tests
+from hermes_constants import get_hermes_home, get_hermes_home_path  # noqa: F401 — patched by tests
 
 from ._oss_providers import EMBEDDER_PROVIDERS, KNOWN_DIMS, LLM_PROVIDERS, VECTOR_PROVIDERS, validate_oss_config, vector_default_config
 
@@ -170,7 +170,9 @@ def _persist_provider_config(hermes_home: str, config: dict, provider_config: di
 def _setup_platform(hermes_home: str, config: dict, flags: dict[str, str]) -> None:
     """Platform mode setup — prompts for API key (secret -> .env), user/agent ids and rerank (-> mem0.json)."""
     from utils import read_json_or_empty
-    provider_config = read_json_or_empty(Path(hermes_home) / "mem0.json")
+    provider_config = read_json_or_empty(
+        get_hermes_home_path("mem0.json", category="state", home=Path(hermes_home))
+    )
     print("\n  Configuring mem0:\n")
     env_writes = _api_key_writes(flags, "Mem0 Platform API key", url="https://app.mem0.ai")
     for key, desc, default in (("user_id", "User identifier", "hermes-user"), ("agent_id", "Agent identifier", "hermes")):
@@ -206,7 +208,9 @@ def _check_selfhosted_server(host: str) -> None:
 def _setup_selfhosted(hermes_home: str, config: dict, flags: dict[str, str]) -> None:
     """Self-hosted mode — point at an existing Mem0 server: URL -> mem0.json, key -> .env (MEM0_API_KEY)."""
     from utils import read_json_or_empty
-    provider_config = read_json_or_empty(Path(hermes_home) / "mem0.json")
+    provider_config = read_json_or_empty(
+        get_hermes_home_path("mem0.json", category="state", home=Path(hermes_home))
+    )
     print("\n  Configuring mem0 (self-hosted server):\n")
     host = flags.get("host") or _prompt("Mem0 server URL (e.g. http://localhost:8888)", default=provider_config.get("host") or None)
     if not host:
@@ -241,7 +245,8 @@ def _finish_oss(hermes_home: str, config: dict, oss_config: dict, env_writes: di
     from utils import read_json_or_empty
     if env_writes:
         _write_env(Path(hermes_home) / ".env", env_writes)
-    config_path = Path(hermes_home) / "mem0.json"  # merge-write, plain text (platform path uses save_config's 0600 atomic write)
+    # merge-write, plain text (the platform path uses save_config's 0600 atomic write)
+    config_path = get_hermes_home_path("mem0.json", category="state", home=Path(hermes_home))
     config_path.write_text(json.dumps({**read_json_or_empty(config_path), "mode": "oss", "user_id": user_id, "agent_id": agent_id, "oss": oss_config}, indent=2) + "\n", encoding="utf-8")
     _install_provider_deps(oss_config["llm"]["provider"], oss_config["embedder"]["provider"], oss_config["vector_store"]["provider"])
     if pgvector_config:

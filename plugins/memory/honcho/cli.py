@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from hermes_constants import get_hermes_home
+from hermes_constants import get_hermes_home, get_hermes_home_path
 from plugins.memory.honcho.client import _first_parsed, _host_block, profile_host_key, resolve_active_host, resolve_config_path, HOST
 from plugins.memory.honcho.session_peers import sanitize_peer_id
 from hermes_cli.config import cfg_get
@@ -65,7 +65,7 @@ def _config_path() -> Path:
 
 def _local_config_path() -> Path:
     """Instance-local write path; ~/.honcho/config.json is only a read fallback for cross-app interop."""
-    return get_hermes_home() / "honcho.json"
+    return get_hermes_home_path("honcho.json", category="state")
 
 
 class _ReadConfig(dict):

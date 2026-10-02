@@ -11,6 +11,8 @@ import time
 from pathlib import Path
 from typing import Literal, Protocol, runtime_checkable
 
+from hermes_constants import get_hermes_home_path
+
 ServiceManagerKind = Literal["systemd", "launchd", "windows", "s6", "none"]
 
 # Profile names become s6 service directory names (``<scandir>/gateway-<profile>/``), so they
@@ -253,7 +255,7 @@ def _write_gateway_desired_state(name: str, desired_state: str) -> None:
     Best-effort: a failed write must not block immediate s6 lifecycle control.
     """
     profile_dir = _profile_dir_for_gateway_service(name)
-    state_file = profile_dir / "gateway_state.json"
+    state_file = get_hermes_home_path("gateway_state.json", category="state", home=profile_dir)
     try:
         if not profile_dir.exists():
             return

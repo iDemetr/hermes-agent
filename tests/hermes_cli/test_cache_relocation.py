@@ -26,10 +26,15 @@ import pytest
 
 import hermes_home_layout as layout
 from hermes_cli.layout_migration import (
-    CACHE_CATEGORY,
-    cache_relocations,
-    migrate_cache_root,
+    RELOCATED_PROFILE_CATEGORIES,
+    category_relocations,
+    migrate_category_root,
 )
+
+# The category under test. Named HERE rather than imported: the pass is category-parameterised
+# now, so there is no per-category constant to import and this test is the one place that says
+# "the cache category is the one whose readers this file covers".
+CACHE_CATEGORY = "cache"
 from hermes_constants import get_hermes_cache_path
 
 
@@ -99,7 +104,7 @@ def test_every_repointed_reader_covers_every_cache_entry():
     a reader whose cache silently stopped being found. Both are the same bug, so they are
     asserted together: neither set may have a member the other lacks.
     """
-    declared = {entry.relpath for entry in cache_relocations()}
+    declared = {entry.relpath for entry in category_relocations(layout.PROFILE, CACHE_CATEGORY)}
     assert set(_ALL_READERS) == declared, (
         f"uncovered: {sorted(declared - set(_ALL_READERS))}, "
         f"orphaned: {sorted(set(_ALL_READERS) - declared)}"
@@ -161,7 +166,7 @@ def test_an_empty_legacy_directory_does_not_shadow_the_canonical_path(home):
 def test_the_migration_moves_a_populated_home_and_is_idempotent(home):
     """A populated old tree lands under the contract's destinations, the sources are
     drained, and a second run changes nothing."""
-    for entry in cache_relocations():
+    for entry in category_relocations(layout.PROFILE, CACHE_CATEGORY):
         src = home / entry.relpath
         src.parent.mkdir(parents=True, exist_ok=True)
         if entry.merge == "unit":
@@ -170,11 +175,11 @@ def test_the_migration_moves_a_populated_home_and_is_idempotent(home):
         else:
             src.write_text(f"contents of {entry.relpath}", encoding="utf-8")
 
-    first = migrate_cache_root(home)
+    first = migrate_category_root(home, category=CACHE_CATEGORY)
 
     assert not first.conflicts, first.conflicts
     assert first.changed
-    for entry in cache_relocations():
+    for entry in category_relocations(layout.PROFILE, CACHE_CATEGORY):
         target = home / _declared(entry.relpath)
         assert target.exists(), f"{entry.relpath} did not reach {target}"
         assert not (home / entry.relpath).exists(), f"{entry.relpath} was copied, not moved"
@@ -182,7 +187,7 @@ def test_the_migration_moves_a_populated_home_and_is_idempotent(home):
     moved = (home / _declared("source-checks")) / "payload.json"
     assert moved.read_text(encoding="utf-8") == "source-checks"
 
-    second = migrate_cache_root(home)
+    second = migrate_category_root(home, category=CACHE_CATEGORY)
     assert not second.changed
     assert not second.moved and not second.merged and not second.identical
 
@@ -203,7 +208,7 @@ def test_the_migration_leaves_a_populated_legacy_directory_alone(home):
     legacy.mkdir()
     (legacy / "screenshot.png").write_bytes(b"")
 
-    report = migrate_cache_root(home)
+    report = migrate_category_root(home, category=CACHE_CATEGORY)
 
     assert legacy.is_dir() and (legacy / "screenshot.png").is_file(), "populated legacy data was deleted"
     assert any(str(legacy) in kept for kept in report.kept), report.kept
@@ -219,7 +224,7 @@ def test_the_migration_removes_an_empty_legacy_directory(home):
     legacy = home / alias
     legacy.mkdir()
 
-    report = migrate_cache_root(home)
+    report = migrate_category_root(home, category=CACHE_CATEGORY)
 
     assert not legacy.exists(), "an empty legacy stub must be removed, not left to shadow nothing"
     assert any(str(legacy) in moved for moved in report.moved), report.moved
@@ -242,17 +247,17 @@ def test_the_migration_refuses_a_pinned_identity_file(home, monkeypatch):
     # refuses outright, before anything on disk is touched.
     monkeypatch.setitem(layout.PROFILE_ROOT_ENTRIES, "state.db", f"{CACHE_CATEGORY}/state.db")
     with pytest.raises(ValueError, match="state.db"):
-        cache_relocations()
+        category_relocations(layout.PROFILE, CACHE_CATEGORY)
     with pytest.raises(ValueError, match="state.db"):
-        migrate_cache_root(home)
+        migrate_category_root(home, category=CACHE_CATEGORY)
 
     # Restored, the same file is neither relocated nor listed: even a placement row that
     # did not contradict the pin could not reach the mover, because ``classify`` resolves
     # identity ahead of placement.
     monkeypatch.undo()
-    relocations = {entry.relpath for entry in cache_relocations()}
+    relocations = {entry.relpath for entry in category_relocations(layout.PROFILE, CACHE_CATEGORY)}
     assert not relocations & set(pinned), sorted(relocations & set(pinned))
-    for entry in cache_relocations():
+    for entry in category_relocations(layout.PROFILE, CACHE_CATEGORY):
         assert layout.classify(layout.PROFILE, entry.relpath)[0] == CACHE_CATEGORY
 
 
@@ -262,7 +267,7 @@ def test_a_home_with_no_cache_entries_at_all_is_left_untouched(home):
     would teach users to look in an empty place."""
     before = sorted(p.name for p in home.iterdir())
 
-    report = migrate_cache_root(home)
+    report = migrate_category_root(home, category=CACHE_CATEGORY)
 
     assert not report.changed
     assert not report.conflicts, report.conflicts
@@ -271,13 +276,13 @@ def test_a_home_with_no_cache_entries_at_all_is_left_untouched(home):
 
 
 def test_the_relocation_list_is_derived_from_the_contract_not_written_out(home):
-    """Guards the guard above: if ``cache_relocations`` ever became a literal list, a
+    """Guards the guard above: if ``category_relocations`` ever became a literal list, a
     contract row added for a new subsystem would relocate a file no reader had been
     repointed for, and this file's coverage assertion would be checking a list nobody
     maintains against the table that does."""
     from hermes_cli import layout_migration
 
-    for entry in cache_relocations():
+    for entry in category_relocations(layout.PROFILE, CACHE_CATEGORY):
         assert entry.relpath in layout.root_entries(layout.PROFILE)
         assert layout.classify(layout.PROFILE, entry.relpath)[0] == CACHE_CATEGORY
     # Every profile-side category other than this one is somebody else's commit.
@@ -285,6 +290,8 @@ def test_the_relocation_list_is_derived_from_the_contract_not_written_out(home):
         if other == CACHE_CATEGORY:
             continue
         assert not any(
-            layout.classify(layout.PROFILE, e.relpath)[0] == other for e in cache_relocations()
+            layout.classify(layout.PROFILE, e.relpath)[0] == other for e in category_relocations(layout.PROFILE, CACHE_CATEGORY)
         ), f"the cache pass must not move {other} entries"
-    assert layout_migration.CACHE_CATEGORY in layout.category_names(layout.PROFILE)
+    assert CACHE_CATEGORY in layout.category_names(layout.PROFILE)
+    # One category per commit, and every category the pass runs is one whose readers exist.
+    assert set(RELOCATED_PROFILE_CATEGORIES) <= set(layout.category_names(layout.PROFILE))

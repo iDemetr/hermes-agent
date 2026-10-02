@@ -111,7 +111,11 @@ PROFILE_ROOT_ENTRIES: dict[str, str] = {
     "gateway_voice_mode.json": "state/gateway_voice_mode.json",
     "gateway.pid": "runtime/gateway.pid",
     "gateway.lock": "runtime/gateway.lock",
-    "auth.lock": "runtime/auth.lock",
+    # NOT here: ``auth.lock``. It is ``auth_path.with_suffix(".lock")`` from
+    # ``hermes_cli.auth._auth_store_lock`` -- a name DERIVED from ``auth.json``, which
+    # identity detection pins to the home root. It is declared ADJACENT in
+    # ``_DERIVED_ENTRIES[PROFILE]`` instead, for the same reason ``state.db``'s sidecars
+    # are: the base never moves, so nothing that belongs to it may either.
     ".backup.lock": "runtime/backup.lock",
     ".mcp-discovery.lock": "runtime/mcp-discovery.lock",
     ".sync.lock": "runtime/sync.lock",
@@ -141,7 +145,9 @@ PROFILE_ROOT_ENTRIES: dict[str, str] = {
     "feishu_seen_message_ids.json": "platforms/feishu/seen_message_ids.json",
     "honcho.json": "state/memory/honcho.json",
     "mem0.json": "state/memory/mem0.json",
-    ".hermes-update-in-progress": "state/update-in-progress",
+    # NOT here: ``.hermes-update-in-progress`` (and its ``.mutex`` sidecar). It is pinned
+    # in ``PROFILE_IDENTITY_FILES`` below, because FOUR non-Python owners read it at the home
+    # root and this table has no authority over where they look.
     ".update_check": "state/update_check",
     ".hermes_history": "state/history",
     "moa-traces": "cache/moa-traces",
@@ -197,21 +203,24 @@ DATA_ROOT_ENTRIES: dict[str, str] = {
     # Locks, not data. ``.backup.lock`` is the cross-process backup slot
     # (``hermes_cli.backup._backup_operation_lock``) and ``auth.lock`` is
     # ``auth_path.with_suffix(".lock")`` from ``hermes_cli.auth._auth_store_lock``
-    # guarding one ``auth.json`` transaction; both are advisory locks whose byte
-    # is meaningless once the holder is gone, and both writers create the file
-    # themselves, so there is nothing to preserve by leaving one at the root.
-    # ``state/`` rather than a new data-side ``runtime`` category: the data side's
-    # ``state`` is already "cross-profile runtime state", these two ARE cross-
-    # profile runtime state, and inventing a category for two rows would be a
-    # second vocabulary for one idea.
+    # guarding one ``auth.json`` transaction. Both writers CREATE the file themselves, so
+    # there is nothing in it worth preserving, and both are advisory locks whose byte is
+    # meaningless once the holder is gone -- which is the whole argument for moving either.
     #
-    # ``auth.lock`` and ``.backup.lock`` are ALSO rows of PROFILE_ROOT_ENTRIES
-    # (targeting that side's ``runtime/``). That is not a duplicate to clean up:
-    # one lock NAME, two homes, and each side's lock sits beside the store it
-    # guards -- a profile's beside its own ``auth.json``, the data root's beside
-    # the machine-wide one. Each row is the placement for its own side.
-    "auth.lock": "state/auth.lock",
+    # They are NOT the same case, and that difference is the reason only one of them is a
+    # root entry. ``.backup.lock`` is a LITERAL: every caller spells it, and it guards a
+    # whole-home operation rather than one file, so ``state/`` is where it belongs.
+    # ``auth.lock`` is DERIVED from a file that is PINNED at the root, by a single
+    # ``with_suffix`` that also serves the global-root store and every write-through target.
+    # Special-casing "the profile one" would give one lock NAME three spellings depending on
+    # which store is being guarded -- the split ``DATA_ROOT_IDENTITY_FILES`` already refuses
+    # at ``active_profile``. So ``auth.lock`` is ADJACENT on BOTH sides
+    # (``_DERIVED_ENTRIES``, category None) and never relocated; the data-side row that
+    # placed it under ``state/`` had no reader ever repointed, which is how a contract row
+    # and the file on disk drift apart in the first place.
     ".backup.lock": "state/.backup.lock",
+    # NOT here: ``auth.lock`` -- see the ADJACENT row in ``_DERIVED_ENTRIES[DATA]``.
+
     # NOT here: ``kanban.db.init.lock`` and ``kanban.db.dispatch.lock``. They are not
     # root ENTRIES but filesystem-derived names, so they are declared in
     # ``_DERIVED_ENTRIES[DATA]`` (ADJACENT) rather than with a destination here: the
@@ -238,9 +247,38 @@ _ROOT_ENTRIES: dict[str, dict[str, str]] = {
 # to answer "is this a Hermes home" and "is this a live profile". Moving one
 # silently makes the home look like an arbitrary directory, and the profile stops
 # being listed, served and resolvable with ``-p``.
+#
+# A name is also pinned here when it is read at the root by an owner that is NOT
+# Python -- the same reason ``active_profile`` is on the data side. Relocating such a
+# name on this side's say-so splits one protocol across two spellings, and every
+# owner that was not repointed keeps reading the old path in silence.
 PROFILE_IDENTITY_FILES: tuple[str, ...] = (
     "config.yaml", ".env", "SOUL.md", "auth.json", "state.db",
     "profile.yaml", "HERMES.md", "IDENTITY.md",
+    # ``.hermes-update-in-progress`` is the update concurrency guard, and it is a
+    # CROSS-LANGUAGE constant: these four owners read it at the home root and none of them
+    # reads this table --
+    #   * the Electron desktop: ``apps/desktop/electron/update-marker.ts``,
+    #     ``remote-lifecycle.ts`` (which also uses the ``.mutex`` sidecar), and
+    #     ``managed-ssh-update.ts``;
+    #   * the Tauri updater: ``apps/bootstrap-installer/src-tauri/src/paths.rs``
+    #     (``update_in_progress_marker``) plus twelve sites in ``update.rs``;
+    #   * ``scripts/desktop-update/posix.sh``;
+    #   * ``scripts/desktop-update/windows.ps1``.
+    # ``hermes_cli.update_lock.update_marker_path`` resolves against the PROCESS home for
+    # exactly this reason and ``hermes_cli/update_lock.py`` documents the marker as a
+    # designed cross-language contract. Placing it under ``state/`` from Python alone put
+    # the guard in two files, and two updaters -- one Python, one not -- would each have
+    # held "the" lock at the same time, which is the one thing this marker exists to stop.
+    # So: do not re-propose the move. Adding a relocation row here cannot fix it; there
+    # is no relocation that four unconsulted owners would follow.
+    #
+    # ``.hermes-update-in-progress.mutex`` is the desktop's sidecar mutex (same
+    # ``remote-lifecycle.ts`` sites). It was declared nowhere at all, so a home carrying one
+    # -- every home a desktop update has ever touched -- was reported as an ``undeclared``
+    # regression by the validator. It travels with the marker it guards and is pinned for
+    # the same reason.
+    ".hermes-update-in-progress", ".hermes-update-in-progress.mutex",
 )
 
 DATA_ROOT_IDENTITY_FILES: tuple[str, ...] = (
@@ -251,6 +289,13 @@ DATA_ROOT_IDENTITY_FILES: tuple[str, ...] = (
     # NOT also appear in ``DATA_ROOT_ENTRIES`` pointing under ``state/``: the
     # two spellings cannot both be true, and the root one is the one on disk.
     "MIGRATED_TO_PROFILES_DEFAULT.md", "active_profile",
+    # ``auth.json`` is the machine-wide credential store
+    # (``hermes_cli.auth._global_auth_file_path`` returns ``<data root>/auth.json`` under profile
+    # mode), and the ``shared`` category above already says the credential stores the user manages
+    # never move. It was undeclared until now, which meant a profile-mode install reported its own
+    # global auth store as an ``undeclared`` regression — and, worse, left the ADJACENT
+    # ``auth.lock`` row below with a base no table claimed.
+    "auth.json",
 )
 
 _IDENTITY_FILES: dict[str, tuple[str, ...]] = {
@@ -269,12 +314,21 @@ class DerivedEntry:
     is never relocated. SQLite sidecars are the reason this exists -- moving a
     ``-wal``/``-shm`` away from its database corrupts it, so a rule that said
     "these belong in state/" would be actively harmful.
+
+    ``replaces_suffix`` covers the other way a name derives: ``Path.with_suffix``
+    swaps a file's extension rather than extending it, so ``auth.json`` yields
+    ``auth.lock`` — a name no ``base + prefix + * + suffix`` pair can express,
+    because there is no common head. The match is then the base's STEM plus
+    ``suffix``, and ``base`` is still reported whole so a reader can be told what
+    the name belongs beside. Without it, a locked store's guard has nowhere to be
+    declared and a healthy home reports it as undeclared.
     """
 
     base: str
     prefix: str
     suffix: str
     category: str | None
+    replaces_suffix: bool = False
 
 
 # The declared root entries are literal names, but a real home also holds the
@@ -297,7 +351,26 @@ _DERIVED_ENTRIES: dict[str, tuple[DerivedEntry, ...]] = {
         DerivedEntry("state.db", "", "-wal", None),
         DerivedEntry("state.db", "", "-shm", None),
         DerivedEntry("state.db", "", "-journal", None),
-        # RELOCATABLE. Same base, a varying segment in the middle.
+        # ADJACENT, and the only non-SQLite row on this side. ``auth.lock`` is
+        # ``auth_path.with_suffix(".lock")``, so the name is a function of its base rather than
+        # an independent name, and its base is PINNED: ``auth.json`` is what identity detection
+        # reads, exactly like ``state.db``. Every argument the ``state.db`` sidecars get above
+        # applies to it -- one derivation site (``hermes_cli.auth._auth_store_lock``) serving
+        # the profile store, the global-root store and every write-through target, so a
+        # "relocate it, but only for the profile" rule would give one lock NAME three
+        # spellings. A lock's content is meaningless once its holder is gone, so the only
+        # thing its location buys is adjacency, and adjacency is what this row declares.
+        #
+        # ``replaces_suffix`` because ``with_suffix`` swaps the extension: the match is the base's
+        # stem ("auth") plus the new one, so a hypothetical ``author.lock`` matches too. That
+        # looseness only ever declares an extra name ADJACENT, and ADJACENT is the safe
+        # direction -- it means "stays where it is", never "gets moved somewhere new".
+        DerivedEntry("auth.json", "", ".lock", None, replaces_suffix=True),
+        # RELOCATABLE. Same base, a varying segment in the middle. These are the admission
+        # locks ``hermes_state_common.fts_rebuild_admission`` and
+        # ``hermes_state_repair._open_lock_file`` create themselves (``a+b``) and guard work
+        # rather than data, so unlike the sidecars above they do not have to resolve against
+        # the database path and may live under ``state/``.
         DerivedEntry("state.db", "", ".lock", "state"),
         DerivedEntry("state.db", "", ".bak", "backups"),
         DerivedEntry("config.yaml", ".bak-", "", "backups"),
@@ -327,6 +400,12 @@ _DERIVED_ENTRIES: dict[str, tuple[DerivedEntry, ...]] = {
         # nothing else at the data root both starts with ``kanban.db`` and ends with
         # ``.lock``.
         DerivedEntry("kanban.db", "", ".lock", None),
+        # ADJACENT, and the same shape as the profile side's ``auth.json`` row above:
+        # ``hermes_cli.auth._global_auth_file_path`` is the data root's own ``auth.json``,
+        # so ``_auth_store_lock``'s one ``with_suffix(".lock")`` writes this lock HERE.
+        # It was declared RELOCATABLE into ``state/`` with no reader ever repointed, which
+        # is how a contract row and the file on disk drift apart in the first place.
+        DerivedEntry("auth.json", "", ".lock", None, replaces_suffix=True),
     ),
 }
 
@@ -488,11 +567,14 @@ def classify_derived(side: str, name: str) -> tuple[str | None, str] | None:
     never relocated. A ``None`` return means the name is not derived at all.
 
     Matching is a prefix/suffix comparison rather than a glob: the varying middle
-    may be empty (a bare ``*``), and the two anchors may not overlap.
+    may be empty (a bare ``*``), and the two anchors may not overlap. A
+    ``replaces_suffix`` row matches the base's stem plus ``suffix`` instead, because
+    the name shares no head with the base at all.
     """
     _require_side(side)
     for entry in _DERIVED_ENTRIES[side]:
-        head = entry.base + entry.prefix
+        anchor = entry.base.rsplit(".", 1)[0] if entry.replaces_suffix else entry.base
+        head = anchor + entry.prefix
         if not name.startswith(head) or not name.endswith(entry.suffix):
             continue
         if len(name) < len(head) + len(entry.suffix):

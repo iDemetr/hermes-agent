@@ -16,7 +16,7 @@ class DataRemovalPlan:
 
 
 def plan_data_removal(home: Path, project: Path, userdata: Path | None = None) -> DataRemovalPlan:
-    from hermes_constants import get_default_hermes_root, get_install_root_dir
+    from hermes_constants import get_default_hermes_root, get_hermes_home_path, get_install_root_dir
     from pm.environments import base_venv, installs_root, store_root
     from hermes_cli.steward import is_bundled_payload
     from tools.checkpoint_pruning import store_lock_path
@@ -32,7 +32,9 @@ def plan_data_removal(home: Path, project: Path, userdata: Path | None = None) -
         installs_root().resolve(), machine / "tools", machine / "bin", machine / "cache",
         install / "tools", install / "bin", install / "installs", install / "cache",
         install / "install_id", install / "spawn-ledger.json",
-        machine / "spawn-ledger.json", home / "gateway.lock", home / ".backup.lock",
+        machine / "spawn-ledger.json",
+        get_hermes_home_path("gateway.lock", category="runtime", home=home),
+        get_hermes_home_path(".backup.lock", category="runtime", home=home),
         home / "runtime" / "active_sessions.lock", home / "cron" / ".tick.lock",
         store_lock_path(home / "checkpoints"),
     }

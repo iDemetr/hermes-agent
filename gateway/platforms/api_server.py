@@ -727,8 +727,8 @@ class ResponseStore:
         if db_path is None:
             db_path = ":memory:"
             with suppress(Exception):
-                from hermes_cli.config import get_hermes_home
-                db_path = str(get_hermes_home() / "response_store.db")
+                from hermes_constants import get_hermes_home_path
+                db_path = str(get_hermes_home_path("response_store.db", category="state"))
         self._db_path: Optional[str] = db_path if db_path != ":memory:" else None
         try:
             self._conn = sqlite3.connect(db_path, check_same_thread=False)
@@ -1862,14 +1862,16 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
     def _current_response_store(self) -> "ResponseStore":
         """Responses state of the routed profile's home. Conversation names are client-chosen, so one
         shared store let any profile's key read, chain onto and overwrite another's (#84253)."""
-        from hermes_constants import get_hermes_home
+        from hermes_constants import get_hermes_home, get_hermes_home_path
         home = get_hermes_home()
         if str(home) == self._response_store_home:
             return self._response_store
         with self._response_store_lock:
             store = self._response_stores.get(str(home))
             if store is None:
-                store = self._response_stores[str(home)] = ResponseStore(db_path=str(home / "response_store.db"))
+                store = self._response_stores[str(home)] = ResponseStore(
+                    db_path=str(get_hermes_home_path("response_store.db", category="state", home=home))
+                )
             return store
 
     # -- Session DB -------------------------------------------------------------------
