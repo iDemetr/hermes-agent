@@ -40,15 +40,29 @@ MARKER_NAME = ".machine-root-migrated.json"
 class PayloadEntry:
     """One machine-scoped path, relative to whichever root holds it.
 
-    ``probe`` entries are only moved when they look like the thing they claim
-    to be -- the pre-split install's own tool store, recognised by the pinned
-    uv layout ``install.ps1`` writes. A probe exists because the source root of
-    an older generation is not derivable from the environment (it sits above
-    the data root), and guessing without a shape check could adopt a
-    same-named directory that belongs to something else.
+    ``merge`` is the collision rule, and it is NOT uniform:
+
+    - ``date`` merges file by file, newest wins. Right for a directory of loose
+      executables (``bin``) where the same name can genuinely be two
+      generations of one thing and the newer copy is the one to keep.
+    - ``unit`` treats a same-named subdirectory as indivisible. Right for the
+      versioned tool and dependency trees, where a same-named entry is the
+      SAME artifact, already unpacked, in both places. Merging those per file
+      would interleave two copies of one toolchain by timestamp and leave a
+      store whose halves came from different extractions -- broken in a way no
+      checksum catches. The destination copy is authoritative and the source
+      copy is dropped whole.
+
+    ``probe`` entries move only when they look like the thing they claim to be
+    -- the pre-split install's own tool store, recognised by the pinned uv
+    layout ``install.ps1`` writes. A probe exists because the source root of an
+    older generation is not derivable from the environment (it sits above the
+    data root), and guessing without a shape check could adopt a same-named
+    directory that belongs to something else.
     """
 
     relpath: str
+    merge: str = "unit"
     probe: str | None = None
 
 
@@ -57,13 +71,13 @@ class PayloadEntry:
 # the shared auth store is credential state the user manages, and the data root
 # remains its home.
 MACHINE_PAYLOAD: tuple[PayloadEntry, ...] = (
-    PayloadEntry("bin"),
+    PayloadEntry("bin", merge="date"),
     PayloadEntry("tools"),
     PayloadEntry("installs"),
     PayloadEntry("cache/partials"),
     PayloadEntry("cache/uv"),
-    PayloadEntry("install_id"),
-    PayloadEntry("spawn-ledger.json"),
+    PayloadEntry("install_id", merge="date"),
+    PayloadEntry("spawn-ledger.json", merge="date"),
 )
 
 # The pre-split layout kept the machine payload at <data root>/../tools, because
@@ -122,16 +136,19 @@ def _looks_like_uv_store(path: Path) -> bool:
         return False
 
 
-def merge_tree(src: Path, dst: Path) -> tuple[str, list[str]]:
-    """Merge *src* into *dst*, newest file wins. Returns (action, conflicts).
+def merge_tree(src: Path, dst: Path, *, mode: str = "unit") -> tuple[str, list[str]]:
+    """Merge *src* into *dst*. Returns (action, conflicts).
 
     ``moved``   -- the entry itself moved (dst did not exist)
-    ``merged``  -- files were merged in; a drained src directory was removed
-    ``conflict``-- an equal-mtime, different-content collision was left in place
+    ``merged``  -- the destination's copy won wholesale, or files were merged in
+    ``conflict``-- an unresolvable collision was left in place
 
-    Never overwrites a file the destination already holds unless the source is
-    strictly newer, and never removes a file it did not move: a partial merge
-    is re-runnable, a guessed overwrite is not recoverable.
+    ``mode="date"`` merges file by file on mtime. ``mode="unit"`` (the default,
+    for versioned tool/dependency trees) does not recurse into a subdirectory
+    both sides already have: the destination's copy of a same-named entry is
+    the authoritative one and the source copy is removed whole. Interleaving two
+    extractions of the same toolchain by timestamp would leave a store that
+    looks complete and is not.
     """
     conflicts: list[str] = []
     if not src.exists() and not src.is_symlink():
@@ -144,16 +161,55 @@ def merge_tree(src: Path, dst: Path) -> tuple[str, list[str]]:
         return "moved", conflicts
     for child in sorted(src.iterdir()):
         target = dst / child.name
+        if mode == "unit" and target.is_dir() and not target.is_symlink() and child.is_dir():
+            _discard_tree(child, conflicts)
+            continue
+        if mode == "unit" and target.exists() and child.is_file():
+            # A unit's own files belong to the destination's copy. This matters
+            # for facts.json in particular: it is the store's index, and a
+            # timestamp merge would let an abandoned store's index -- newer,
+            # but listing only what that store happened to hold -- overwrite a
+            # live one listing ten entries, orphaning every directory it stops
+            # naming. The destination is the authority, so the source file goes.
+            _discard_file(child, conflicts)
+            continue
         if child.is_symlink() or child.is_file():
             _merge_file(child, target, conflicts)
         else:
-            _, sub = merge_tree(child, target)
+            _, sub = merge_tree(child, target, mode=mode)
             conflicts.extend(sub)
     try:
         src.rmdir()  # only succeeds once fully drained
     except OSError:
         pass  # leftovers stay put; the next run re-reads them
     return "merged", conflicts
+
+
+def _discard_file(path: Path, conflicts: list[str]) -> None:
+    """Remove a source file the destination already supersedes.
+
+    A refusal is reported, never swallowed: on Windows a loaded ``.pyd`` is
+    locked by a running process, and reporting this run as a success would hide
+    a duplicate that is still on disk. It stays for the next run either way.
+    """
+    try:
+        path.unlink()
+    except OSError as exc:
+        conflicts.append(f"{path} (in use: {exc.strerror or exc})")
+
+
+def _discard_tree(path: Path, conflicts: list[str]) -> None:
+    """Remove a source subtree the destination already supersedes, whole.
+
+    The destination holds the same artifact, so nothing here is unique. A
+    refusal is reported as a conflict rather than passed off as a merge: a
+    half-removed duplicate is exactly the thing an operator needs to be told
+    about, and the next run retries it once the lock is gone.
+    """
+    try:
+        shutil.rmtree(path)
+    except OSError as exc:
+        conflicts.append(f"{path} (in use: {exc.strerror or exc})")
 
 
 def _merge_file(src: Path, dst: Path, conflicts: list[str]) -> str:
@@ -240,7 +296,7 @@ def migrate_machine_root(
             if entry.probe and not _PROBES[entry.probe](src):
                 report.kept.append(str(src))
                 continue
-            action, conflicts = merge_tree(src, dst)
+            action, conflicts = merge_tree(src, dst, mode=entry.merge)
             report.conflicts.extend(conflicts)
             if action in ("moved", "merged", "identical"):
                 getattr(report, action).append(str(src))
