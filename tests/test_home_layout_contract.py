@@ -287,62 +287,6 @@ def test_every_derived_category_is_a_declared_category_of_its_own_side():
                     f"{side} derived name for {entry.base!r} targets undeclared "
                     f"category {entry.category!r}"
                 )
-
-
-def test_the_root_migration_marker_is_ours_and_the_layout_does_not_manage_it(tmp_path):
-    """``.migrated-from-root.json`` is neither relocated nor reported, and its reader still answers.
-
-    Three claims, one test, because they are one decision seen from the three places it could
-    come apart. The operator's ruling is that the marker is Hermes's OWN artefact and the layout
-    does not manage it, and each half of that is falsifiable separately:
-
-    * NOT relocated — no ``PROFILE_ROOT_ENTRIES`` row, so ``category_relocations`` cannot offer it
-      and the migration has nothing to move. A row here is what made
-      ``hermes_constants._root_is_migrated`` go through ``get_hermes_home_path``, which raises
-      ``KeyError`` the moment the row is gone: a boot-path read coupled to a table edit, where
-      the failure is a machine that cannot start.
-    * NOT reported — it is on the PROFILE side of ``UNMANAGED_ENTRIES``, so a real home carrying
-      one gets the informational ``unmanaged`` bucket and never a ``misplaced`` or ``undeclared``
-      verdict. Ours, present, deliberately outside the contract.
-    * STILL ANSWERS — ``_root_is_migrated`` reads the profile root directly, so a home whose only
-      copy is there is detected. Removing the row must not have quietly turned a migrated root
-      back into a monolith, which is the one regression this cleanup could cause.
-
-    The reader is called with an explicit root rather than through ``get_hermes_home()`` because
-    the claim is about the FUNCTION, and ``get_hermes_home`` would answer for the process env
-    instead of the tree under test.
-    """
-    from hermes_constants import _root_is_migrated
-    from hermes_home_layout_check import check_home
-
-    marker = ".migrated-from-root.json"
-    side = layout.PROFILE
-
-    # 1. No placement row: nothing relocates it, and the resolver's KeyError guard is now the
-    #    reason the reader below does not ask the contract.
-    assert marker not in _tables(side)
-    assert layout.classify(side, marker) is None
-    assert not layout.is_category(side, marker)
-
-    # 2. Unmanaged, so the validator reports it and does not fail on it.
-    assert marker in layout.UNMANAGED_ENTRIES[side]
-    assert layout.unmanaged_entries(side, [marker]) == (marker,)
-    assert layout.undeclared_entries(side, [marker]) == ()
-
-    home = tmp_path / "profiles" / "default"
-    home.mkdir(parents=True)
-    (home / marker).write_text("{}", encoding="utf-8")
-    report = check_home(side, home)
-    assert (report.misplaced, report.undeclared) == ((), ())
-    assert marker in report.unmanaged
-
-    # 3. The reader still answers True from the profile root, and answers without raising on a
-    #    tree that has no marker at all — the boot path must not depend on the contract.
-    root = tmp_path
-    assert _root_is_migrated(root) is True
-    assert _root_is_migrated(tmp_path / "not-migrated") is False
-
-
 def _make_directory_link(link: Path, target: Path) -> str | None:
     """Make *link* a real link to the *target* directory. Returns None, or a skip reason.
 

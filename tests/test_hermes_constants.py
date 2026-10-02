@@ -12,7 +12,6 @@ from hermes_platform.host import runtime as host_runtime
 from hermes_constants import (
     agent_browser_runnable,
     get_default_hermes_root,
-    get_default_profile_home,
     get_hermes_dir,
     get_hermes_home,
     get_install_root_dir,
@@ -120,7 +119,6 @@ class TestGetInstallRootDir:
 
         assert get_install_root_dir() == install_root
         assert get_default_hermes_root() == data_root
-        assert get_default_profile_home() == profile
 
     def test_unset_install_dir_keeps_the_single_tree_layout(self, tmp_path, monkeypatch):
         """Without HERMES_INSTALL_DIR the install root IS the data root, so a

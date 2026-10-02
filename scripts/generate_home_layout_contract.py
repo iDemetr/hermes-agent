@@ -140,8 +140,10 @@ _PIN_REASONS: dict[tuple[str, str], str] = {
         "of a missed consume."
     ),
     (layout.DATA, "MIGRATED_TO_PROFILES_DEFAULT.md"): (
-        "Identity detection: `hermes_constants._root_is_migrated` reads it to decide a root "
-        "already went through the default-profile move."
+        "An artefact of the default-profile move, and that move is not on this branch, so "
+        "nothing here creates or reads it. Pinned so the reader that move brings finds it at "
+        "the root, and so a home already carrying it is recognised rather than reported as a "
+        "regression."
     ),
     (layout.DATA, "active_profile"): (
         "The sticky profile pointer, read at the **root** by `_warn_profile_fallback_once` "
@@ -153,6 +155,18 @@ _PIN_REASONS: dict[tuple[str, str], str] = {
         "(`hermes_cli.auth._global_auth_file_path`), held at the root by the pinned table "
         "rather than by the `shared` category, because the category's own rows are relocation "
         "rows and this name is the one its `auth.lock` is derived from."
+    ),
+    (layout.PROFILE, ".no-bundled-skills"): (
+        "A marker file whose **meaning is its location**. Written by `hermes_cli.profiles` "
+        "(`profile create --no-skills`) and `hermes_cli.skills_hub.set_bundled_skills_opt_out` "
+        "(`hermes skills opt-out`); read on every sync by `tools/skills_sync.py` and by "
+        "`hermes_cli.profiles.profile_skips_bundled`. It is pinned rather than relocated "
+        "because its readers resolve a bare `<home>/.no-bundled-skills` literal, and because "
+        "the failure of moving it is not an orphaned receipt: it is a profile that silently "
+        "regains the whole bundled skill set the operator opted out of. Its three lines of "
+        "prose are also why it is a file and never a category. It is **not** a "
+        "`DATA_ROOT_MARKERS`-style marker: those are declared-but-inert, and four call sites "
+        "read this one."
     ),
 }
 
@@ -190,12 +204,13 @@ _UNMANAGED_NOTES = {
         "the neighbourhood."
     ),
     ".migrated-from-root.json": (
-        "**Hermes's own file, deliberately outside this contract.** "
-        "`scripts/migrate_default_profile.py` writes it into the profile home after the "
-        "root→`profiles/default` move, and `hermes_constants._root_is_migrated` reads it from "
-        "there — directly, on the boot path, where a `KeyError` from a contract row would be a "
-        "machine that cannot start. No placement row, no category, and the validator reports it "
-        "as unmanaged rather than misplaced: the layout has nothing to say about where it goes."
+        "**Hermes's own file, deliberately outside this contract.** An artefact of the "
+        "default-profile move, which is not on this branch, so nothing here creates or reads "
+        "it. `scripts/migrate_default_profile.py` writes it into the profile home after the "
+        "root→`profiles/default` move, and the reader that move brings takes it from there — "
+        "directly, on the boot path, where a `KeyError` from a contract row would be a machine "
+        "that cannot start. No placement row, no category, and the validator reports it as "
+        "unmanaged rather than misplaced: the layout has nothing to say about where it goes."
     ),
 }
 
