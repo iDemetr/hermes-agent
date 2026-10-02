@@ -474,8 +474,15 @@ def require_parseable_user_config(*, ignore_user_config: bool = False) -> None:
 
 
 def get_env_path() -> Path:
-    """Get the .env file path (for API keys)."""
-    return get_hermes_home() / ".env"
+    """Get the .env file path (for API keys).
+
+    Delegates to ``hermes_constants.get_env_path``, which owns the candidate ladder: this name is
+    the seam ~30 callers and their tests bind, but it must not be a second spelling of the answer.
+    The late import keeps the constants module the single definition and stays a live patch seam.
+    """
+    from hermes_constants import get_env_path as resolve_env_path
+
+    return resolve_env_path()
 
 
 def get_project_root() -> Path:

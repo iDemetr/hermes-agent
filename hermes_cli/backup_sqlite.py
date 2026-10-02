@@ -18,6 +18,22 @@ from typing import Optional
 logger = logging.getLogger(__name__)
 
 
+# Deliberate duplication of hermes_state._STATE_DB_CANDIDATES: this file runs
+# under `python -I -S` from the desktop updater, so the resolver itself is not
+# importable here (stdlib only). Removing the duplication belongs to a future
+# where this file can import the resolver.
+_STATE_DB_CANDIDATES = ("state/state.db", "state.db")
+
+
+def _resolve_state_db(home: Path) -> Path:
+    """First existing candidate, defaulting to the root spelling (fresh homes keep it)."""
+    for rel in _STATE_DB_CANDIDATES[:-1]:
+        candidate = home / rel
+        if candidate.exists():
+            return candidate
+    return home / _STATE_DB_CANDIDATES[-1]
+
+
 class _SQLiteBackupTimeout(RuntimeError):
     """Raised when a SQLite snapshot remains busy past its deadline."""
 
@@ -82,7 +98,7 @@ def _safe_copy_db(src: Path, dst: Path, *, timeout_seconds: float = 10.0) -> boo
 
 def preflight_state_db(home: Path) -> dict:
     """Publish an emergency snapshot; do not prune recovery files on failure."""
-    source = home / "state.db"
+    source = _resolve_state_db(home)
     if not source.exists():
         return {"path": None, "message": "state.db not found (fresh install?)"}
     prefix = "state.db.pre-update-emergency-"

@@ -166,10 +166,10 @@ def step_state_db_guard() -> dict:
     surfaced loudly in the log instead of the user silently losing session
     search. Read-only, idempotent.
     """
-    from hermes_constants import get_hermes_home
     from hermes_cli.backup import verify_sqlite_integrity
+    from hermes_state import _default_db_path  # ladder follows state.db across the relocation
 
-    state_path = get_hermes_home() / "state.db"
+    state_path = _default_db_path()
     if not state_path.exists():
         return {"ok": True, "skipped": "no-state-db"}
     result = verify_sqlite_integrity(state_path, check_header=True, run_pragma=True)

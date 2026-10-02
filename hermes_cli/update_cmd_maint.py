@@ -119,11 +119,10 @@ def _print_fts_optimize_available_notice() -> None:
         return
 
     try:
-        from hermes_constants import get_hermes_home
-        from hermes_state import SessionDB
+        from hermes_state import SessionDB, _default_db_path
     except Exception:
         return
-    db_path = get_hermes_home() / "state.db"
+    db_path = _default_db_path()
     if not db_path.exists():
         return
     try:
@@ -456,7 +455,9 @@ def _verify_and_restore_one_state_db(home: Path, *, label: str) -> None:
     Never raises: a guard that crashes the update tail is worse than what it detects."""
     try:
         from hermes_cli.backup import _quick_snapshot_root, verify_sqlite_integrity
-        state_path = home / "state.db"
+        from hermes_cli.home_data_layout import contract_relpaths
+        from hermes_state import default_db_path_for
+        state_path = default_db_path_for(home)
         if not state_path.exists():
             return
         ok = verify_sqlite_integrity(state_path, check_header=True, run_pragma=True)
@@ -470,8 +471,11 @@ def _verify_and_restore_one_state_db(home: Path, *, label: str) -> None:
             print("  ⚠ No pre-update snapshot for this home")
             return
         for snap_dir in sorted((d for d in snap_root.iterdir() if d.is_dir()), reverse=True):
-            snap_state = snap_dir / "state.db"
-            if not snap_state.exists():
+            snap_state = next(
+                (snap_dir / rel for rel in contract_relpaths("state.db") if (snap_dir / rel).is_file()),
+                None,
+            )
+            if snap_state is None:
                 continue
             if not verify_sqlite_integrity(snap_state, check_header=True, run_pragma=True).get("valid"):
                 continue
@@ -663,7 +667,9 @@ def _verify_state_db_after_snapshot(snapshot_id: str) -> None:
     gateway, Windows filter driver) can corrupt it and we'd otherwise exit 0 silently."""
     from hermes_cli.backup import _quick_snapshot_root, verify_sqlite_integrity
     from hermes_cli.config import get_hermes_home
-    _src_path = get_hermes_home() / "state.db"
+    from hermes_cli.home_data_layout import contract_relpaths
+    from hermes_state import _default_db_path
+    _src_path = _default_db_path()
     if not _src_path.exists():
         return
     _integrity = verify_sqlite_integrity(
@@ -672,8 +678,12 @@ def _verify_state_db_after_snapshot(snapshot_id: str) -> None:
     if _integrity.get("valid"):
         return
     print(f"  ⚠ state.db integrity check FAILED after snapshot: {_integrity.get('message', 'unknown error')}")
-    _snap_state = _quick_snapshot_root(get_hermes_home()) / snapshot_id / "state.db"
-    if not _snap_state.exists():
+    _snap_dir = _quick_snapshot_root(get_hermes_home()) / snapshot_id
+    _snap_state = next(
+        (_snap_dir / rel for rel in contract_relpaths("state.db") if (_snap_dir / rel).is_file()),
+        None,
+    )
+    if _snap_state is None:
         print("  ⚠ Snapshot does not contain state.db (was skipped or too large).")
     elif verify_sqlite_integrity(_snap_state, check_header=True, run_pragma=True).get("valid"):
         print("  ✓ Snapshot copy is valid — continuing update.")

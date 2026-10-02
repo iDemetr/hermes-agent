@@ -324,6 +324,11 @@ PROFILE_ROOT_ENTRIES: dict[str, str] = {
     "channel_aliases.json": "state/channel_aliases.json",
     "gateway_state.json": "state/gateway_state.json",
     "gateway_voice_mode.json": "state/gateway_voice_mode.json",
+    # Unpinned from ``PROFILE_IDENTITY_FILES`` once every reader grew a new->legacy ladder;
+    # each row names the ladder that already reads it.
+    "state.db": "state/state.db",  # ``hermes_state._STATE_DB_CANDIDATES``
+    ".env": "state/.env",  # ``hermes_constants._ENV_FILE_CANDIDATES``
+    "auth.json": "state/auth.json",  # ``hermes_cli.auth._AUTH_STORE_CANDIDATES``
     # The gateway's own liveness and shutdown evidence, under ``state/`` where the code has
     # always written it. A survey of one populated profile home found 24 ``gateway*``
     # artifacts and only 6 declared as rows; these three were among the 18 the validator
@@ -618,14 +623,17 @@ _ROOT_ENTRIES: dict[str, dict[str, str]] = {
 # ``.gateway-launchd-unsupported`` in ``PROFILE_ROOT_ENTRIES``, which is
 # root-resident, macOS-only and 60-second-lived, and still relocates.
 PROFILE_IDENTITY_FILES: tuple[str, ...] = (
-    "config.yaml", ".env", "SOUL.md", "auth.json", "state.db",
+    "config.yaml", "SOUL.md",
     "profile.yaml",
+    # NOT here any more: ``state.db``, ``.env``, ``auth.json``. Unpinned once every reader
+    # was repointed to a new->legacy ladder (``hermes_state._STATE_DB_CANDIDATES``,
+    # ``hermes_constants._ENV_FILE_CANDIDATES``, ``hermes_cli.auth._AUTH_STORE_CANDIDATES``);
+    # the relocation rows in ``PROFILE_ROOT_ENTRIES`` below are the declaration now.
     # NOT here, and this is the correction rather than a deletion: ``HERMES.md`` and
     # ``IDENTITY.md`` sat in this table on the strength of a claim that was false, and a pinned
     # name is a promise about a reader. ``_PROFILE_IDENTITY_MARKERS`` -- the constant
     # ``named_profile_has_identity`` / ``named_profile_has_servable_identity`` actually decide a
-    # profile is live with -- is ``("config.yaml", ".env", "SOUL.md", "profile.yaml",
-    # "auth.json", "state.db")`` and contains NEITHER of them. Pinning a name nothing reads
+    # profile is live with -- is ``("config.yaml", "SOUL.md", "profile.yaml")`` and contains NEITHER of them. Pinning a name nothing reads
     # asserts a reader that does not exist, and this table's whole contract is that its members
     # are load-bearing; ``_PIN_REASONS`` in the contract generator duly printed
     # "Identity detection (``_PROFILE_IDENTITY_MARKERS``)" beside two names that constant does
@@ -882,7 +890,8 @@ _DERIVED_ENTRIES: dict[str, tuple[DerivedEntry, ...]] = {
     PROFILE: (
         # ADJACENT. SQLite resolves ``-wal``/``-shm``/``-journal`` against the
         # exact database path, so these must stay immediately beside
-        # ``state.db`` — which identity detection pins to the home root. These
+        # ``state.db`` wherever the base resolves, following the migration's
+        # ``adjacent_companions``. These
         # suffixes are spelled the way SQLite appends them to ``state.db``
         # (``state.db-wal``), not with the database's own extension repeated.
         DerivedEntry("state.db", "", "-wal", None),
@@ -890,8 +899,9 @@ _DERIVED_ENTRIES: dict[str, tuple[DerivedEntry, ...]] = {
         DerivedEntry("state.db", "", "-journal", None),
         # ADJACENT, and the only non-SQLite row on this side. ``auth.lock`` is
         # ``auth_path.with_suffix(".lock")``, so the name is a function of its base rather than
-        # an independent name, and its base is PINNED: ``auth.json`` is what identity detection
-        # reads, exactly like ``state.db``. Every argument the ``state.db`` sidecars get above
+        # an independent name, and it stays beside its base wherever the base resolves
+        # (``auth.json`` now relocates to ``state/``), following the migration's
+        # ``adjacent_companions``. Every argument the ``state.db`` sidecars get above
         # applies to it -- one derivation site (``hermes_cli.auth._auth_store_lock``) serving
         # the profile store, the global-root store and every write-through target, so a
         # "relocate it, but only for the profile" rule would give one lock NAME three
