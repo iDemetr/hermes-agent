@@ -304,9 +304,16 @@ def _discard_tree(path: Path, conflicts: list[str]) -> None:
     refusal is reported as a conflict rather than passed off as a merge: a
     half-removed duplicate is exactly the thing an operator needs to be told
     about, and the next run retries it once the lock is gone.
+
+    Link-aware, because the thing being discarded is a CATEGORY TREE and a
+    category may be a link to a shared one: a source that is a junction has to
+    have its entry removed, or the duplicate this pass is tidying away takes
+    the shared ``lsp``/``pets`` tree with it.
     """
+    from hermes_home_layout_remove import remove_tree_unless_link
+
     try:
-        shutil.rmtree(path)
+        remove_tree_unless_link(path)
     except OSError as exc:
         conflicts.append(f"{path} (in use: {exc.strerror or exc})")
 

@@ -21,6 +21,10 @@ from hermes_cli.home_data_layout import PM_RUNTIME_ROOT_DIRS
 # Authoritative home-layout tables (stdlib only, import-safe) — the per-profile skeleton
 # below is DERIVED from them so it cannot drift into a second source of truth.
 import hermes_home_layout
+# The link-aware removal every site here that deletes a profile home, a staging tree or a
+# category directory asks, so none of them can recurse into a shared ``lsp``/``pets`` junction
+# and delete the tree behind every profile at once.
+from hermes_home_layout_remove import remove_tree_unless_link
 from hermes_cli.home_data_layout import contract_relpaths
 from hermes_constants import (
     LOCAL_RUNTIME_ROOT_DIRS, PROFILE_ID_RE, clear_named_profile_deleted, get_hermes_home_path,
@@ -1348,7 +1352,10 @@ def create_profile(
     if profile_dir.exists() and not named_profile_has_identity(profile_dir):
         if named_profile_is_deleted(profile_dir):
             # Empty shell left by a post-delete mkdir: invisible to ``profile list``, safe to replace.
-            shutil.rmtree(profile_dir)
+            # "Safe" is exactly why it goes through the link-aware removal — the branch below
+            # fails closed precisely because a marker-less dir may hold user files, and a
+            # ``pets``/``lsp`` link is user data pointing at a tree this profile does not own.
+            remove_tree_unless_link(profile_dir)
         else:
             # A live marker-less dir is invisible to ``profile list`` but may still hold user
             # files (skills/, memories/, cron/jobs.json): fail closed and name it, never rmtree.
@@ -1383,7 +1390,7 @@ def create_profile(
         _finish_profile_layout(staging, no_skills=no_skills, clone_all=clone_all, description=description)
         os.rename(staging, profile_dir)
     except BaseException:
-        shutil.rmtree(staging, ignore_errors=True)
+        remove_tree_unless_link(staging, ignore_errors=True)
         raise
 
     # Inside a container under s6, register the gateway as a runtime s6 service so
@@ -1404,7 +1411,9 @@ def _clone_staging_dir(profile_dir: Path) -> Path:
     if staging.is_symlink() or staging.is_file():
         staging.unlink()
     elif staging.is_dir():
-        shutil.rmtree(staging, ignore_errors=True)
+        # Link-aware: a crashed ``--clone-all`` leaves a staging tree that may hold the
+        # junctions ``_copytree_keep_junctions`` re-created, and rmtree follows a Windows one.
+        remove_tree_unless_link(staging, ignore_errors=True)
     return staging
 
 
@@ -1695,15 +1704,19 @@ def _rmtree_make_writable(func, path, exc):
 def _rmtree_with_retry(profile_dir: Path, onexc_handler) -> None:
     """``shutil.rmtree`` with a short retry loop: a just-terminated process can leave in-flight
     writes (SQLite -wal/-shm checkpoints, sandbox temp files) landing after rmtree walked
-    past a directory — ENOTEMPTY on POSIX, transient PermissionError on Windows."""
+    past a directory — ENOTEMPTY on POSIX, transient PermissionError on Windows.
+
+    A profile home whose OWN entry is a link never gets here — see
+    :func:`hermes_home_layout_remove.remove_tree_unless_link`, which this delegates to so the
+    profile delete cannot be the one site that forgets the rule."""
     attempts = 3
     last_exc: OSError | None = None
     for attempt in range(attempts):
         try:
             try:
-                shutil.rmtree(profile_dir, onexc=onexc_handler)
+                remove_tree_unless_link(profile_dir, onexc=onexc_handler)
             except TypeError:  # ``onexc`` is 3.12+; 3.11 has ``onerror``
-                shutil.rmtree(profile_dir, onerror=onexc_handler)
+                remove_tree_unless_link(profile_dir, onerror=onexc_handler)
             return
         except OSError as e:
             last_exc = e
@@ -2278,7 +2291,7 @@ def import_profile(archive_path: str, name: Optional[str] = None) -> Path:
         for child in final_source.iterdir():
             if child.name in PM_RUNTIME_ROOT_DIRS:
                 if child.is_dir():
-                    shutil.rmtree(child)
+                    remove_tree_unless_link(child)
                 else:
                     child.unlink()
         drop_profile_role(final_source)

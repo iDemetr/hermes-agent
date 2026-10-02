@@ -800,6 +800,34 @@ _MARKERS: dict[str, tuple[str, ...]] = {
 }
 
 
+# Categories a profile home MAY hold as a LINK to one shared tree instead of a tree of its own,
+# and where that tree lives when it does. DECLARED, NOT MANAGED: nothing here creates a link,
+# repairs one, or resolves one, and no consumer may start doing so on the strength of this table.
+#
+# The reasoning, which is the operator's: these categories hold only DOWNLOADED ASSETS and no
+# per-profile configuration. Five profiles each downloading their own copy of the same language
+# servers, or their own copy of the same spritesheet, is five redundant downloads and five places
+# for a stale asset to hide -- so the operator points them at one tree per machine, at
+# ``<data root>/shared/<category>``, and Windows expresses that as a directory junction per
+# profile. It is a statement about where the BYTES are, not a second layout: a reader that opens
+# ``<home>/pets/<slug>/`` gets the same bytes either way, and the category stays a category.
+#
+# Why it is declared rather than created, which is the part a reader must not get wrong: writing a
+# link into somebody's home unasked is invasive -- it silently changes what a profile delete, a
+# data wipe and an uninstall touch -- and the operator has said more than once that this is not
+# theirs to manage. So the contract RECORDS the convention, which is what lets every other reader
+# (the validator, the migration, the removal guard) behave correctly around a link, and stops there.
+# A category named here is not required to be one. Do not add a writer: if a future feature wants
+# to create these links it needs the operator's decision, not this table's silence.
+SHARED_CATEGORY_LINKS: dict[str, str] = {
+    # The npm staging tree: node_modules plus the linked binaries in bin/, re-downloaded by a
+    # recipe, identical for every profile on the machine.
+    "lsp": "shared/lsp",
+    # The mascot store: one directory per slug, all of them the same downloads for everyone.
+    "pets": "shared/pets",
+}
+
+
 @dataclass(frozen=True)
 class DerivedEntry:
     """A name the filesystem derives from a declared entry, matched as

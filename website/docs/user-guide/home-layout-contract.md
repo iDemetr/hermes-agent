@@ -63,6 +63,21 @@ Every top-level directory a home can hold, and what may be deleted from it. The 
 | `runtimes` | Downloaded local runtimes (llama.cpp and friends). | Yes | Created on first write |
 | `models` | Downloaded model weights. | Yes | Created on first write |
 
+## Categories that may be a shared link
+
+A category directory **may** be a link to one shared tree instead of a tree of its own. This is a convention, and it is declared here rather than managed: nothing creates these links, nothing repairs them, and nothing resolves them. A category named below is not required to be one.
+
+The reasoning is that these categories hold only **downloaded assets** and no per-profile configuration, so five profiles each keeping their own copy means five redundant downloads of the same bytes. The convention location is `<data root>/shared/<category>` — on Windows a directory junction per profile.
+
+Two things follow, and both are load-bearing. A **reader** is unaffected: it opens `<home>/<category>/…` and gets the same bytes either way, so the category stays a category. A **deleter** is not: `shutil.rmtree` refuses a POSIX symlink but FOLLOWS a Windows junction, so any code that removes a profile home or a category directory must remove the link entry and never recurse into it — otherwise one profile's delete would take the shared tree for every profile at once. That is `hermes_home_layout_remove.remove_tree_unless_link`, and it is why declaring the convention here is safe to have.
+
+### Profile side
+
+| Category | Convention location | What it holds |
+| --- | --- | --- |
+| `lsp` | `<data root>/shared/lsp` | `profile` category — Regenerable npm staging tree for language servers: node_modules plus the linked binaries in bin/. |
+| `pets` | `<data root>/shared/pets` | `profile` category — Pet mascots: one directory per slug holding pet.json and its spritesheet, plus cached thumbnails. |
+
 ## Subcategories
 
 A category says which directory; a subcategory says which of the entries that land in it belong together, and what they are. They are declared as DATA because a grouping nobody wrote down is not a grouping — the one this page started with, `cache/models/`, existed only because five home-root rows happened to point into a directory nothing had declared, and the resulting split tracked arrival order rather than meaning: a prompt snapshot sat loose in `cache/` while a context-length table sat in `cache/models/`.
