@@ -20,6 +20,9 @@ from agent.file_safety import HOME_CREDENTIAL_DIRS
 from hermes_cli.archive_safe import archive_root_dirs, make_targz, normalize_archive_parts, safe_extract_targz
 from hermes_cli.home_data_layout import PM_RUNTIME_ROOT_DIRS
 from hermes_cli.profiles_remove import _rmtree_make_writable, _rmtree_with_retry, wait_profile_unowned
+# Authoritative home-layout tables (stdlib only, import-safe) — the per-profile skeleton
+# below is DERIVED from them so it cannot drift into a second source of truth.
+import hermes_home_layout
 from hermes_constants import (
     LOCAL_RUNTIME_ROOT_DIRS, PROFILE_ID_RE, clear_named_profile_deleted, mark_named_profile_deleted,
     named_profile_has_identity, named_profile_is_deleted, named_profile_is_live,
@@ -29,10 +32,22 @@ logger = logging.getLogger(__name__)
 
 _PROFILE_ID_RE = PROFILE_ID_RE  # legacy alias; hermes_constants.PROFILE_ID_RE is canonical
 
-# Directories bootstrapped inside every new profile. ``home`` is the back-compat/Docker
-# HOME for tool subprocesses (host subprocesses keep the real HOME so CLI credentials
-# stay visible; containers persist HOME state here). See hermes_constants.get_subprocess_home().
-_PROFILE_DIRS = ["memories", "sessions", "skills", "skins", "logs", "plans", "workspace", "cron", "home"]
+# Directories bootstrapped inside every new profile, derived from the home layout
+# contract so a fresh profile and a fresh data root can never disagree about which
+# categories exist. The two extras are NOT layout categories and are not taught to
+# users as such; they are names with a reader outside the layout's vocabulary:
+#   * ``home`` — the back-compat/Docker HOME for tool subprocesses (host subprocesses
+#     keep the real HOME so CLI credentials stay visible; containers persist HOME state
+#     here). See hermes_constants.get_subprocess_home().
+#   * ``workspace`` — the user project tree the google_meet plugin keeps its state under
+#     ($HERMES_HOME/workspace/meetings/; plugins/google_meet/node/registry.py::_default_path).
+# ``plans`` used to be here too and is GONE: nothing in the tree reads
+# $HERMES_HOME/plans. ``/plan`` writes to ``.hermes/plans/`` inside the ACTIVE WORKSPACE
+# (agent/plan_prompt.py), not the home, and the only other mentions are Docker/Nix
+# scaffolding and exclusion lists. It was an empty directory every new profile was taught
+# to have — exactly the kind of path the contract exists to stop inventing.
+_PROFILE_DIRS = hermes_home_layout.skeleton_dirs(hermes_home_layout.PROFILE) + (
+    "home", "workspace")
 
 # Files copied during --clone (if they exist in the source).
 _CLONE_CONFIG_FILES = ["config.yaml", ".env", "SOUL.md"]
