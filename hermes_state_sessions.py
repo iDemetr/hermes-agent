@@ -331,9 +331,11 @@ class SessionSessionsMixin:
     """Session rows: create/inherit, lifecycle flags, model_config, listing, deletion."""
 
     def _own_profile_name(self) -> Optional[str]:
-        """The profile owning THIS store, from ``db_path`` alone (``<root>/state.db`` → default,
-        ``<root>/profiles/<name>/state.db`` → name): a gateway serving a NON-launch profile opens that
-        profile's store. None outside the profile tree — NULL beats a fabricated owner."""
+        """The profile owning THIS store, from ``db_path`` alone
+        (``<root>/profiles/default/state.db`` → default, ``<root>/profiles/<name>/state.db``
+        → name; a pre-move ``<root>/state.db`` still reads as default): a gateway serving a
+        NON-launch profile opens that profile's store. None outside the profile tree — NULL
+        beats a fabricated owner."""
         try:
             from hermes_constants import get_default_hermes_root
             root = get_default_hermes_root().resolve()
