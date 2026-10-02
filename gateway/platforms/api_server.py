@@ -1879,6 +1879,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
     def _open_and_cache_session_db(self, home) -> Optional[Any]:
         """Cached SessionDB for ``home`` (shared by both ``_ensure_session_db*``). Never writes
         ``self._session_db`` (explicit override only), so no profile pins later requests."""
+        from hermes_state import default_db_path_for
         from hermes_state_registry import acquire
         key = str(home)
         with self._session_db_cache_lock:
@@ -1886,7 +1887,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
                 return None
             db = self._cached_session_db_locked(key)
             if db is None:
-                db = acquire(home / "state.db")
+                db = acquire(default_db_path_for(home))
                 self._session_dbs[key] = db
             return db
 

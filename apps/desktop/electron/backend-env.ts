@@ -128,6 +128,18 @@ function readTextOrEmpty(fsModule, file) {
 }
 
 /**
+ * Launch-profile dotenv files whose key NAMES the parent env must not hand a child for another
+ * profile, as home-relative paths in resolution order: the relocated `state/.env` spelling first,
+ * then the root `.env` a home the relocation pass has not run still uses, then the root-only
+ * `.op.env`. Order carries no precedence — the key names are UNIONED across every rung, because
+ * the hazard is a key that no longer appears in any of these files being left in the inherited
+ * env: that name then reaches a child that has no dotenv of its own to overwrite it, and the
+ * child talks to the launch profile's platform. A rung that drops out silently is what turns a
+ * moved `.env` into a cross-profile credential leak.
+ */
+const LAUNCH_PROFILE_DOTENV_FILES = ['state/.env', '.env', '.op.env']
+
+/**
  * Parent env for a local `hermes serve` child of `profile` (#68367).
  *
  * `hermes desktop` loads its launch profile's `.env`/`.op.env` into os.environ
@@ -168,7 +180,7 @@ function profileBackendParentEnv({
   }
 
   const launchOwned = new Set(
-    ['.env', '.op.env']
+    LAUNCH_PROFILE_DOTENV_FILES
       .flatMap(file => dotenvKeyNames(readTextOrEmpty(fsModule, pathModule.join(launchHome, file))))
       .filter(key => !PROCESS_ENV_NAMES.has(key.toUpperCase()))
       .map(fold)

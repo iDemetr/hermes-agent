@@ -167,9 +167,10 @@ def test_a_sidecar_derived_name_is_never_declared_relocatable():
     """A hyphen-appended companion is a SQLite sidecar, and a sidecar cannot move.
 
     SQLite opens ``-wal``/``-shm``/``-journal`` by appending to the EXACT database
-    path, so such a name belongs beside its base forever. ``state.db`` is frozen
-    at the home root by identity detection, which is what freezes its companions
-    with it: relocating one into ``state/`` is not a tidy-up, it is a corrupted
+    path, so such a name belongs beside its base wherever the base resolves. ``state.db``
+    relocates to ``state/`` and its companions travel with it (the migration's
+    ``adjacent_companions`` moves base and sidecars as one unit): separating one into
+    ``state/`` while the database is elsewhere is not a tidy-up, it is a corrupted
     database.
 
     The rule keys on the hyphen, not on the base, because a derived name Hermes
@@ -189,17 +190,25 @@ def test_a_sidecar_derived_name_is_never_declared_relocatable():
 def test_a_derived_name_of_a_relocated_base_is_adjacent_because_it_must_follow_it():
     """The two dispositions partition by what the contract does to the base.
 
-    A base the contract MOVES (``kanban.db`` -> ``kanban/kanban.db``) cannot have a
-    relocatable companion: ``kanban_db_connect`` names each lock from the database
-    path, so the moment the database is moved the lock has to move with it or the
-    guard silently protects a file nobody opens.
+    A base the contract MOVES (``kanban.db`` -> ``kanban/kanban.db``, ``state.db`` ->
+    ``state/state.db``) cannot have a companion that lands ANYWHERE ELSE:
+    ``kanban_db_connect`` names each lock from the database path, and SQLite resolves each
+    sidecar against the exact database path, so the moment the database moves the companion
+    has to move with it or the guard silently protects a file nobody opens.
 
-    A base the contract PINS (``state.db``, ``config.yaml`` — identity files) is
-    different, and its companions may be filed elsewhere: the database is not going
-    anywhere, so ``state.db.<kind>.lock`` can be relocated into ``state/`` without
-    ever separating a lock from its one and only database. The rule is therefore not
-    "no lock is relocatable" — that would condemn a deliberate row — but "a lock whose
-    base the contract relocates is never itself relocatable".
+    A base the contract PINS (``config.yaml`` — an identity file) is different, and its
+    companions may be filed elsewhere: the base is not going anywhere, so
+    ``config.yaml.bak-<stamp>`` can be relocated into ``backups/`` without ever separating
+    a companion from its one and only base. The rule is therefore not "no lock is
+    relocatable" — that would condemn deliberate rows — but a three-way partition over a
+    relocated base's companions: ADJACENT (travelling with it by construction),
+    relocatable into the SAME category the base goes to (``state.db.<kind>.lock`` ->
+    ``state/``, beside the relocated database; those locks guard work rather than the
+    database image, which is why they may move at all), or a ``.bak`` snapshot copy
+    (inert bytes restored through the writer's ``{original: backup}`` mapping, never
+    resolved from the live base path — the same dispensation the sidecar test below
+    grants them). A relocatable lock or sidecar landing anywhere else is the separation
+    this test exists to catch.
     """
     relocated_companions = []
     for side in _SIDES:
@@ -212,11 +221,15 @@ def test_a_derived_name_of_a_relocated_base_is_adjacent_because_it_must_follow_i
             target = layout.root_entries(side).get(entry.base)
             if target is not None and target != entry.base:
                 relocated_companions.append((side, entry))
-                assert entry.category is None, (
+                if entry.category is None:
+                    continue  # ADJACENT: the migration moves it as one unit with its base
+                if entry.category == target.split("/", 1)[0]:
+                    continue  # Co-located: lands beside the base it belongs to
+                assert entry.suffix == ".bak", (
                     f"{side} companion {entry.base}{entry.prefix}*{entry.suffix} of "
                     f"{entry.base!r} is declared relocatable into {entry.category!r}, "
                     f"but the contract moves {entry.base!r} to {target!r} and the two "
-                    f"must not be separated"
+                    f"must not be separated: only an inert snapshot copy may land elsewhere"
                 )
     assert relocated_companions, (
         "no side declares a companion of a relocated base, so the ADJACENT disposition "

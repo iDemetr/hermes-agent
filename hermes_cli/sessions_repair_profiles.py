@@ -55,7 +55,8 @@ class Store:
 
     @property
     def db_path(self) -> Path:
-        return self.home / "state.db"
+        from hermes_state import default_db_path_for  # ladder follows state.db across the relocation
+        return default_db_path_for(self.home)
 
 
 @dataclass

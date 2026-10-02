@@ -51,7 +51,8 @@ def _get_sessions_dir() -> Path:
 
 def _read_state_db_mtime() -> float:
     try:
-        return (_hermes_home() / "state.db").stat().st_mtime
+        from hermes_state import _default_db_path
+        return _default_db_path().stat().st_mtime
     except OSError:  # missing file included
         return 0.0
 

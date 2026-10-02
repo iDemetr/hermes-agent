@@ -1055,10 +1055,12 @@ def _state_db_path() -> Path:
     if _profile_override and _profile_override not in {"default", "custom"}:
         try:
             from hermes_cli.profiles import get_profile_dir
-            return get_profile_dir(_profile_override) / "state.db"
+            from hermes_state import default_db_path_for
+            return default_db_path_for(get_profile_dir(_profile_override))
         except Exception:
             pass
-    return get_hermes_home() / "state.db"
+    from hermes_state import _default_db_path
+    return _default_db_path()
 
 
 def _seen_gateway_accounts(db_path: Path) -> list[dict]:

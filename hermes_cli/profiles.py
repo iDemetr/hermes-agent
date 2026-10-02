@@ -110,8 +110,19 @@ _CLONE_ALL_DEFAULT_EXCLUDE_ROOT: frozenset[str] =  frozenset({
 # ``cron`` is scheduled work bound to the source profile and its origin channel: a clone
 # that inherits jobs.json runs every job twice (two gateways, same job ids, double spend,
 # duplicate deliveries) the moment its gateway starts. The empty dir is recreated below.
+# ``state.db``'s sidecars are ADJACENT rather than relocatable on their own — SQLite resolves
+# them against the exact database path — so they are derived from the BASE's spellings instead
+# of the contract's, for the same reason the sibling exclude set derives them. Here the cost of
+# getting it wrong is not archive size but SCOPING: a clone that inherits the source's session
+# store has two profiles reading one history, so the entry that fails to match is the one this
+# whole set exists to keep out.
 _CLONE_ALL_HISTORY_EXCLUDE_ROOT: frozenset[str] = frozenset({
-    "state.db", "state.db-wal", "state.db-shm", "sessions", "backups", "state-snapshots", "checkpoints",
+    *(
+        name
+        for base in contract_relpaths("state.db")
+        for name in (base, f"{base}-shm", f"{base}-wal", f"{base}-journal")
+    ),
+    "sessions", "backups", "state-snapshots", "checkpoints",
     "cron",
 })
 
@@ -156,7 +167,14 @@ def _non_exportable_entries(directory: str, contents: list) -> set:
 
 def _clone_all_copytree_ignore(source_dir: Path):
     """copytree ignore for --clone-all: history artifacts for any source, infrastructure
-    only when the source is the default profile (see the two exclude sets above)."""
+    only when the source is the default profile (see the two exclude sets above).
+
+    Both sets are matched on the home-RELATIVE path, not on the bare entry name, because a
+    relocation takes an entry off the root: ``state/state.db`` is a spelling the root's
+    ``set(names)`` cannot see, and an entry no matcher can reach is the dangerous direction
+    here — it stops excluding the day the move lands. A separator-free entry still matches
+    only at the root, so every spelling these sets hold today behaves exactly as it did.
+    """
     source_resolved = source_dir.resolve()
     root_exclude = set(_CLONE_ALL_HISTORY_EXCLUDE_ROOT)
     if source_resolved == _get_default_hermes_home().resolve():
@@ -164,14 +182,16 @@ def _clone_all_copytree_ignore(source_dir: Path):
 
     def _ignore(directory: str, names: List[str]) -> set:
         try:
-            at_root = Path(directory).resolve() == source_resolved
+            rel_dir = Path(directory).resolve().relative_to(source_resolved).as_posix()
         except (OSError, ValueError):
-            # resolve() can fail on odd FS layouts (broken symlinks, missing parents).
+            # resolve() can fail on odd FS layouts (broken symlinks, missing parents), and a
+            # directory outside the source has no home-relative spelling to be matched by.
             # Fail open — better to over-copy than silently drop user data.
-            at_root = False
+            rel_dir = None
         ignored = _non_exportable_entries(directory, names)
-        if at_root:
-            ignored.update(root_exclude & set(names))
+        if rel_dir is not None:
+            prefix = "" if rel_dir == "." else f"{rel_dir}/"
+            ignored.update(name for name in names if prefix + name in root_exclude)
         return ignored
 
     return _ignore
@@ -196,17 +216,30 @@ _DEFAULT_EXPORT_EXCLUDE_ROOT = DEFAULT_EXPORT_EXCLUDE_ROOT = frozenset({
     ".hermes-runtime",      # managed runtime tree (install artifact)
     "node",                 # legacy pre-split managed Node tree
     # Databases & runtime state
-    "state.db", "state.db-shm", "state.db-wal",
+    # ``state.db``'s sidecars are ADJACENT rather than relocatable on their own — SQLite
+    # resolves them against the exact database path — so they are derived from the BASE's
+    # spellings instead of the contract's: a sidecar that stayed behind at the root while its
+    # database moved into ``state/`` would ship a stale WAL beside nothing. An exclude list is
+    # the one list that must name BOTH stages, since a stale entry fails by INCLUDING data.
+    *(
+        name
+        for base in contract_relpaths("state.db")
+        for name in (base, f"{base}-shm", f"{base}-wal", f"{base}-journal")
+    ),
     "hermes_state.db",
     *(
         name
         for base in contract_relpaths("response_store.db")
-        for name in (base, f"{base}-shm", f"{base}-wal")
+        for name in (base, f"{base}-shm", f"{base}-wal", f"{base}-journal")
     ),
     *contract_relpaths("gateway.pid"), *contract_relpaths("gateway_state.json"),
     *contract_relpaths("processes.json"),
-    "auth.json",            # API keys, OAuth tokens, credential pools
-    ".env",                 # API keys (dotenv)
+    # Both are PINNED identity files, so ``_contract`` yields each one's own name today and
+    # this row spells what it always spelled. It is here anyway because the failure direction
+    # makes a missing row the dangerous one: an exclude list that stops naming a credential
+    # store starts EXPORTING it, where a stale entry in a snapshot list merely skips a file.
+    *contract_relpaths("auth.json"),   # API keys, OAuth tokens, credential pools
+    *contract_relpaths(".env"),        # API keys (dotenv)
     # ``auth.lock`` is ADJACENT to the PINNED ``auth.json`` (hermes_home_layout's derived table),
     # so it has no relocated spelling and the root name is the only one to exclude.
     "auth.lock", "active_profile", *contract_relpaths(".update_check"), "source-checks",

@@ -450,7 +450,7 @@ def strip_launch_profile_env(env: dict, target_home: "str | Path | None" = None)
     gateway-wide multiplex flag on": the Desktop/dashboard backend serves ``?profile=B`` by
     installing a HERMES_HOME override without that flag."""
     from agent.secret_scope import _is_global_env, load_env_file
-    from hermes_constants import get_hermes_home_override, get_routing_process_hermes_home
+    from hermes_constants import default_env_path_for, get_hermes_home_override, get_routing_process_hermes_home
     target = target_home or get_hermes_home_override()
     if not target or not _is_routed_home(target):
         return env
@@ -462,7 +462,7 @@ def strip_launch_profile_env(env: dict, target_home: "str | Path | None" = None)
     # recognized as a global name and left alone.
     residue_names = {
         key.upper() for key in
-        set(load_env_file(launch_home / ".env")) | set(TERMINAL_CONFIG_ENV_MAP.values())
+        set(load_env_file(default_env_path_for(launch_home))) | set(TERMINAL_CONFIG_ENV_MAP.values())
         if not _is_global_env(key.upper()) or key.upper().startswith("TERMINAL_")}
     for key in [k for k in env if k.upper() in residue_names]:
         del env[key]

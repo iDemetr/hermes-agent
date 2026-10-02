@@ -7,11 +7,13 @@ import types
 from plugins.memory.mem0._setup import (
     parse_flags,
     build_oss_config,
+    _finish_oss,
     _write_env,
     _prompt_api_key,
     post_setup,
     _check_qdrant_path,
 )
+from hermes_constants import get_hermes_home_path
 
 
 def _inject_fake_hermes_cli(monkeypatch):
@@ -187,7 +189,7 @@ class TestPostSetup:
         assert config["memory"]["provider"] == "mem0"
         env_content = (tmp_path / ".env").read_text()
         assert "MEM0_API_KEY=sk-test" in env_content
-        mem0_json = json.loads((tmp_path / "mem0.json").read_text())
+        mem0_json = json.loads(get_hermes_home_path("mem0.json", category="state", home=tmp_path).read_text())
         assert mem0_json["mode"] == "platform"
 
 
@@ -204,11 +206,71 @@ class TestPostSetup:
         assert config["memory"]["provider"] == "mem0"
         env_content = (tmp_path / ".env").read_text()
         assert "MEM0_API_KEY=admin-key" in env_content
-        mem0_json = json.loads((tmp_path / "mem0.json").read_text())
+        mem0_json = json.loads(get_hermes_home_path("mem0.json", category="state", home=tmp_path).read_text())
         assert mem0_json["host"] == "http://localhost:8888"  # trailing slash stripped
         assert mem0_json["user_id"] == "hermes-user"
 
 
+
+
+class TestMigratedHomeEnvLadder:
+
+
+    def _migrated_home(self, tmp_path):
+        """Home migrated to state/: populated state .env, no root spelling.
+
+        state/memory/ is pre-created because a migrated home has it (the
+        migration places mem0.json there); mem0.json's own parent-dir
+        handling is out of scope for this ladder test.
+        """
+        state_env = tmp_path / "state" / ".env"
+        state_env.parent.mkdir(parents=True)
+        state_env.write_text("EXISTING=1\n")
+        (tmp_path / "state" / "memory").mkdir(parents=True, exist_ok=True)
+        return state_env
+
+    def _read_back(self, home):
+        from agent.secret_scope import load_env_file
+        from hermes_constants import default_env_path_for
+        return load_env_file(default_env_path_for(str(home)))
+
+    def test_platform_setup_writes_state_env_on_migrated_home(self, tmp_path, monkeypatch):
+        """_persist_provider_config must write where _prompt_api_key reads (state/.env)."""
+        import plugins.memory.mem0 as mem0_pkg
+
+        state_env = self._migrated_home(tmp_path)
+
+        class _NoopProvider:
+            def save_config(self, values, hermes_home):
+                pass  # mem0.json persistence is out of scope for this ladder test
+
+        monkeypatch.setattr(mem0_pkg, "Mem0MemoryProvider", _NoopProvider)
+        monkeypatch.setattr("sys.argv", ["hermes", "--mode", "platform", "--api-key", "sk-migrated"])
+        monkeypatch.setattr("plugins.memory.mem0._setup.get_hermes_home", lambda: tmp_path)
+        _inject_fake_hermes_cli(monkeypatch)
+        config = {"memory": {}}
+        post_setup(str(tmp_path), config)
+        content = state_env.read_text()
+        assert "MEM0_API_KEY=sk-migrated" in content
+        assert "EXISTING=1" in content
+        assert not (tmp_path / ".env").exists()
+        assert self._read_back(tmp_path).get("MEM0_API_KEY") == "sk-migrated"
+
+    def test_finish_oss_writes_state_env_on_migrated_home(self, tmp_path, monkeypatch):
+        """_finish_oss must write where the secret scope reads (state/.env)."""
+        state_env = self._migrated_home(tmp_path)
+        _inject_fake_hermes_cli(monkeypatch)
+        oss_config = {
+            "llm": {"provider": "openai", "config": {"model": "gpt-4o"}},
+            "embedder": {"provider": "openai", "config": {"model": "text-embedding-3-small"}},
+            "vector_store": {"provider": "qdrant", "config": {"path": str(tmp_path / "qdrant")}},
+        }
+        _finish_oss(str(tmp_path), {"memory": {}}, oss_config, {"OPENAI_API_KEY": "sk-oss"}, "u", "a")
+        content = state_env.read_text()
+        assert "OPENAI_API_KEY=sk-oss" in content
+        assert "EXISTING=1" in content
+        assert not (tmp_path / ".env").exists()
+        assert self._read_back(tmp_path).get("OPENAI_API_KEY") == "sk-oss"
 
 
 class TestConnectivityChecks:

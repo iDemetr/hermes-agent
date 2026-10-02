@@ -148,6 +148,7 @@ class Mem0MemoryProvider(MemoryProvider):
 
     def save_config(self, values, hermes_home):
         """Merge-write config to $HERMES_HOME/state/memory/mem0.json."""
+        from hermes_constants import get_hermes_home_path
         config_path = get_hermes_home_path("mem0.json", category="state", home=Path(hermes_home))
         atomic_json_write(config_path, {**read_json_or_empty(config_path), **values}, mode=0o600)
 

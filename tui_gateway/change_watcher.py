@@ -75,6 +75,22 @@ def _projects_db_paths(home: Path) -> tuple[Path, Path]:
     return db, db.with_name("projects.db-wal")
 
 
+def _state_db_paths(home: Path) -> tuple[Path, Path]:
+    """``state.db`` and its ``-wal`` under *home*, both derived from ONE ladder answer.
+
+    The live store is ``state/state.db`` once the migration has moved it, the root
+    spelling until then (root for a fresh home): ``default_db_path_for`` picks
+    whichever exists, so the watcher follows the same store the readers open.
+    The sidecar is ADJACENT -- SQLite resolves ``-wal`` against the exact database
+    path -- so it is taken from the database's own name rather than resolved a
+    second time, exactly like :func:`_projects_db_paths`.
+    """
+    from hermes_state import default_db_path_for
+
+    db = default_db_path_for(home)
+    return db, db.with_name(db.name + "-wal")
+
+
 def _newest_mtime_ns(paths) -> int | None:
     """Max ``st_mtime_ns`` across ``paths`` (unstat-able ignored); None when none stat'ed."""
     return max((m for m in map(_watcher_mtime_ns, paths) if m is not None), default=None)
@@ -151,9 +167,9 @@ def _sessions_sig():
     several profiles owns one store per profile, so every served sibling home is
     """
     return _newest_mtime_ns(
-        root / name
+        path
         for root in (_watcher_home(), *_served_profile_homes)
-        for name in ("state.db", "state.db-wal"))
+        for path in _state_db_paths(root))
 
 
 def _projects_sig():

@@ -96,19 +96,7 @@ _PIN_REASONS: dict[tuple[str, str], str] = {
         "Identity detection. `hermes_constants._HERMES_HOME_MARKERS` reads it to decide a "
         "directory is a Hermes home at all, so moving it makes the home an ordinary folder."
     ),
-    (layout.PROFILE, ".env"): (
-        "Identity detection (`_HERMES_HOME_MARKERS`), and the directory becomes unlistable "
-        "and unservable with `-p` without it."
-    ),
     (layout.PROFILE, "SOUL.md"): "Identity detection (`_PROFILE_IDENTITY_MARKERS`).",
-    (layout.PROFILE, "auth.json"): (
-        "Identity detection (`_PROFILE_IDENTITY_MARKERS`), and it is the credential store "
-        "`hermes_cli.auth._auth_store_lock` derives its `auth.lock` beside."
-    ),
-    (layout.PROFILE, "state.db"): (
-        "Identity detection (`_HERMES_HOME_MARKERS`), and SQLite resolves `-wal`/`-shm` "
-        "against this exact path, so its sidecars are pinned with it."
-    ),
     (layout.PROFILE, "profile.yaml"): "Identity detection (`_PROFILE_IDENTITY_MARKERS`).",
     (layout.PROFILE, ".hermes-update-in-progress"): (
         "Read at the home root by four owners that are **not Python** and none of which "

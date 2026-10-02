@@ -790,7 +790,13 @@ _ROOT_CREDENTIAL_PATHS = (
     # Whole conversation history (every secret ever pasted into a chat) and the copied browser
     # cookie/login store; sessions/ is the legacy transcript dir. SQLite sidecars are listed
     # too: WAL mode touches state.db-wal on every write, so recency trust alone would leak them.
-    "sessions", "browser-profile", *_sqlite_files("state.db"), *_sqlite_files("kanban.db"))
+    "sessions", "browser-profile", *_sqlite_files("state.db"), *_sqlite_files("kanban.db"),
+    # Forward-looking: the ``state/`` spelling of three PINNED identity files, declared before the
+    # relocation that moves them. Derived spellings cannot be used yet — the contract places none
+    # of them under ``state/``, so the resolver refuses them — and a denylist that only knows the
+    # root spelling would silently stop blocking the session store once they land.
+    os.path.join("state", ".env"), os.path.join("state", "auth.json"),
+    *_sqlite_files(os.path.join("state", "state.db")))
 
 
 def _profile_cache_roots() -> List[Path]:
