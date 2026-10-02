@@ -16,7 +16,7 @@ from urllib.parse import quote
 import urllib.error
 import urllib.request
 
-from hermes_constants import get_hermes_home
+from hermes_constants import get_hermes_cache_path, get_hermes_home
 from hermes_cli.source_releases import OFFICIAL_REPOSITORY, _GITHUB_ORIGIN, resolve_source_target
 
 logger = logging.getLogger(__name__)
@@ -378,7 +378,10 @@ def check_for_updates(*, install_root: Path | None = None, home: Path | None = N
         result["branch"] = selected_branch
     identity = {"root": str(root), "home": str(home), "head": co.head, "origin": co.origin, "branch": selected_branch,
                 "channel": channel, "embedded": embedded, "branchOverride": branch is not None, "channelProtocol": 1}
-    cache_file = Path(cache_path) if cache_path is not None else home / "source-checks" / f"{install_id(root)}.json"
+    cache_file = (
+        Path(cache_path) if cache_path is not None
+        else get_hermes_cache_path("source-checks", home=home) / f"{install_id(root)}.json"
+    )
     now = time.time()
     cached = None if force else _cached_status(cache_file, identity, now)
     if cached is not None:

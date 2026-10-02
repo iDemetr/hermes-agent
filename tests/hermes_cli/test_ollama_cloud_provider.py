@@ -178,10 +178,12 @@ class TestOllamaCloudMergedDiscovery:
         import json
         import time
         from hermes_cli.models import fetch_ollama_cloud_models
+        from hermes_cli.models_local import _ollama_cloud_cache_path
 
         monkeypatch.setenv("HERMES_HOME", str(tmp_path))
         monkeypatch.setenv("OLLAMA_API_KEY", "test-key")
-        cache = tmp_path / "ollama_cloud_models_cache.json"
+        cache = _ollama_cloud_cache_path()
+        cache.parent.mkdir(parents=True, exist_ok=True)
         cache.write_text(json.dumps({"models": ["live-only", "shared"], "cached_at": time.time() - 7200}))
         before = (cache.read_text(), cache.stat().st_mtime_ns)
 
