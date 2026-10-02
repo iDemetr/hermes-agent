@@ -23,9 +23,11 @@ from hermes_cli.profiles_remove import _rmtree_make_writable, _rmtree_with_retry
 # Authoritative home-layout tables (stdlib only, import-safe) — the per-profile skeleton
 # below is DERIVED from them so it cannot drift into a second source of truth.
 import hermes_home_layout
+from hermes_cli.home_data_layout import contract_relpaths
 from hermes_constants import (
-    LOCAL_RUNTIME_ROOT_DIRS, PROFILE_ID_RE, clear_named_profile_deleted, mark_named_profile_deleted,
-    named_profile_has_identity, named_profile_is_deleted, named_profile_is_live,
+    LOCAL_RUNTIME_ROOT_DIRS, PROFILE_ID_RE, clear_named_profile_deleted, get_hermes_home_path,
+    mark_named_profile_deleted, named_profile_has_identity, named_profile_is_deleted,
+    named_profile_is_live,
 )
 
 logger = logging.getLogger(__name__)
@@ -57,17 +59,22 @@ _CLONE_SUBDIR_FILES = ["memories/MEMORY.md", "memories/USER.md"]
 
 # Runtime files stripped after --clone-all. A post-copy step rather than an ignore filter
 # because they are created dynamically and may be absent at copy time.
+# ``_contract`` is the relocation-aware spelling of a name: a contract destination AND the
+# pre-relocation root path. A clone source can be at either stage, and a strip that carried only
+# the new path would leave the source's live PID file sitting on the clone.
+_contract = contract_relpaths
 _CLONE_ALL_STRIP: list[str] = [
-    "gateway.pid", "gateway_state.json", "processes.json",
+    *_contract("gateway.pid"), *_contract("gateway_state.json"), *_contract("processes.json"),
     # Bot Desktop runtime identity: pid + create_time of the SOURCE's launcher, its DISPLAY/XAUTHORITY and
     # lease. Copied verbatim, `screen stop` on the clone would kill the source's X server. Browser user data
     # stays, but Chromium's process markers must not let the clone attach to the source's live browser.
-    "bot-desktop/launcher.pid", "bot-desktop/env", "bot-desktop/rfb.sock",
-    "bot-desktop/lease.json", "bot-desktop/lease.lock",
-    "bot-desktop/browser-profile/DevToolsActivePort",
-    "bot-desktop/browser-profile/SingletonLock",
-    "bot-desktop/browser-profile/SingletonCookie",
-    "bot-desktop/browser-profile/SingletonSocket",
+    *(
+        f"{prefix}/{name}"
+        for prefix in _contract("bot-desktop")
+        for name in ("launcher.pid", "env", "rfb.sock", "lease.json", "lease.lock",
+                     "browser-profile/DevToolsActivePort", "browser-profile/SingletonLock",
+                     "browser-profile/SingletonCookie", "browser-profile/SingletonSocket")
+    ),
 ]
 
 # Infrastructure excluded from --clone-all ONLY when the source is the default profile
@@ -247,17 +254,24 @@ _DEFAULT_EXPORT_EXCLUDE_ROOT = DEFAULT_EXPORT_EXCLUDE_ROOT = frozenset({
     # Databases & runtime state
     "state.db", "state.db-shm", "state.db-wal",
     "hermes_state.db",
-    "response_store.db", "response_store.db-shm", "response_store.db-wal",
-    "gateway.pid", "gateway_state.json", "processes.json",
+    *(
+        name
+        for base in contract_relpaths("response_store.db")
+        for name in (base, f"{base}-shm", f"{base}-wal")
+    ),
+    *contract_relpaths("gateway.pid"), *contract_relpaths("gateway_state.json"),
+    *contract_relpaths("processes.json"),
     "auth.json",            # API keys, OAuth tokens, credential pools
     ".env",                 # API keys (dotenv)
-    "auth.lock", "active_profile", ".update_check", "source-checks",
+    # ``auth.lock`` is ADJACENT to the PINNED ``auth.json`` (hermes_home_layout's derived table),
+    # so it has no relocated spelling and the root name is the only one to exclude.
+    "auth.lock", "active_profile", *contract_relpaths(".update_check"), "source-checks",
     "errors.log",
-    ".hermes_history",
+    *contract_relpaths(".hermes_history"),
     # Caches (regenerated on use)
     "image_cache", "audio_cache", "document_cache",
     "browser_screenshots", "checkpoints",
-    "sandboxes",
+    *contract_relpaths("sandboxes"),
     "logs",                 # gateway logs
 }) | PM_RUNTIME_ROOT_DIRS
 
@@ -1978,7 +1992,7 @@ def _cleanup_gateway_service(name: str, profile_dir: Path) -> bool:
 
 def _stop_gateway_process(profile_dir: Path) -> None:
     """Stop a running gateway process via its PID file."""
-    pid_file = profile_dir / "gateway.pid"
+    pid_file = get_hermes_home_path("gateway.pid", category="runtime", home=profile_dir)
     if not pid_file.exists():
         return
     try:

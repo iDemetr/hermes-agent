@@ -67,12 +67,12 @@ Every top-level directory a home can hold, and what may be deleted from it. The 
 ## Pinned identity files
 
 :::warning Never move one of these
-These files are what identity detection reads to answer "is this a Hermes home" and "is this a live profile". Move one and the directory starts looking like an arbitrary folder: the profile drops out of `hermes profile list` and stops being resolvable with `-p`. Nothing indexes a home, so there is no index to rebuild — the files themselves are the answer.
+These files are what identity detection reads to answer "is this a Hermes home" and "is this a live profile". Move one and the directory starts looking like an arbitrary folder: the profile drops out of `hermes profile list` and stops being resolvable with `-p`. Nothing indexes a home, so there is no index to rebuild — the files themselves are the answer. A name is listed here for the same reason when an owner OUTSIDE Python reads it at the home root: only every one of those owners, changed together, can move it — which is why `.hermes-update-in-progress` is pinned rather than relocated.
 :::
 
 ### Profile side
 
-Each of these is what identity detection reads on this side: `hermes_constants._PROFILE_IDENTITY_MARKERS` and `_HERMES_HOME_MARKERS`.
+Each of these is read at this side's home root: `hermes_constants._PROFILE_IDENTITY_MARKERS` and `_HERMES_HOME_MARKERS` for identity, and the Electron desktop, the Tauri updater and `scripts/desktop-update` for `.hermes-update-in-progress`.
 
 | Pinned at the home root |
 | --- |
@@ -84,15 +84,18 @@ Each of these is what identity detection reads on this side: `hermes_constants._
 | `profile.yaml` |
 | `HERMES.md` |
 | `IDENTITY.md` |
+| `.hermes-update-in-progress` |
+| `.hermes-update-in-progress.mutex` |
 
 ### Data side
 
-Each of these is what identity detection reads on this side: `hermes_constants._root_is_migrated` and `hermes_cli.profiles._get_active_profile_marker`.
+Each of these is read at this side's home root: `hermes_constants._root_is_migrated` and `hermes_cli.profiles._get_active_profile_marker`.
 
 | Pinned at the home root |
 | --- |
 | `MIGRATED_TO_PROFILES_DEFAULT.md` |
 | `active_profile` |
+| `auth.json` |
 
 ## Relocated entries
 
@@ -127,7 +130,6 @@ Entries that once sat at a home root and now live inside a category. Rows are or
 | `google_chat_user_tokens` | `platforms/google_chat/user_tokens` | Per-platform adapter state: pairing stores, sessions, tokens, sidecars. |
 | `bot_relay` | `platforms/relay` | Per-platform adapter state: pairing stores, sessions, tokens, sidecars. |
 | `slack_tokens.json` | `platforms/slack/tokens.json` | Per-platform adapter state: pairing stores, sessions, tokens, sidecars. |
-| `auth.lock` | `runtime/auth.lock` | Ephemeral process state: active sessions, sandboxes, spawn trees, install locks. |
 | `.backup.lock` | `runtime/backup.lock` | Ephemeral process state: active sessions, sandboxes, spawn trees, install locks. |
 | `bot-desktop` | `runtime/bot-desktop` | Ephemeral process state: active sessions, sandboxes, spawn trees, install locks. |
 | `gateway.lock` | `runtime/gateway.lock` | Ephemeral process state: active sessions, sandboxes, spawn trees, install locks. |
@@ -152,7 +154,6 @@ Entries that once sat at a home root and now live inside a category. Rows are or
 | `response_store.db` | `state/response_store.db` | Runtime state safe to lose between runs: gateway status, queues, heartbeats, db locks. |
 | `sticker_cache.json` | `state/sticker_cache.json` | Runtime state safe to lose between runs: gateway status, queues, heartbeats, db locks. |
 | `telemetry` | `state/telemetry` | Runtime state safe to lose between runs: gateway status, queues, heartbeats, db locks. |
-| `.hermes-update-in-progress` | `state/update-in-progress` | Runtime state safe to lose between runs: gateway status, queues, heartbeats, db locks. |
 | `.update_check` | `state/update_check` | Runtime state safe to lose between runs: gateway status, queues, heartbeats, db locks. |
 | `verification_evidence.db` | `state/verification_evidence.db` | Runtime state safe to lose between runs: gateway status, queues, heartbeats, db locks. |
 
@@ -168,7 +169,6 @@ Entries that once sat at a home root and now live inside a category. Rows are or
 | `kanban.db` | `kanban/kanban.db` | Kanban boards, workspaces and the kanban database. |
 | `bot_relay` | `platforms/relay` | Cross-profile platform state and relay queues. |
 | `.backup.lock` | `state/.backup.lock` | Cross-profile runtime state and the shared state database. |
-| `auth.lock` | `state/auth.lock` | Cross-profile runtime state and the shared state database. |
 | `install_id` | `state/install_id` | Cross-profile runtime state and the shared state database. |
 | `shared-state.db` | `state/shared-state.db` | Cross-profile runtime state and the shared state database. |
 | `spawn-ledger.json` | `state/spawn-ledger.json` | Cross-profile runtime state and the shared state database. |
@@ -184,16 +184,18 @@ Row order is part of the contract: the table is scanned in order and the first m
 | `state.db*-wal` | `state.db` | Profile side | **Adjacent** — must stay beside its base |
 | `state.db*-shm` | `state.db` | Profile side | **Adjacent** — must stay beside its base |
 | `state.db*-journal` | `state.db` | Profile side | **Adjacent** — must stay beside its base |
+| `auth.json*.lock` | `auth.json` | Profile side | **Adjacent** — must stay beside its base |
 | `state.db*.lock` | `state.db` | Profile side | `state` |
 | `state.db*.bak` | `state.db` | Profile side | `backups` |
 | `config.yaml.bak-*` | `config.yaml` | Profile side | `backups` |
 | `kanban.db*.lock` | `kanban.db` | Data side | **Adjacent** — must stay beside its base |
+| `auth.json*.lock` | `auth.json` | Data side | **Adjacent** — must stay beside its base |
 
 ### Adjacent names: the one rule that loses data
 
-The ADJACENT rows above are not placement decisions, they are a warning. SQLite resolves `-wal`, `-shm` and `-journal` against the EXACT database path, and a cross-process lock is named FROM the path of the database it guards, so each of these names has to stay immediately beside the database it belongs to — here `kanban.db` on the data side, moved to `kanban/kanban.db` by the relocation that carries its companions with it; `state.db` on the profile side, kept at the home root by the pinned identity files above. Moving one out from under its database is not a tidy-up: for a sidecar it is a corrupted database, and for a lock it is a guard that reports holding while protecting nothing. It is the single rule on this page whose violation destroys data or silently disables mutual exclusion rather than merely confusing a reader, which is why it gets a paragraph and not a table cell.
+The ADJACENT rows above are not placement decisions, they are a warning. SQLite resolves `-wal`, `-shm` and `-journal` against the EXACT database path, and a cross-process lock is named FROM the path of the database it guards, so each of these names has to stay immediately beside the database it belongs to — here `auth.json` on the data side, kept at the home root by the pinned identity files above; `kanban.db` on the data side, moved to `kanban/kanban.db` by the relocation that carries its companions with it; `auth.json` on the profile side, kept at the home root by the pinned identity files above; `state.db` on the profile side, kept at the home root by the pinned identity files above. Moving one out from under its database is not a tidy-up: for a sidecar it is a corrupted database, and for a lock it is a guard that reports holding while protecting nothing. It is the single rule on this page whose violation destroys data or silently disables mutual exclusion rather than merely confusing a reader, which is why it gets a paragraph and not a table cell.
 
-The adjacent names on this contract are: `state.db*-wal`, `state.db*-shm`, `state.db*-journal`, `kanban.db*.lock`.
+The adjacent names on this contract are: `state.db*-wal`, `state.db*-shm`, `state.db*-journal`, `auth.json*.lock`, `kanban.db*.lock`, `auth.json*.lock`.
 
 ## Legacy aliases
 

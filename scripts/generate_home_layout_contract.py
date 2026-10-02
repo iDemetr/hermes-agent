@@ -78,7 +78,9 @@ _SIDE_HOLDS = {
 # the code that makes the pinning load-bearing.
 _IDENTITY_READERS = {
     layout.PROFILE: (
-        "`hermes_constants._PROFILE_IDENTITY_MARKERS` and `_HERMES_HOME_MARKERS`"
+        "`hermes_constants._PROFILE_IDENTITY_MARKERS` and `_HERMES_HOME_MARKERS` for "
+        "identity, and the Electron desktop, the Tauri updater and "
+        "`scripts/desktop-update` for `.hermes-update-in-progress`"
     ),
     layout.DATA: (
         "`hermes_constants._root_is_migrated` and "
@@ -227,14 +229,16 @@ def _identity_section() -> str:
         "and \"is this a live profile\". Move one and the directory starts looking like an "
         "arbitrary folder: the profile drops out of `hermes profile list` and stops being "
         "resolvable with `-p`. Nothing indexes a home, so there is no index to rebuild — "
-        "the files themselves are the answer.\n"
+        "the files themselves are the answer. A name is listed here for the same reason when "
+        "an owner OUTSIDE Python reads it at the home root: only every one of those owners, "
+        "changed together, can move it — which is why `.hermes-update-in-progress` is pinned "
+        "rather than relocated.\n"
         ":::",
     ]
     for side in _SIDES:
         blocks.append(f"### {_SIDE_LABELS[side]}")
         blocks.append(
-            f"Each of these is what identity detection reads on this side: "
-            f"{_IDENTITY_READERS[side]}."
+            f"Each of these is read at this side's home root: {_IDENTITY_READERS[side]}."
         )
         blocks.append(
             _table(

@@ -25,6 +25,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 from xml.sax.saxutils import escape
 
+from hermes_constants import get_hermes_home_path
 from hermes_cli._subprocess_compat import (
     _WINDOWS_GATEWAY_BREAKAWAY_ENV,
     windows_detach_flags,
@@ -1029,7 +1030,9 @@ def _live_gateway_pids(
     if home is not None:
         from gateway.status import get_running_pid
 
-        pid = get_running_pid(home / "gateway.pid", cleanup_stale=False)
+        pid = get_running_pid(
+            get_hermes_home_path("gateway.pid", category="runtime", home=home), cleanup_stale=False
+        )
         pids = [pid] if pid else []
     else:
         from hermes_cli.gateway import find_gateway_pids
@@ -1657,11 +1660,11 @@ def _print_deep_probes() -> None:
     with reality the user can see exactly which signal is wrong."""
     home = _hermes_home()
     print("\nDeep probes:")
-    pid_value = _probe_pid_file(home / "gateway.pid")
-    _probe_lock_file(home / "gateway.lock")
+    pid_value = _probe_pid_file(get_hermes_home_path("gateway.pid", category="runtime", home=home))
+    _probe_lock_file(get_hermes_home_path("gateway.lock", category="runtime", home=home))
     running_pid = _probe_running_pid()
     _probe_pid_exists(running_pid if running_pid is not None else pid_value)
-    _probe_state_file(home / "gateway_state.json")
+    _probe_state_file(get_hermes_home_path("gateway_state.json", category="state", home=home))
     _probe_exit_diag(home / "logs" / "gateway-exit-diag.log")
 
 

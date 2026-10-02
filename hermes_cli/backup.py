@@ -17,8 +17,10 @@ from datetime import datetime, timezone, UTC
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from hermes_cli.home_data_layout import contract_relpaths
 from hermes_constants import (
     LOCAL_RUNTIME_ROOT_DIRS, _get_platform_default_hermes_home, get_default_hermes_root, get_hermes_home,
+    get_hermes_home_path,
     display_hermes_home,
 )
 from hermes_state_dbfile import RETIRED_GENERATION_DIR_SUFFIX
@@ -181,7 +183,7 @@ class _SQLiteSnapshotError(RuntimeError):
 @contextmanager
 def _backup_operation_lock(hermes_home: Path, timeout_seconds: float = 0.25):
     """Acquire one cross-process backup slot for full and quick snapshots."""
-    lock_path = hermes_home / ".backup.lock"
+    lock_path = get_hermes_home_path(".backup.lock", category="runtime", home=hermes_home)
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     handle = lock_path.open("a+b")
     acquired = False
@@ -1101,16 +1103,22 @@ def _revive_gateway_after_import(hermes_root: Path) -> None:
 # regeneratable or managed separately (skills, repo, sessions/). Entries may be files OR
 # directories (recursive); missing entries are skipped. Pairing data lives in platform JSON blobs
 # outside state.db, so it is listed explicitly — ``hermes update`` snapshots this set (#15733).
+# ``_contract`` expands a relocated name into BOTH its contract destination and its
+# pre-relocation root spelling. Both, because this snapshot runs on homes at both stages: a
+# home whose relocation has not run keeps serving the root copy, and a snapshot that covers only
+# the new spelling would drop the live one without a word. Missing entries are skipped anyway.
+_contract = contract_relpaths
 _QUICK_STATE_FILES = (
     "state.db", "config.yaml", ".env", "auth.json", "cron/jobs.json", "cron/executions.db",
-    "gateway_state.json", "channel_directory.json", "channel_aliases.json", "processes.json",
+    *_contract("gateway_state.json"), *_contract("channel_directory.json"),
+    *_contract("channel_aliases.json"), *_contract("processes.json"),
     "gateway/discord_message_recovery.db",  # Discord reconnect replay ledger
     # Per-profile user stores, destroyed if the update flow replaces the file and the post-update
     # schema-init re-creates an empty one (#52889). Skipped when outside HERMES_HOME.
-    "projects.db",                      # per-profile project store
-    "response_store.db",                # gateway conversation history / tool payloads
-    "memory_store.db",                  # holographic memory facts/entities
-    "verification_evidence.db",         # agent verification audit trail
+    *_contract("projects.db"),           # per-profile project store
+    *_contract("response_store.db"),     # gateway conversation history / tool payloads
+    *_contract("memory_store.db"),       # holographic memory facts/entities
+    *_contract("verification_evidence.db"),  # agent verification audit trail
     "kanban.db",                        # default board (back-compat <root>/kanban.db)
     "kanban/boards",                    # non-default boards (workspaces/ + attachments/ skipped as regenerable)
     # Pairing stores (generic + per-platform JSONs outside state.db)

@@ -38,6 +38,8 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 logger = logging.getLogger(__name__)
 
 _LEGACY_MAIN_CHOICES = ("report", "rekey", "move")
+# The contract's name for this file; the path beside it is resolved through
+# ``hermes_constants.get_hermes_home_path`` so a relocation moves the reader with the table.
 _VOICE_MODE_FILE = "gateway_voice_mode.json"
 
 

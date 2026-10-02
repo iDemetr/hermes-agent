@@ -36,7 +36,13 @@ MARKER_NAME = ".hermes-update-in-progress"
 def _process_home() -> Path:
     """The marker and the shim's log live in the PROCESS home (update_lock.update_marker_path):
     the shim resolved ``$HERMES_HOME`` or the platform default, never a profile override, and
-    the platform default (sudo invoker, data-dir suffix) is not ``~/.hermes`` everywhere."""
+    the platform default (sudo invoker, data-dir suffix) is not ``~/.hermes`` everywhere.
+
+    The marker is read at ``<process home>/.hermes-update-in-progress`` and nowhere else: it
+    is pinned to the home ROOT by ``hermes_home_layout.PROFILE_IDENTITY_FILES``, because the
+    Electron desktop, the Tauri updater and the posix/windows shims all look there. Resolving
+    it through the relocation table would raise rather than fall back, which is the contract
+    working -- and is why this joins the name out by hand."""
     from hermes_constants import get_process_hermes_home
     return get_process_hermes_home()
 

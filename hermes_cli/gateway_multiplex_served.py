@@ -25,7 +25,7 @@ def live_default_gateway_pid() -> Optional[int]:
     recycled by an unrelated process must not make its ``served_profiles`` authoritative. Never key this
     off the record's ``updated_at``: an idle gateway never advances it.
     """
-    from hermes_constants import get_default_hermes_root
+    from hermes_constants import get_default_hermes_root, get_hermes_home_path
     from gateway.status import live_gateway_pid_for_home
     return live_gateway_pid_for_home(get_default_hermes_root())
 
@@ -34,11 +34,15 @@ def recorded_served_profiles(default_root: Optional[Path] = None) -> Optional[li
     """``served_profiles`` the live default gateway recorded, or None when the key is absent (a record
     from before the multiplexer recorded it, or a stopped/absent gateway). Callers fall back to config
     derivation only on None: an empty list is an authoritative "serves nobody else"."""
-    from hermes_constants import get_default_hermes_root
+    from hermes_constants import get_default_hermes_root, get_hermes_home_path
     from gateway.status import read_runtime_status
     if live_default_gateway_pid() is None:
         return None
-    runtime = read_runtime_status((default_root or get_default_hermes_root()) / "gateway_state.json")
+    runtime = read_runtime_status(
+        get_hermes_home_path(
+            "gateway_state.json", category="state", home=default_root or get_default_hermes_root()
+        )
+    )
     served = (runtime or {}).get("served_profiles")
     return [str(p) for p in served] if isinstance(served, list) else None
 
@@ -50,13 +54,15 @@ def multiplexer_served_secondaries() -> list[str]:
 
 def served_profile_unserved_platforms(profile: str) -> dict[str, str]:
     """``{platform: reason}`` for a served profile's platforms the multiplexer deliberately does not run
-    (unpaired WhatsApp or Relay shared ingress; ``gateway.run_adapters`` stamps
-    ``<profile>:<platform>`` as ``disabled`` with a reason and remedy)."""
-    from hermes_constants import get_default_hermes_root
+    (WhatsApp/Relay are shared ingress owned by the default; ``gateway.run_adapters`` stamps
+    ``<profile>:<platform>`` as ``disabled`` with ``error_code=multiplex_shared_ingress``)."""
+    from hermes_constants import get_default_hermes_root, get_hermes_home_path
     from gateway.status import read_runtime_status
     if not profile or live_default_gateway_pid() is None:
         return {}
-    runtime = read_runtime_status(get_default_hermes_root() / "gateway_state.json") or {}
+    runtime = read_runtime_status(
+        get_hermes_home_path("gateway_state.json", category="state", home=get_default_hermes_root())
+    ) or {}
     platforms = runtime.get("platforms")
     if not isinstance(platforms, dict):
         return {}
@@ -65,7 +71,7 @@ def served_profile_unserved_platforms(profile: str) -> dict[str, str]:
         key[len(prefix):]: str(entry.get("error_message") or "not served under multiplex")
         for key, entry in platforms.items()
         if isinstance(key, str) and key.startswith(prefix) and isinstance(entry, dict)
-        and entry.get("error_code") in {"multiplex_shared_ingress", "whatsapp_unpaired"}
+        and entry.get("error_code") == "multiplex_shared_ingress"
     }
 
 
@@ -73,11 +79,13 @@ def served_profile_ingress_urls(profile: Optional[str] = None) -> dict[str, dict
     """``{profile: {platform: url}}`` for every secondary inbound-port platform the live multiplexer
     serves on its shared listener (``<profile>:<platform>`` entries carrying ``ingress_url``). This is
     what the user pastes into the vendor console (Twilio, LINE, Teams, ...). ``profile`` narrows the map."""
-    from hermes_constants import get_default_hermes_root
+    from hermes_constants import get_default_hermes_root, get_hermes_home_path
     from gateway.status import read_runtime_status, shared_listener_mirror_platforms
     if live_default_gateway_pid() is None:
         return {}
-    runtime = read_runtime_status(get_default_hermes_root() / "gateway_state.json") or {}
+    runtime = read_runtime_status(
+        get_hermes_home_path("gateway_state.json", category="state", home=get_default_hermes_root())
+    ) or {}
     platforms = runtime.get("platforms")
     if not isinstance(platforms, dict):
         return {}
@@ -112,7 +120,7 @@ def notify_multiplexer_profiles_changed(profile_name: str, *, timeout: float = 8
     served-profile list the gateway answered with, or None when no multiplexer answered (no live default
     gateway, single-profile gateway, or a gateway predating the verb). Never raises."""
     try:
-        from hermes_constants import get_default_hermes_root
+        from hermes_constants import get_default_hermes_root, get_hermes_home_path
         from gateway.control_socket import rescan_gateway_profiles
         if live_default_gateway_pid() is None:
             return None

@@ -14,7 +14,7 @@ from contextvars import ContextVar, Token
 from pathlib import Path
 
 # Pure data, stdlib-only, and it imports nothing from here — so the dependency runs this
-# way and not the other. Read by :func:`get_hermes_cache_path`, the one resolver whose
+# way and not the other. Read by :func:`get_hermes_home_path`, the one resolver whose
 # destination is a table row rather than a path a caller already knows.
 import hermes_home_layout as home_layout
 
@@ -541,41 +541,108 @@ def get_hermes_dir(new_subpath: str, old_name: str, *, home: Path | None = None)
 # its destination. Every other placement is a fixed subdirectory a reader already knows, or
 # a ``get_hermes_dir`` pair; the relocated home-root files each have a name the contract
 # maps somewhere new, and one reader per literal is exactly the drift the contract table
-# exists to prevent. Must stay a declared profile category.
+# exists to prevent. Must stay a declared profile category. It is the ONLY category named
+# here: the resolver takes the category as an argument, so a new category is a call-site
+# argument and not a second constant in this module.
 _CACHE_CATEGORY = "cache"
 
 
-def get_hermes_cache_path(name: str, *, home: Path | None = None) -> Path:
-    """Resolve a declared ``cache``-category home-root entry to the path a reader must use.
+def get_hermes_home_path(name: str, *, category: str, home: Path | None = None) -> Path:
+    """Resolve a home-root entry the contract places under *category* to the path a reader must use.
 
     The destination is not written here: it is the row
     ``hermes_home_layout.PROFILE_ROOT_ENTRIES`` gives *name*, so relocating an entry is a
     one-line edit to that table and every reader follows it. This is the file-shaped twin of
     :func:`get_hermes_dir` — the same emptiness rule, reached by NAME instead of by a
     hand-written ``(new_subpath, old_name)`` pair, so a reader can no longer disagree with
-    the contract about where its own cache lives.
+    the contract about where its own file lives.
 
     A copy still sitting at the home ROOT wins while it has content, for the same reason
     ``get_hermes_dir`` keeps one: an install whose migration has not run yet must go on
-    serving the cache it has, and an empty stub must never shadow the canonical path with a
-    directory holding no data. A legacy alias that already had a ``get_hermes_dir`` pair
-    (``image_cache`` and friends) keeps that pair and does not come through here — this is
-    not a second fallback for them.
+    serving the state it has, and an empty stub must never shadow the canonical path with a
+    directory holding no data.
 
-    Raises ``KeyError`` for a name the contract does not place under ``cache/``, including a
+    A name the FILESYSTEM derives is resolved through the same entry point, because a
+    derived name is a name like any other and its contract row says which category it
+    belongs to (``state.db.<kind>.lock`` is ``state/``). The one it must NOT resolve is an
+    ADJACENT one: ``state.db-wal`` and ``auth.lock`` are declared with category ``None``
+    precisely because they belong beside a database or a store that is pinned to the root,
+    and a resolver that could hand one of them a new home would be the exact defect the
+    ADJACENT row exists to prevent. That is a ``KeyError``, not a guess.
+
+    Raises ``KeyError`` for a name the contract does not place under *category*, including a
     pinned identity file. Falling back to a root-level guess would hide a reader that has
     drifted from the table, which is the one thing the table is there to make impossible.
     """
     resolved = home_layout.classify(home_layout.PROFILE, name)
-    if resolved is None or resolved[0] != _CACHE_CATEGORY or resolved[1] == name:
-        raise KeyError(
-            f"{name!r} is not a cache-category home-root entry of the profile home. "
-            f"Declare it in hermes_home_layout.PROFILE_ROOT_ENTRIES (or use get_hermes_dir "
-            f"for a legacy-alias directory) before resolving it here."
-        )
+    if resolved is not None and resolved[0] == category and resolved[1] != name:
+        target = resolved[1]
+    else:
+        derived = home_layout.classify_derived(home_layout.PROFILE, name)
+        if derived is None or derived[0] is None or derived[0] != category:
+            raise KeyError(
+                f"{name!r} is not a {category}-category home-root entry of the profile home. "
+                f"Declare it in hermes_home_layout.PROFILE_ROOT_ENTRIES (or _DERIVED_ENTRIES "
+                f"for a name the filesystem derives) before resolving it here. An ADJACENT "
+                f"derived name belongs beside its base and is never relocatable."
+            )
+        target = f"{category}/{name}"
     base = home or get_hermes_home()
     legacy = base / name
-    return legacy if _legacy_path_has_content(legacy) else base / resolved[1]
+    return legacy if _legacy_path_has_content(legacy) else base / target
+
+
+def get_hermes_home_derived_path(name: str, *, category: str, home: Path | None = None) -> Path:
+    """``get_hermes_home_path`` for a name that must be a DERIVED one.
+
+    Split out only so a caller holding a filesystem-derived name says so at the call site: a
+    ``state.db.<kind>.lock`` reader and a ``gateway_state.json`` reader look identical from
+    the outside, and the difference is the whole reason the ADJACENT rows are checked first.
+    """
+    if home_layout.classify_derived(home_layout.PROFILE, name) is None:
+        raise KeyError(
+            f"{name!r} is not a name the profile home derives from a declared entry. "
+            f"Use get_hermes_home_path() for a declared home-root entry."
+        )
+    return get_hermes_home_path(name, category=category, home=home)
+
+
+def get_hermes_db_lock_path(db_path: Path, suffix: str, *, home: Path | None = None) -> Path:
+    """The cross-process lock ``<db><suffix>`` for *db_path*, wherever the contract puts it.
+
+    The one resolver that has to honour BOTH halves of the derived table, because a database
+    can be opened at any path: ``hermes sessions --db <other>``, a read-only scan of another
+    profile, an in-memory store. Only a database this profile's contract covers gets a
+    relocated lock, and only when the contract says its locks are RELOCATABLE — an ADJACENT
+    row keeps the lock beside the database whatever the path is, because that adjacency is
+    what the row means.
+
+    Callers pass their own ``<db>.<kind>.lock`` suffix rather than a category: the category
+    is a property of the contract row, and reading it off the row is the only way a new
+    ``.lock`` kind can be placed without editing a resolver.
+    """
+    base = home or get_hermes_home()
+    name = db_path.name + suffix
+    derived = home_layout.classify_derived(home_layout.PROFILE, name)
+    if (
+        db_path.parent == base
+        and derived is not None
+        and derived[0] is not None
+        and derived[1] == db_path.name
+    ):
+        return get_hermes_home_path(name, category=derived[0], home=base)
+    return db_path.with_name(name)
+
+
+def get_hermes_cache_path(name: str, *, home: Path | None = None) -> Path:
+    """Resolve a declared ``cache``-category home-root entry to the path a reader must use.
+
+    The thin ``cache``-category spelling of :func:`get_hermes_home_path`, kept because every
+    cache reader calls it and a reader that had to pass the category would be free to pass a
+    different one. The behaviour is the resolver's, unchanged: the same contract row, the
+    same root-while-populated fallback, the same ``KeyError`` on drift.
+    """
+    return get_hermes_home_path(name, category=_CACHE_CATEGORY, home=home)
 
 
 def iter_hermes_node_dirs(home: Path | None = None) -> list[Path]:
