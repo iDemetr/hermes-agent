@@ -685,14 +685,17 @@ class TestProfileScopedStorage:
         assert gateway_store._dir == cli_dir
 
     def test_default_profile_store_is_global_store(self, tmp_path, monkeypatch):
-        """Multiplexing must not invent a ``profiles/default`` store."""
+        """The default profile's store is ``profiles/default`` — the same store the
+        global (current-home) lookup resolves when HERMES_HOME is the default home."""
         from hermes_constants import get_hermes_dir
 
-        monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+        default_home = tmp_path / "profiles" / "default"
+        default_home.mkdir(parents=True)
+        monkeypatch.setenv("HERMES_HOME", str(default_home))
         expected = get_hermes_dir(
             "platforms/pairing",
             "pairing",
-            home=tmp_path,
+            home=default_home,
         )
 
         with patch("gateway.pairing.PAIRING_DIR", expected):

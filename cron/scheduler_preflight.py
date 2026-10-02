@@ -149,8 +149,8 @@ def _primary_profile_routes_for_current_home() -> list:
     ``duplicate_credential`` fatal).
     """
     try:
-        from hermes_constants import get_default_hermes_root, get_hermes_home
-        primary_home = get_default_hermes_root()
+        from hermes_constants import get_default_profile_home, get_hermes_home
+        primary_home = get_default_profile_home()
         current_home = _sched.Path(get_hermes_home())
         if (
             primary_home.expanduser().resolve(strict=False)

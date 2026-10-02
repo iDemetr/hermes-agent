@@ -54,12 +54,14 @@ def profile_env(tmp_path, monkeypatch):
     """Set up an isolated environment for profile tests.
 
     * Path.home() -> tmp_path  (so _get_profiles_root() = tmp_path/.hermes/profiles)
-    * HERMES_HOME  -> tmp_path/.hermes  (so get_hermes_home() agrees)
-    * Creates the bare-minimum ~/.hermes directory.
+    * HERMES_HOME  -> tmp_path/.hermes/profiles/default  (the default profile lives
+      alongside named profiles; the bare root only holds shared infrastructure)
+    * Creates the root and the (empty) default profile directory.
     """
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    default_home = tmp_path / ".hermes"
-    default_home.mkdir(exist_ok=True)
+    root = tmp_path / ".hermes"
+    default_home = root / "profiles" / "default"
+    default_home.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("HERMES_HOME", str(default_home))
     return tmp_path
 
@@ -116,7 +118,7 @@ class TestGetProfileDir:
     def test_default_returns_hermes_home(self, profile_env):
         tmp_path = profile_env
         result = get_profile_dir("default")
-        assert result == tmp_path / ".hermes"
+        assert result == tmp_path / ".hermes" / "profiles" / "default"
 
     @pytest.mark.parametrize("name", ["..", "../outside", "../../tmp", "a/b", "a\\b", ".hidden", "has space"])
     def test_traversal_and_invalid_names_rejected(self, name, profile_env):
@@ -163,7 +165,7 @@ class TestCreateProfile:
         with "No LLM provider configured" — created, but unable to run. Fresh
         means fresh skills and SOUL, not unreachable.
         """
-        default_home = profile_env / ".hermes"
+        default_home = profile_env / ".hermes" / "profiles" / "default"
         (default_home / "config.yaml").write_text(
             "model:\n  provider: nous\n  default: some/model\n", encoding="utf-8"
         )
@@ -181,7 +183,7 @@ class TestCreateProfile:
         "Unknown provider 'my-gateway'" on its first turn (#101885 / #94071 class); the provider
         definition must travel with the model it backs, and nothing else from `providers:` does.
         """
-        default_home = profile_env / ".hermes"
+        default_home = profile_env / ".hermes" / "profiles" / "default"
         (default_home / "config.yaml").write_text(
             "model:\n  provider: my-gateway\n  default: my-finetune\n"
             "providers:\n  my-gateway:\n    api: https://llm.internal.example.com/v1\n    key_env: GW_KEY\n"
@@ -200,7 +202,7 @@ class TestCreateProfile:
         The model block is copied at creation, so later edits to the source
         profile never reach one already created from it.
         """
-        default_home = profile_env / ".hermes"
+        default_home = profile_env / ".hermes" / "profiles" / "default"
         (default_home / "config.yaml").write_text(
             "model:\n  provider: nous\n  default: some/model\n", encoding="utf-8"
         )
@@ -219,7 +221,7 @@ class TestCreateProfile:
 
     def test_clone_config_copies_files(self, profile_env):
         tmp_path = profile_env
-        default_home = tmp_path / ".hermes"
+        default_home = tmp_path / ".hermes" / "profiles" / "default"
         # Create source config files in default profile
         (default_home / "config.yaml").write_text("model: test", encoding="utf-8")
         (default_home / ".env").write_text("KEY=val", encoding="utf-8")
@@ -238,7 +240,7 @@ class TestCreateProfile:
         so the clone booted with memory silently unavailable. Only the ACTIVE provider's
         ``<provider>/`` dir / ``<provider>.json`` travels; another provider's leftovers stay behind."""
         tmp_path = profile_env
-        default_home = tmp_path / ".hermes"
+        default_home = tmp_path / ".hermes" / "profiles" / "default"
         (default_home / "config.yaml").write_text("memory:\n  provider: hindsight\n")
         (default_home / "hindsight").mkdir()
         payload = '{"mode": "local_embedded", "bank_id": "hermes", "apiKey": "hs-secret"}'
@@ -292,7 +294,7 @@ class TestCreateProfile:
     def test_clone_config_ignores_unsafe_memory_provider_names(self, profile_env, provider):
         """A hand-edited ``memory.provider`` must never aim the copy outside the source profile."""
         tmp_path = profile_env
-        default_home = tmp_path / ".hermes"
+        default_home = tmp_path / ".hermes" / "profiles" / "default"
         (default_home / "config.yaml").write_text(f"memory:\n  provider: {provider!r}\n")
         (tmp_path / "outside").mkdir()
         (tmp_path / "outside" / "config.json").write_text("{}")
@@ -311,7 +313,7 @@ class TestCreateProfile:
         else changes: the clone still gets its own config/skills copies, never a live link."""
         from hermes_cli.agent_import_sync import SYNC_MANIFEST_NAME, load_sync_manifest
 
-        default_home = profile_env / ".hermes"
+        default_home = profile_env / ".hermes" / "profiles" / "default"
         (default_home / "config.yaml").write_text("model: test", encoding="utf-8")
         manifest = {"version": 1, "agents": {"claude-code": {
             "source": str(profile_env / ".claude"), "digest": "d", "overwrite": False,
@@ -330,7 +332,7 @@ class TestCreateProfile:
     @staticmethod
     def _home_with_linked_skill(profile_env):
         """Source home: ``skills/foo`` links into an ``external_dirs`` root, ``skills/local`` is physical."""
-        default_home = profile_env / ".hermes"
+        default_home = profile_env / ".hermes" / "profiles" / "default"
         external = profile_env / "agents-skills"
         (external / "foo").mkdir(parents=True)
         (external / "foo" / "SKILL.md").write_text("# external foo\n", encoding="utf-8")
@@ -388,7 +390,7 @@ class TestCreateProfile:
     def test_clone_all_does_not_copy_cron_jobs(self, profile_env):
         # Cron jobs are scheduled work bound to the source profile + origin channel; a clone
         # that inherits jobs.json fires every job twice (two gateways, same job ids).
-        default_home = profile_env / ".hermes"
+        default_home = profile_env / ".hermes" / "profiles" / "default"
         (default_home / "config.yaml").write_text("model: test", encoding="utf-8")
         (default_home / "cron").mkdir()
         (default_home / "cron" / "jobs.json").write_text(json.dumps({"jobs": [{"id": "abc123def456"}]}), encoding="utf-8")
@@ -402,7 +404,7 @@ class TestCreateProfile:
 
     def test_clone_all_does_not_inherit_the_source_screen_or_browser_process_artifacts(self, profile_env):
         """A clone keeps browser data, never the source's screen or Chromium runtime files."""
-        default_home = profile_env / ".hermes"
+        default_home = profile_env / ".hermes" / "profiles" / "default"
         (default_home / "config.yaml").write_text("model: test", encoding="utf-8")
         bd = default_home / "bot-desktop"
         browser_profile = bd / "browser-profile"
@@ -429,7 +431,7 @@ class TestCreateProfile:
         """Copied Chromium markers must not route the clone through the source profile's CDP port."""
         from tools.bot_desktop.browser import running_instance_cdp_port
 
-        default_home = profile_env / ".hermes"
+        default_home = profile_env / ".hermes" / "profiles" / "default"
         (default_home / "config.yaml").write_text("model: test", encoding="utf-8")
         browser_profile = default_home / "bot-desktop" / "browser-profile"
         browser_profile.mkdir(parents=True)
@@ -452,7 +454,7 @@ class TestCreateProfile:
     def test_clone_all_skips_special_files(self, profile_env):
         # A live source profile holds special files copytree cannot copy (e.g. a suffixless
         # agent-browser control socket); one of them must not abort the whole clone.
-        default_home = profile_env / ".hermes"
+        default_home = profile_env / ".hermes" / "profiles" / "default"
         (default_home / "config.yaml").write_text("model: test", encoding="utf-8")
         browser_dir = default_home / "home" / ".agent-browser"
         browser_dir.mkdir(parents=True)
@@ -505,7 +507,7 @@ class TestBackfillProfileEnvs:
     def test_copies_default_env_into_envless_profiles(self, profile_env):
         import stat
         tmp_path = profile_env
-        (tmp_path / ".hermes" / ".env").write_text("OPENROUTER_API_KEY=root-key\n", encoding="utf-8")
+        (tmp_path / ".hermes" / "profiles" / "default" / ".env").write_text("OPENROUTER_API_KEY=root-key\n", encoding="utf-8")
         p1 = create_profile("old1", no_alias=True)
         p2 = create_profile("old2", no_alias=True)
         # Simulate pre-#44792 profiles: no .env
@@ -862,7 +864,7 @@ class TestListProfiles:
         import threading
         import tui_gateway.server as srv
 
-        skills = profile_env / ".hermes" / "skills" / "cat"
+        skills = profile_env / ".hermes" / "profiles" / "default" / "skills" / "cat"
         for i in range(3):
             (skills / f"s{i}").mkdir(parents=True)
             (skills / f"s{i}" / "SKILL.md").write_text("# s\n", encoding="utf-8")
@@ -991,15 +993,22 @@ class TestGetActiveProfileName:
         monkeypatch.setenv("HERMES_HOME", str(profile_dir))
         assert get_active_profile_name() == "coder"
 
-    def test_custom_path_returns_default(self, profile_env, monkeypatch):
-        """A custom HERMES_HOME (Docker, etc.) IS the default root."""
+    def test_custom_path_returns_custom(self, profile_env, monkeypatch):
+        """A custom HERMES_HOME outside the profile tree is not a profile.
+
+        The bare root no longer hosts the default profile either: only
+        ``<root>/profiles/default`` resolves to ``"default"``.
+        """
         tmp_path = profile_env
         custom = tmp_path / "some" / "other" / "path"
         custom.mkdir(parents=True)
         monkeypatch.setenv("HERMES_HOME", str(custom))
-        # With Docker-aware roots, a custom HERMES_HOME is the default —
-        # not "custom".  The user is on the default profile of their
-        # custom deployment.
+        assert get_active_profile_name() == "custom"
+
+        monkeypatch.setenv("HERMES_HOME", str(tmp_path / ".hermes"))
+        assert get_active_profile_name() == "custom"
+
+        monkeypatch.setenv("HERMES_HOME", str(tmp_path / ".hermes" / "profiles" / "default"))
         assert get_active_profile_name() == "default"
 
 
@@ -1158,10 +1167,10 @@ class TestRenameProfile:
         assert new_dir.is_dir()
         assert new_dir == tmp_path / ".hermes" / "profiles" / "newname"
 
-    def test_renames_root_honcho_host_without_changing_ai_peer(self, profile_env):
+    def test_renames_default_honcho_host_without_changing_ai_peer(self, profile_env):
         tmp_path = profile_env
         create_profile("ssi_health", no_alias=True)
-        honcho_path = tmp_path / ".hermes" / "honcho.json"
+        honcho_path = tmp_path / ".hermes" / "profiles" / "default" / "honcho.json"
         honcho_path.write_text(json.dumps({
             "hosts": {
                 "hermes.ssi_health": {
@@ -1385,10 +1394,10 @@ class TestExportImport:
 
     def test_export_default_includes_profile_data(self, profile_env, tmp_path):
         """Profile data files end up in the archive (credentials excluded)."""
-        # Write through HERMES_HOME, not get_profile_dir("default"): the latter resolves to the
-        # OPERATOR's real install whenever basetest sits inside it, so this test used to
-        # overwrite the live config.yaml / .env / MEMORY.md with its fixtures.
-        default_dir = profile_env / ".hermes"
+        # Write through the fixture default home, not get_profile_dir("default"): the latter
+        # resolves to the OPERATOR's real install whenever basetest sits inside it, so this
+        # test used to overwrite the live config.yaml / .env / MEMORY.md with its fixtures.
+        default_dir = profile_env / ".hermes" / "profiles" / "default"
         (default_dir / "config.yaml").write_text("model: test", encoding="utf-8")
         (default_dir / ".env").write_text("KEY=val", encoding="utf-8")
         (default_dir / "SOUL.md").write_text("Be nice.", encoding="utf-8")
@@ -1418,10 +1427,9 @@ class TestExportImport:
         symlinks; the link and its target are both retained.
         """
         # Same reason as above: never resolve the operator's real default home from a test.
-        default_dir = profile_env / ".hermes"
+        default_dir = profile_env / ".hermes" / "profiles" / "default"
         (default_dir / "config.yaml").write_text("ok", encoding="utf-8")
-        # Place broken symlink *inside* the allowed ``skills/`` tree so the
-        # root-level allow-list passes the directory through; the
+        # Place broken symlink *inside* the ``skills/`` tree; the
         # symlinks=True flag must then preserve the link instead of
         # following and crashing.
         broken_dir = default_dir / "skills" / "with-broken-links"
@@ -1471,6 +1479,14 @@ class TestInternalHelpers:
 
 
 
+    def test_default_hermes_home_docker(self, tmp_path, monkeypatch):
+        """In Docker, _get_default_hermes_home() is HERMES_HOME/profiles/default."""
+        docker_home = tmp_path / "opt" / "data"
+        docker_home.mkdir(parents=True)
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        monkeypatch.setenv("HERMES_HOME", str(docker_home))
+        home = _get_default_hermes_home()
+        assert home == docker_home / "profiles" / "default"
 
 
 
@@ -1616,7 +1632,7 @@ class TestEdgeCases:
         from hermes_cli.profiles import _check_gateway_running
 
         tmp_path = profile_env
-        default_home = tmp_path / ".hermes"
+        default_home = tmp_path / ".hermes" / "profiles" / "default"
         default_home.mkdir(parents=True, exist_ok=True)
 
         # Write a realistic gateway_state.json pointing at THIS live process with
@@ -1799,8 +1815,8 @@ class TestResolveProfileEnvSpelling:
     def test_resolution_matrix_preserves_configured_spelling(self, monkeypatch, tmp_path):
         """Resolution matrix over the four pre-existing invariants: root env
         -> <root>/profiles/<name>; profile-shaped env -> <root>/profiles/<name>
-        with no nesting; profile-shaped env + default -> <root>; custom roots
-        never fall back to the platform default.
+        with no nesting; profile-shaped env + default -> <root>/profiles/default;
+        custom roots never fall back to the platform default.
         """
         root = tmp_path / "configured-root"
         custom = tmp_path / "custom-hermes"
@@ -1810,7 +1826,7 @@ class TestResolveProfileEnvSpelling:
         cases = [
             (root, "coder", root / "profiles" / "coder"),
             (root / "profiles" / "alpha", "beta", root / "profiles" / "beta"),
-            (root / "profiles" / "alpha", "default", root),
+            (root / "profiles" / "alpha", "default", root / "profiles" / "default"),
             (custom, "beta", custom / "profiles" / "beta"),
         ]
         for env_home, profile, expected in cases:
@@ -1922,7 +1938,7 @@ class TestCloneAllExcludesRuntimeTrees:
         (home / "config.yaml").write_text("model: test\n", encoding="utf-8")
 
     def test_ignore_drops_runtime_trees_only_at_the_default_root(self, profile_env):
-        default_home = profile_env / ".hermes"
+        default_home = profile_env / ".hermes" / "profiles" / "default"
         self._seed(default_home)
         # a skill that happens to carry a nested models/ dir is user data
         (default_home / "skills" / "greet" / "models").mkdir()
@@ -1943,7 +1959,7 @@ class TestCloneAllExcludesRuntimeTrees:
 
 
     def test_clone_all_from_default_skips_runtime_trees_but_keeps_the_rest(self, profile_env):
-        default_home = profile_env / ".hermes"
+        default_home = profile_env / ".hermes" / "profiles" / "default"
         self._seed(default_home)
 
         clone = create_profile("clone", clone_all=True, no_alias=True)
