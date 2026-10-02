@@ -214,22 +214,24 @@ def _warn_if_secondary_multiplex_profile() -> bool:
     """Warn when relay routing stamps landed in a secondary profile's .env that a multiplexed gateway
     will never read. Returns True when the warning fired (caller suppresses the restart text)."""
     try:
-        from hermes_constants import get_default_hermes_root
+        from hermes_constants import get_default_profile_home, get_default_hermes_root
         from hermes_cli.config import get_hermes_home
 
-        default_root = Path(get_default_hermes_root()).resolve()
+        default_home = Path(get_default_profile_home()).resolve()
         home = Path(get_hermes_home()).resolve()
+        if home == default_home:
+            return False  # the default profile itself is the multiplexer, not a secondary
         try:
-            home.relative_to(default_root / "profiles")
+            home.relative_to(get_default_hermes_root().resolve() / "profiles")
         except ValueError:
-            return False  # default profile or custom layout — not a secondary
+            return False  # custom layout — not a secondary
 
         # The LIVE default gateway's served record, else the operator's explicit flag (env override
-        # wins, then a RAW read of the DEFAULT root's config.yaml — the active profile's
+        # wins, then a RAW read of the DEFAULT profile's config.yaml — the active profile's
         # load_gateway_config() is the wrong owner and runs the full enablement pass, whose log output
         # has no place in enroll output). An unset flag is settled by the gateway at boot, not here.
         from hermes_cli.gateway_multiplex_mode import default_gateway_multiplexes
-        if not default_gateway_multiplexes(default_root):
+        if not default_gateway_multiplexes(default_home):
             return False
 
         print(
