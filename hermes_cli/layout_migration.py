@@ -498,8 +498,8 @@ def category_relocations(
     that looks complete and is not. Anything with an extension is a loose file, and a
     regenerated catalog must beat a stale one, so those merge by date.
 
-    A pinned identity file is a hard error, not a skipped row. ``config.yaml``,
-    ``state.db`` and the rest are what ``_HERMES_HOME_MARKERS`` /
+    A pinned identity file is a hard error, not a skipped row. ``config.yaml``
+    and the rest are what ``_HERMES_HOME_MARKERS`` /
     ``_PROFILE_IDENTITY_MARKERS`` read to answer "is this a Hermes home" and "is this a live
     profile"; moving one makes the profile stop being listed, served and resolvable with
     ``-p``. A name cannot be both pinned and placed — ``classify``'s own docstring says so,
@@ -560,8 +560,8 @@ def derived_relocations(
     this function was asked for, so ``state.db-wal`` cannot reach a relocation list even if the
     pattern that matches it is edited to look relocatable. That is the difference between a
     comment saying the sidecars do not move and it being impossible for them to: SQLite resolves
-    ``-wal``/``-shm``/``-journal`` against the EXACT database path, and ``state.db`` is pinned to
-    the home root, so a sidecar that moved would be a corrupted database rather than a stray file.
+    ``-wal``/``-shm``/``-journal`` against the EXACT database path, and the sidecars stay
+    beside the base wherever its placement row resolves, so a sidecar that moved would be a corrupted database rather than a stray file.
 
     Merge mode is ``destination-wins`` for every one of them, because every derived row is a
     lock: a lock guards WORK, its content is a holder record that means nothing once the holder is

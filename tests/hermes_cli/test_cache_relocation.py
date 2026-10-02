@@ -65,9 +65,48 @@ _READERS = {
     "context_length_cache.yaml": lambda: importlib.import_module(
         "agent.model_metadata"
     )._get_context_cache_path(),
+    # The seven catalogs that moved into ``cache/models/`` and the non-model half of
+    # ``cache/``, declared by a later commit that repointed every reader to resolve by NAME.
+    "openrouter_model_metadata.json": lambda: importlib.import_module(
+        "agent.model_metadata"
+    )._get_model_metadata_cache_path(),
+    "endpoint_model_metadata.json": lambda: importlib.import_module(
+        "agent.model_metadata"
+    )._get_endpoint_metadata_cache_path(),
+    "openrouter_curated_catalog.json": lambda: importlib.import_module(
+        "hermes_cli.models"
+    )._openrouter_catalog_disk_path(),
+    "nous_recommended_cache.json": lambda: importlib.import_module(
+        "hermes_cli.models"
+    )._nous_recommended_disk_path(),
+    "reasoning_caps.json": lambda: importlib.import_module(
+        "hermes_cli.models_reasoning_caps"
+    )._reasoning_caps_disk_path(),
+    "model_catalog.json": lambda: importlib.import_module("hermes_cli.model_catalog")._cache_path(),
+    # ``plugins.model-providers.router`` is not a dotted-importable name (the directory holds
+    # a hyphen), but ``import_module`` takes the string form verbatim and the package imports.
+    "router_catalog.json": lambda: importlib.import_module(
+        "plugins.model-providers.router"
+    )._disk_path(),
+    # ``oauth_heal_clean.json`` resolves against the AUTH STORE's directory, not the process
+    # home — it records a fingerprint of the credential stores, so a mark written beside a
+    # different profile's store would vouch for the wrong one.
+    "oauth_heal_clean.json": lambda: importlib.import_module(
+        "hermes_cli.auth_oauth_grants"
+    )._oauth_heal_clean_mark_path(),
+    "plugin_toolset_keys.json": lambda: importlib.import_module(
+        "hermes_cli.plugins"
+    )._plugin_toolset_keys_cache_path(),
+    "tool_discovery_cache.json": lambda: importlib.import_module(
+        "tools.registry"
+    )._discovery_cache_path(),
+    # ``schema_columns.json`` is the one reader with no callable that hands back its path: the
+    # only resolution site is inline in ``SessionSchemaMixin._parse_schema_columns``, so the
+    # reader IS the resolver call it makes — the same exception ``source-checks`` below is.
+    "schema_columns.json": lambda: get_hermes_cache_path("schema_columns.json"),
 }
 
-# The three directory readers build their own filename inside the resolved directory, so
+# These directory readers build their own filename inside the resolved directory, so
 # the seam is the directory rather than a file path.
 _DIR_READERS = {
     "plugin-update-checks": lambda: importlib.import_module(
@@ -81,6 +120,17 @@ _DIR_READERS = {
     # ``moa.save_traces`` is on, which the home fixture below turns on so the reader is
     # reachable rather than short-circuited.
     "moa-traces": lambda: importlib.import_module("agent.moa_trace")._traces_enabled_and_dir(),
+    # ``terminal`` is the pruner's managed temp dir, resolved by name. ``browser-use`` has two
+    # production readers and NEITHER returns the entry: both resolve it and join a child onto
+    # it, and ``_state_dir`` is the one that can be called here — so the entry is its parent.
+    # (``browser_use_cli._workspace_dir`` is the other, and it spells
+    # ``<home>/cache/browser-use`` as a join, which is why it is not the seam.)
+    "terminal": lambda: importlib.import_module(
+        "tools.environments.local"
+    )._default_terminal_temp_dir(),
+    "browser-use": lambda: importlib.import_module(
+        "tools.browser_lightpanda"
+    )._state_dir().parent,
 }
 
 _ALL_READERS = {**_READERS, **_DIR_READERS}
@@ -234,21 +284,25 @@ def test_the_migration_removes_an_empty_legacy_directory(home):
 def test_the_migration_refuses_a_pinned_identity_file(home, monkeypatch):
     """The one rule whose breakage is unrecoverable.
 
-    ``config.yaml``, ``state.db`` and the rest are what identity detection reads to answer
+    ``config.yaml`` and the rest are what identity detection reads to answer
     "is this a Hermes home" and "is this a live profile". A migration that swept one up
     would make the profile stop being listed, served and resolvable with ``-p`` — and it
     would do it silently, on the first start after the update, with no error anywhere. So
     the guard is a raise, not a filter that quietly skips the row.
+
+    ``state.db`` used to be the probe here; it now RELOCATES to ``state/``, so the probe
+    is ``config.yaml``, which is still pinned.
     """
     pinned = layout.identity_files(layout.PROFILE)
-    assert "state.db" in pinned
+    assert "config.yaml" in pinned
+    assert "state.db" not in pinned, "state.db relocates now; it must not be the refusal probe"
 
     # A contract edit that both pins a file and places it is a contradiction the mover
     # refuses outright, before anything on disk is touched.
-    monkeypatch.setitem(layout.PROFILE_ROOT_ENTRIES, "state.db", f"{CACHE_CATEGORY}/state.db")
-    with pytest.raises(ValueError, match="state.db"):
+    monkeypatch.setitem(layout.PROFILE_ROOT_ENTRIES, "config.yaml", f"{CACHE_CATEGORY}/config.yaml")
+    with pytest.raises(ValueError, match="config.yaml"):
         category_relocations(layout.PROFILE, CACHE_CATEGORY)
-    with pytest.raises(ValueError, match="state.db"):
+    with pytest.raises(ValueError, match="config.yaml"):
         migrate_category_root(home, category=CACHE_CATEGORY)
 
     # Restored, the same file is neither relocated nor listed: even a placement row that

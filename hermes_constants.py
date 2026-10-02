@@ -344,7 +344,7 @@ def _is_hermes_checkout(path: Path) -> bool:
 # Tombstone lives beside the profile dir (not inside) so a stale mkdir or rmtree cannot erase it.
 _DELETED_PROFILES_DIR = ".deleted"
 # Files marking a real Hermes home; arbitrary dirs with a ``profiles`` segment lack them.
-_HERMES_HOME_MARKERS = ("config.yaml", ".env", "state.db")
+_HERMES_HOME_MARKERS = ("config.yaml",)
 
 
 def _is_hermes_profiles_root(profiles_dir: Path) -> bool:
@@ -423,7 +423,7 @@ def named_profile_is_deleted(profile_home: str | Path) -> bool:
 # Runtime side-effects (cron heartbeats, log rotation, caches) create dirs that carry
 # none of these; a pre-tombstone ghost shell or a stray infrastructure dir must never be
 # listed, served, ticked, or seeded with the default install's credentials.
-_PROFILE_IDENTITY_MARKERS = ("config.yaml", ".env", "SOUL.md", "profile.yaml", "auth.json", "state.db")
+_PROFILE_IDENTITY_MARKERS = ("config.yaml", "SOUL.md", "profile.yaml")
 # Canonical named-profile id grammar; every profile-directory gate imports this one object.
 PROFILE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
@@ -439,10 +439,9 @@ def named_profile_has_servable_identity(profile_home: str | Path) -> bool:
     """Stricter than :func:`named_profile_has_identity`: is this dir a profile a host should change
     its own posture for?
 
-    An EMPTY ``.env`` is all a crashed ``hermes profile create`` leaves behind, and it is enough for
-    ``named_profile_has_identity``. Listing such a shell is harmless; counting it as a second tenant
-    is not — it flips the whole host's credential reads fail-closed at the next boot. Every other
-    marker, and a non-empty or symlinked ``.env``, still counts.
+    An EMPTY ``.env`` shell is no longer listed at all (``.env`` left ``_PROFILE_IDENTITY_MARKERS``):
+    counting a marker-less shell as a second tenant flips the whole host's credential reads
+    fail-closed at the next boot.
     """
     home = Path(profile_home)
     for marker in _PROFILE_IDENTITY_MARKERS:
@@ -450,7 +449,8 @@ def named_profile_has_servable_identity(profile_home: str | Path) -> bool:
         if path.is_symlink():
             return True
         try:
-            if path.is_file() and (marker != ".env" or path.stat().st_size > 0):
+            # No ``.env`` size gate: an empty ``.env`` shell carries no marker any more.
+            if path.is_file():
                 return True
         except OSError:
             continue
@@ -610,7 +610,7 @@ def get_hermes_home_path(name: str, *, category: str, home: Path | None = None) 
     derived name is a name like any other and its contract row says which category it
     belongs to (``state.db.<kind>.lock`` is ``state/``). The one it must NOT resolve is an
     ADJACENT one: ``state.db-wal`` and ``auth.lock`` are declared with category ``None``
-    precisely because they belong beside a database or a store that is pinned to the root,
+    precisely because they belong beside the base wherever its placement row resolves,
     and a resolver that could hand one of them a new home would be the exact defect the
     ADJACENT row exists to prevent. That is a ``KeyError``, not a guess.
 
@@ -1477,9 +1477,61 @@ def get_skills_dir() -> Path:
     return get_hermes_home() / "skills"
 
 
+# Transitional reader ladder for the secrets file, new spelling first. ``.env`` is no longer a
+# PINNED identity name in ``hermes_home_layout`` (the profile liveness markers no longer read it
+# at the root, and ``named_profile_has_servable_identity`` treats an EMPTY one as no identity at
+# all); the contract now carries the placement row this resolves through. Read-first-new: a home a
+# migration pass has already moved is served from ``state/``, and a home it has not keeps the root
+# spelling -- including a fresh home, which keeps writing the root copy until the migration moves it.
+#
+# The one rung the auth-store ladder does not need: an EMPTY new spelling is not authoritative here.
+# An empty ``.env`` is a state Hermes itself produces (all a crashed ``hermes profile create`` leaves
+# behind) and it defines no keys, so honouring it would hide a populated root ``.env`` behind nothing.
+# Falling through instead is what makes an empty ``state/.env`` behave exactly as an empty root
+# ``.env`` does today: no keys, no identity claim. The size gate in this ladder is what keeps an
+# empty ``state/.env`` from shadowing populated root secrets.
+_ENV_FILE_CANDIDATES: tuple[str, ...] = ("state/.env", ".env")
+
+
+def _has_secrets(env_path: Path) -> bool:
+    """A ``.env`` worth reading. Unreadable counts as empty: the readers all fail soft to ``{}``,
+    so a stat this cannot take must not make the resolver raise for its ~30 callers."""
+    with contextlib.suppress(OSError):
+        return env_path.is_file() and env_path.stat().st_size > 0
+    return False
+
+
+def _resolve_env_path_for(home: Path) -> Path:
+    """The ``_ENV_FILE_CANDIDATES`` ladder against an explicit home: shared by the ambient
+    resolver below and the named-profile ``default_env_path_for`` (one ladder, not two).
+
+    The size gate is the whole point, not a copy of the db ladder's plain ``exists()``: an
+    empty ``state/.env`` is a state Hermes itself produces, so it falls through to the root
+    spelling rather than shadowing populated secrets behind nothing (the size gate in this
+    ladder is what keeps an empty ``state/.env`` from shadowing populated root secrets)."""
+    return next(
+        (candidate for rel in _ENV_FILE_CANDIDATES[:-1] if _has_secrets(candidate := home / rel)),
+        home / _ENV_FILE_CANDIDATES[-1],
+    )
+
+
 def get_env_path() -> Path:
-    """Return the path to the ``.env`` file under HERMES_HOME."""
-    return get_hermes_home() / ".env"
+    """Return the path to the ``.env`` file under HERMES_HOME.
+
+    Resolves ``_ENV_FILE_CANDIDATES``. This is the one answer -- ``hermes_cli.config.get_env_path``
+    delegates here rather than keeping a second copy of the same line, which is the drift this
+    ladder exists to prevent.
+    """
+    return _resolve_env_path_for(get_hermes_home())
+
+
+def default_env_path_for(home: str | Path) -> Path:
+    """Same ladder as ``get_env_path()``, for an EXPLICIT home instead of the ambient one.
+
+    Named-profile call sites resolve their profile home through this at call time (never from
+    ``os.environ``): a migrated profile reads ``state/.env``, an unmigrated or fresh one the
+    root spelling served until the migration moves it."""
+    return _resolve_env_path_for(Path(home))
 
 
 def apply_ipv4_preference(force: bool = False) -> None:

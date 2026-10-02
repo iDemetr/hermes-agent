@@ -135,11 +135,11 @@ def _resurrect_recoverable_canonical(db, profile_path, session_id):
             return False
         tip_id = _try(lambda: db.get_compression_tip(session_id), None) or session_id
         tip = (_try(lambda: db.get_session(tip_id), None) or row) if tip_id != session_id else row
-        from hermes_state import SessionDB
+        from hermes_state import SessionDB, default_db_path_for
         from hermes_state_registry import acquire
         if (tip.get("end_reason") or "") not in SessionDB.RECOVERABLE_END_REASONS:
             return False
-        wdb = acquire(Path(profile_path) / "state.db")
+        wdb = acquire(default_db_path_for(profile_path))
         try:
             return bool(wdb.unarchive_recoverable_session(session_id))
         finally:
@@ -234,7 +234,7 @@ def _profile_session_fields(row, profile_path):
     read-only attach (a writable ``SessionDB()`` waits up to 20s for the write lock + runs DDL
     and stalled the 5s roster poll); no/unreadable DB -> every field None (the readers swallow)."""
     def _read() -> dict:
-        db_path = Path(profile_path) / "state.db"
+        db_path = _lazy("hermes_state", "default_db_path_for")(profile_path)
         db = None
         if _try(db_path.exists, False):
             db = _try(lambda: _lazy("hermes_state", "SessionDB")(db_path=db_path, read_only=True), None)

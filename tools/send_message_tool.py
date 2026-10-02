@@ -335,11 +335,11 @@ def _not_configured_error(platform_name, platform, entry):
     from agent.secret_scope import load_env_file
     from gateway.config import _getenv
     from gateway.config_env import _ENV_ENABLE_CREDENTIALS
-    from hermes_constants import get_hermes_home
+    from hermes_constants import default_env_path_for, get_hermes_home
     home = get_hermes_home()
     env_names = list(_ENV_ENABLE_CREDENTIALS.get(platform) or (entry.required_env if entry else ()))
     names = "/".join(env_names) or "credentials"
-    env_path, config_path = home / ".env", home / "config.yaml"
+    env_path, config_path = default_env_path_for(home), home / "config.yaml"
     dotenv_keys = load_env_file(env_path)
     dotenv_state = (f"{names} present" if any(n in dotenv_keys for n in env_names) else f"no {names}") \
         if env_path.exists() else "missing"

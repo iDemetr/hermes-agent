@@ -314,8 +314,10 @@ def _workspace_dir(task_id: Optional[str]) -> Optional[str]:
     if os.environ.get("BH_AGENT_WORKSPACE"):
         return os.environ["BH_AGENT_WORKSPACE"]
     try:
+        from hermes_constants import get_hermes_cache_path
+
         safe = _TASK_ID_SAFE_RE.sub("_", str(task_id or "default"))[:80] or "default"
-        path = Path(get_hermes_home()) / "cache" / "browser-use" / "workspace" / safe
+        path = get_hermes_cache_path("browser-use") / "workspace" / safe
         path.mkdir(parents=True, exist_ok=True)
         return str(path)
     except Exception as e:
