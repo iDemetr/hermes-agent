@@ -48,11 +48,11 @@ _terminal_temp_pruned_once = False
 _BG_GROUP_RE = re.compile(r"^(hermes_bg_[A-Za-z0-9_-]+)\.(log|pid|exit)$")
 
 
-def _default_terminal_temp_dir() -> Path | None:
-    """Return HERMES_HOME/cache/terminal, or None if unresolvable."""
+def _default_terminal_temp_dir() -> "Path | None":
+    """Return the contract's ``cache``-category entry for the managed terminal temp dir."""
     try:
-        from hermes_constants import get_hermes_home
-        return get_hermes_home() / "cache" / "terminal"
+        from hermes_constants import get_hermes_cache_path
+        return get_hermes_cache_path("terminal")
     except Exception:
         return None
 
@@ -464,9 +464,9 @@ def host_gateway_child_env(
     (desktop, fleet restart, detached watcher) must not donate its dotenv to the
     multiplexer that owns the primary adapter map.
     """
-    from hermes_constants import get_default_hermes_root
+    from hermes_constants import get_default_profile_home
     return served_profile_child_env(
-        base=base, target_home=get_default_hermes_root(), inherit_credentials=True,
+        base=base, target_home=get_default_profile_home(), inherit_credentials=True,
     )
 
 
@@ -494,7 +494,7 @@ def strip_launch_profile_env(env: dict, target_home: str | Path | None = None) -
     gateway-wide multiplex flag on": the Desktop/dashboard backend serves ``?profile=B`` by
     installing a HERMES_HOME override without that flag."""
     from agent.secret_scope import _is_global_env, load_env_file
-    from hermes_constants import get_hermes_home_override, get_routing_process_hermes_home
+    from hermes_constants import default_env_path_for, get_hermes_home_override, get_routing_process_hermes_home
     target = target_home or get_hermes_home_override()
     if not target or not _is_routed_home(target):
         return env
@@ -516,9 +516,8 @@ def strip_launch_profile_env(env: dict, target_home: str | Path | None = None) -
     managed_names = {key.upper() for key in managed_dotenv_keys()}
     residue_names = {
         key.upper() for key in
-        set(load_env_file(launch_home / ".env")) | set(launch_dotenv_keys())
-        | set(TERMINAL_CONFIG_ENV_MAP.values()) | set(source_supplied_names())
-        if not _is_global_env(key.upper()) or key.upper().startswith("TERMINAL_")} - managed_names
+        set(load_env_file(default_env_path_for(launch_home))) | set(TERMINAL_CONFIG_ENV_MAP.values())
+        if not _is_global_env(key.upper()) or key.upper().startswith("TERMINAL_")}
     for key in [k for k in env if k.upper() in residue_names]:
         del env[key]
     # Authorization gates are the one residue a name list cannot see: a unit-file ``Environment=``

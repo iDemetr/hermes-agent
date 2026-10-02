@@ -17,13 +17,38 @@ from urllib.parse import quote
 import urllib.error
 import urllib.request
 
-from hermes_constants import get_hermes_home
+from hermes_constants import get_data_root_path, get_hermes_home
 from hermes_cli.source_releases import OFFICIAL_REPOSITORY, _GITHUB_ORIGIN, resolve_source_target
 
 logger = logging.getLogger(__name__)
 UPDATE_AVAILABLE_NO_COUNT = -1
 _UPDATE_CHECK_CACHE_SECONDS = 24 * 3600
 _UPDATE_CHECK_FAILURE_CACHE_SECONDS = 3600
+
+# One live update check may not outlive the desktop's install-health probe. That probe runs
+# ``hermes.exe --version`` with a 15 s budget (then retries once) on EVERY tree change — the
+# cache identity keys on the checkout HEAD, so a rebuild always misses — and the live legs
+# used to be 10 s each, sequential: the API commits tip, ``git ls-remote``, the fallback
+# pair for a renamed checkout branch, and the compare call, plus up to two channel reads.
+# A stalled network on a cache-miss boot therefore resolved a healthy install as missing and
+# parked the app on the first-run choice, which then self-healed the moment the failure
+# cache landed. Bound the whole live section instead: on expiry every remaining leg reports
+# fetch-failed, exactly as a dead network does today, and the 1 h failure cache keeps the
+# next probe fast. Arithmetic: the probe's own baseline is ~4 s, so 5 s here worst-cases
+# under 9 s against its 15 s budget.
+_LIVE_CHECK_BUDGET_SECONDS = 5.0
+
+
+def _leg_timeout(deadline: float | None, default: float) -> float | None:
+    """Seconds left for one network leg, or None when the budget is spent (skip the leg).
+
+    ``deadline=None`` keeps the historical per-leg default: only the update check threads a
+    deadline, every other caller is untouched.
+    """
+    if deadline is None:
+        return default
+    remaining = deadline - time.monotonic()
+    return max(1.0, remaining) if remaining > 0 else None
 
 
 def _quiet(fn, default=None):
@@ -57,7 +82,7 @@ def source_git_env() -> dict[str, str]:
 _GIT_TEXT_KW = {"text": True, "encoding": "utf-8", "errors": "replace"}
 
 
-def _git_run(args: list[str], *, cwd: Optional[Path] = None, timeout: int = 5, text: bool = True,
+def _git_run(args: list[str], *, cwd: Optional[Path] = None, timeout: float = 5, text: bool = True,
              git: str = "git"):
     """Read Git state without prompts, optional index writes, or inherited targeting."""
     from hermes_cli._subprocess_compat import windows_hide_flags
@@ -96,12 +121,14 @@ def _is_full_sha(value: Optional[str]) -> bool:
     return isinstance(value, str) and len(value) == 40 and all(c in "0123456789abcdefABCDEF" for c in value)
 
 
-def _github_compare(current_rev: str, target_rev: str, repository: str = OFFICIAL_REPOSITORY) -> Optional[dict]:
+def _github_compare(current_rev: str, target_rev: str, repository: str = OFFICIAL_REPOSITORY,
+                    timeout: float = 10) -> Optional[dict]:
     # Do not memoize this separately: force must bypass failed AND successful network results.
     if not (_is_full_sha(current_rev) and _is_full_sha(target_rev)):
         return None
     payload = _quiet(lambda: json.loads(_request(
-        f"https://api.github.com/repos/{repository}/compare/{current_rev}...{target_rev}")))
+        f"https://api.github.com/repos/{repository}/compare/{current_rev}...{target_rev}",
+        timeout=timeout)))
     return payload if isinstance(payload, dict) else None
 
 
@@ -111,7 +138,7 @@ def _github_compare_behind(current_rev: str, target_rev: str, repository: str = 
     return ahead if isinstance(ahead, int) and not isinstance(ahead, bool) and ahead >= 0 else None
 
 
-def _request(url: str, accept: str = "application/vnd.github+json") -> str:
+def _request(url: str, accept: str = "application/vnd.github+json", timeout: float = 10) -> str:
     """GET an api.github.com resource with the credential ladder in hermes_cli.github_api.
 
     A token GitHub rejects (401) drops this request to anonymous rather than
@@ -121,7 +148,7 @@ def _request(url: str, accept: str = "application/vnd.github+json") -> str:
 
     token = github_token()
     try:
-        return _request_with(url, accept, token)
+        return _request_with(url, accept, token, timeout=timeout)
     except urllib.error.HTTPError as exc:
         if token is None or exc.code != 401:
             exc.hermes_authenticated = token is not None  # which quota a 403/429 spent
@@ -134,17 +161,17 @@ def _request(url: str, accept: str = "application/vnd.github+json") -> str:
         raise
 
 
-def _request_with(url: str, accept: str, token: str | None) -> str:
+def _request_with(url: str, accept: str, token: str | None, timeout: float = 10) -> str:
     headers = {"Accept": accept, "User-Agent": "hermes-update-check"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=10) as response:
+    with urllib.request.urlopen(req, timeout=timeout) as response:
         return response.read(2 * 1024 * 1024).decode("utf-8-sig").strip()
 
 
 def _branch_tip(repository: str | None, branch: str, root: Path, git: str,
-                remote: str = "origin") -> tuple[str | None, bool, str | None]:
+                remote: str = "origin", deadline: float | None = None) -> tuple[str | None, bool, str | None]:
     """``(sha, missing, failure)``: ``missing`` only on a confirmed empty advertisement;
     ``failure`` names why no tip could be read, for the user-facing message."""
     # A successful empty ref advertisement alone proves a branch was deleted.
@@ -152,9 +179,12 @@ def _branch_tip(repository: str | None, branch: str, root: Path, git: str,
     failure = None
     if repository:
         from hermes_cli.github_api import describe_github_failure, github_token
+        api_timeout = _leg_timeout(deadline, 10)
+        if api_timeout is None:
+            return None, False, "update-check network budget spent before the tip probe."
         try:
             sha = _request(f"https://api.github.com/repos/{repository}/commits/{quote(branch, safe='')}",
-                           "application/vnd.github.sha")
+                           "application/vnd.github.sha", timeout=api_timeout)
         except Exception as exc:
             sha = None
             failure = describe_github_failure(exc, authenticated=github_token() is not None)
@@ -164,8 +194,11 @@ def _branch_tip(repository: str | None, branch: str, root: Path, git: str,
             failure = "api.github.com returned no commit for the branch."
         if branch == "main" and remote == "origin":
             return None, False, failure
+    ls_timeout = _leg_timeout(deadline, 10)
+    if ls_timeout is None:
+        return None, False, failure or "update-check network budget spent before ls-remote."
     result = _git_run(["ls-remote", "--exit-code", "--heads", remote, f"refs/heads/{branch}"],
-                      cwd=root, git=git, timeout=10)
+                      cwd=root, git=git, timeout=ls_timeout)
     if result is None:
         return None, False, failure or f"`git ls-remote {remote}` could not run."
     sha = result.stdout.split()[0] if result.returncode == 0 and result.stdout else None
@@ -292,7 +325,13 @@ def _resolve_channel(result: dict, channel: str, co: _Checkout, *, forward_only:
     """Resolve a release channel's target into ``result``; the SourceTarget, or None on error.
 
     A target with a pinned commit is final; one without names a branch to follow instead.
+    ``timeout=None`` skips the channel reads and reports release-unavailable, for a caller
+    whose network budget is already spent.
     """
+    if timeout is None:
+        result.update(error="release-unavailable",
+                      message="Update-check network budget spent before the channel lookup.")
+        return None
     try:
         source_target = resolve_source_target(channel, [co.git] if not co.embedded else None, co.root,
                                               repository=co.repository or OFFICIAL_REPOSITORY,
@@ -364,7 +403,9 @@ def _behind_count(co: _Checkout, target: str) -> tuple[int, list[dict]]:
             ["merge-base", "--is-ancestor", target, co.head], cwd=co.root, git=co.git)):
         return 0, []
     if co.repository:
-        payload = _github_compare(co.head, target, co.repository)
+        cmp_timeout = _leg_timeout(deadline, 10)
+        payload = _github_compare(co.head, target, co.repository, timeout=cmp_timeout) \
+            if cmp_timeout is not None else None
         ahead = (payload or {}).get("ahead_by")
         if isinstance(ahead, int) and not isinstance(ahead, bool) and ahead >= 0:
             return ahead, (_quiet(lambda: _commits(payload), []) if ahead else [])
@@ -372,7 +413,7 @@ def _behind_count(co: _Checkout, target: str) -> tuple[int, list[dict]]:
 
 
 def _check_branch(result: dict, co: _Checkout, selected_branch: str, *,
-                  heal: Optional[tuple[Path, dict]]) -> None:
+                   heal: Optional[tuple[Path, dict]], deadline: float | None = None) -> None:
     """Compare the checkout with ``selected_branch``'s remote tip, falling back to main if it was deleted."""
     result["branch"] = selected_branch
     remote = _branch_remote(co, selected_branch)
@@ -388,13 +429,14 @@ def _check_branch(result: dict, co: _Checkout, selected_branch: str, *,
         result["branch"] = "main"
         if heal:
             _heal_deleted_branch(*heal)
-        target, _, failure = _branch_tip(co.repository, "main", co.root, co.git, remote if co.embedded else "origin")
+        target, _, failure = _branch_tip(co.repository, "main", co.root, co.git, remote if co.embedded else "origin",
+                                         deadline=deadline)
     if target is None:
         result.update(error="fetch-failed",
                       message=f"Could not resolve the remote branch tip: {failure}" if failure
                       else "Could not resolve the remote branch tip.")
         return
-    behind, commits = _behind_count(co, target)
+    behind, commits = _behind_count(co, target, deadline=deadline)
     result["commits"] = commits
     result.update(targetSha=target, behind=behind, updateAvailable=behind != 0)
 
@@ -445,6 +487,7 @@ def check_for_updates(*, install_root: Path | None = None, home: Path | None = N
     if cached is not None:
         return {**cached, "dirty": co.dirty, "currentBranch": co.current_branch}
     result["fetchedAt"] = int(now * 1000)
+    deadline = time.monotonic() + _LIVE_CHECK_BUDGET_SECONDS
     source_target = None
     if not _is_full_sha(co.head):
         result.update(error="head-unavailable", message="Could not read the installed revision.")
@@ -457,7 +500,7 @@ def check_for_updates(*, install_root: Path | None = None, home: Path | None = N
         # Only a Desktop-configured branch the caller did not override is healed.
         heal = branch_config_path and not branch and configured_branch == selected_branch
         _check_branch(result, co, selected_branch,
-                      heal=(branch_config_path, desktop_config) if heal else None)
+                      heal=(branch_config_path, desktop_config) if heal else None, deadline=deadline)
     _write_cache(cache_file, identity, now, result)
     return result
 

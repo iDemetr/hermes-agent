@@ -51,6 +51,15 @@ def _root_level_relocation(side: str) -> tuple[str, str]:
     )
 
 
+def _relocation_under(side: str, category: str) -> tuple[str, str]:
+    """A placement row whose destination is inside *category* -- a name the home root must not hold."""
+    return next(
+        (name, target)
+        for name, target in layout.root_entries(side).items()
+        if target.startswith(f"{category}/") and name not in layout.category_names(side)
+    )
+
+
 def _head_alias() -> tuple[str, str]:
     """A legacy alias that is a direct child of the home (``whatsapp/session`` is not: it hides behind ``whatsapp``)."""
     return next((alias, canonical) for alias, canonical in layout.LEGACY_ALIASES if "/" not in alias)
@@ -220,3 +229,55 @@ def test_a_half_done_migration_is_not_mistaken_for_a_finished_one(tmp_path):
     assert (destination / "migrated.txt").is_file(), "the destination is populated, which is what makes this look finished"
     assert report.misplaced == (checker.Misplaced(name, "relocated", target),)
     assert report.is_failure
+
+
+def test_a_root_entry_renamed_into_a_category_is_relocated_not_excused_as_one(tmp_path):
+    """The bucket stays honest for a row whose destination is itself a declared CATEGORY.
+
+    ``pending_messages`` -> ``pending-messages`` renames the entry, and the migration does
+    relocate it (``category_relocations`` returns it for that category), so a copy at the root
+    is a home the migration has not reached and ``misplaced`` is the true verdict -- not a
+    violation invented by a validator that read a rename as a no-op. What the row must NOT
+    become is a category: a declared category is exempt from the check by its name, so
+    reclassifying it would exempt the root spelling too, and a stray file written back to the
+    root would go unreported -- the check bought silence by giving up the only thing it is for.
+    Asserted as a RELATIONSHIP, so the row keeps failing this if either table is edited.
+    """
+    name, target = next(
+        (entry, mapped)
+        for entry, mapped in layout.root_entries(layout.PROFILE).items()
+        if mapped in layout.category_names(layout.PROFILE) and entry not in layout.category_names(layout.PROFILE)
+    )
+    assert not layout.is_category(layout.PROFILE, name), "the old spelling is not the category"
+    assert layout.classify(layout.PROFILE, name) == (target, target)
+
+    home = _contract_home(tmp_path, layout.PROFILE)
+    (home / name).mkdir()
+    (home / name / "pending-abc.json").write_text("{}", encoding="utf-8")
+
+    report = checker.check_home(layout.PROFILE, home)
+
+    assert report.misplaced == (checker.Misplaced(name, "relocated", target),)
+    assert report.undeclared == (), "a declared relocation is a known name, not a regression"
+    assert not layout.undeclared_entries(layout.PROFILE, [name])
+
+
+def test_the_two_buckets_the_relocation_fixes_must_keep_catching_their_own_failures(tmp_path):
+    """What a naming fix must not cost: a name no table accounts for, and a declared entry
+    scattered at the root, are the two verdicts this validator exists to produce."""
+    side, category = layout.PROFILE, "cache"
+    home = _contract_home(tmp_path, side)
+    (home / "a-file-no-table-accounts-for").write_text("x", encoding="utf-8")
+    # An entry the contract places under cache/, written back to the root instead.
+    name, target = _relocation_under(side, category)
+
+    report = checker.check_home(side, home)
+
+    assert report.undeclared == ("a-file-no-table-accounts-for",)
+    # A home that ALSO holds the stray placement is not clean, and the stray one is named.
+    (home / name).write_text("scattered", encoding="utf-8")
+    scattered = checker.check_home(side, home)
+
+    assert scattered.undeclared == ("a-file-no-table-accounts-for",)
+    assert scattered.misplaced == (checker.Misplaced(name, "relocated", target),)
+    assert scattered.is_failure and report.is_failure

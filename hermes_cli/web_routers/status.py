@@ -27,7 +27,7 @@ from gateway.status_served import local_liveness_pid
 from hermes_cli import __release_date__
 from hermes_cli.config import get_config_path, get_env_path
 from hermes_cli.version_info import get_version_info
-from hermes_constants import get_process_hermes_home, profile_name_for_home
+from hermes_constants import get_hermes_home_path, get_process_hermes_home, profile_name_for_home
 from hermes_cli.web_models import CuratorPause, LearningNodeRef, LearningNodeEdit, DebugShareRequest
 from hermes_cli.web_routers._common import config_scoped_to_thread, destructive_profile, scoped_to_thread
 from pathlib import Path
@@ -293,7 +293,11 @@ async def _resolve_gateway_status(profile_dir: Optional[Path], health_url) -> di
     unchanged. The module-level probe references are handed to the resolver so the
     ``monkeypatch.setattr(gateway.status, "get_running_pid_cached", ...)`` seam still intercepts.
     """
-    local_runtime = (read_runtime_status(path=profile_dir / "gateway_state.json")
+    local_runtime = (read_runtime_status(
+                         path=get_hermes_home_path(
+                             "gateway_state.json", category="state", home=profile_dir
+                         )
+                     )
                      if profile_dir else read_runtime_status())
     liveness = await run_in_threadpool(lambda: resolve_gateway_liveness(
         profile_dir=profile_dir, runtime=local_runtime,

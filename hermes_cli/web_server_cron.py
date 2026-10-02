@@ -427,8 +427,15 @@ def _gateway_intentionally_stopped(profile: Optional[str]) -> bool:
     Any resolution or parse failure returns False (fail open toward retry).
     """
     import json as _json
+
+    from hermes_constants import get_hermes_home_path
+
     try:
-        data = _json.loads((_cron_profile_home(profile)[1] / "gateway_state.json").read_text(encoding="utf-8-sig"))
+        data = _json.loads(
+            get_hermes_home_path(
+                "gateway_state.json", category="state", home=_cron_profile_home(profile)[1]
+            ).read_text(encoding="utf-8-sig")
+        )
         return isinstance(data, dict) and data.get("desired_state") == "stopped"
     except Exception:
         return False

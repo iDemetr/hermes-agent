@@ -264,7 +264,11 @@ def check_config(groq_key, eleven_key):
         warn("config.yaml", "not found — using defaults")
 
     # Voice mode state
-    voice_mode_path = HERMES_HOME / "gateway_voice_mode.json"
+    from hermes_constants import get_hermes_home_path
+
+    voice_mode_path = get_hermes_home_path(
+        "gateway_voice_mode.json", category="state", home=HERMES_HOME
+    )
     if voice_mode_path.exists():
         try:
             import json
