@@ -184,8 +184,25 @@ function profileBackendParentEnv({
 }
 
 /**
+ * The install side of the layout, mirroring hermes_constants.get_install_root_dir:
+ * HERMES_INSTALL_DIR when the machine declared one, else the hermes home (the
+ * single-tree layout, where the data root IS the install root). The store lives
+ * here, not under the data root, once the two are split.
+ */
+function resolveInstallRootDir({
+  currentEnv = process.env,
+  platform = process.platform,
+  homedir = os.homedir()
+}: any = {}): string {
+  const pathModule = pathModuleForPlatform(platform)
+  const declared = currentEnv?.HERMES_INSTALL_DIR
+  if (declared) return pathModule.resolve(declared)
+  return resolveDesktopHermesHome({ home: homedir, env: currentEnv, platform })
+}
+
+/**
  * PATH with the entries under the PM store (HERMES_RUNTIME_DIR, else
- * <hermes home>/tools, as pm.environments.store_root resolves it) moved to the
+ * <install root>/tools, as pm.environments.store_root resolves it) moved to the
  * front, every other entry kept in order. Hermes's own children must run the
  * store's uv/node/npm, but shell-path.ts puts the user's login-shell entries
  * (nvm, Homebrew, ~/.local/bin) ahead of the inherited PATH, which is where
@@ -197,8 +214,8 @@ function storeFirstPath(
 ) {
   const pathModule = pathModuleForPlatform(platform)
   const delimiter = delimiterForPlatform(platform)
-  const hermesHome = resolveDesktopHermesHome({ home: homedir, env: currentEnv, platform })
-  const roots = [currentEnv?.HERMES_RUNTIME_DIR, pathModule.join(hermesHome, 'tools')].filter(Boolean)
+  const installRoot = resolveInstallRootDir({ currentEnv, platform, homedir })
+  const roots = [currentEnv?.HERMES_RUNTIME_DIR, pathModule.join(installRoot, 'tools')].filter(Boolean)
 
   const owned = (entry: string) =>
     roots.some(root => {
@@ -252,5 +269,6 @@ export {
   pathEnvKey,
   POSIX_SANE_PATH_ENTRIES,
   profileBackendParentEnv,
+  resolveInstallRootDir,
   storeFirstPath
 }

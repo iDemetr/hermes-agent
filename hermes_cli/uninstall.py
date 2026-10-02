@@ -368,11 +368,24 @@ _GATEWAY_SERVICE_REMOVERS = {
 
 def _hermes_path_markers(hermes_home: Path, *, include_managed_bin: bool = False) -> list[str]:
     """Prefixes identifying Hermes-owned User-PATH entries (prefix match sweeps git\cmd, git\bin,
-    node...). ``include_managed_bin`` adds ``<root>\bin`` (launchers + managed uv) — only when that
-    dir is about to be deleted, so a keep-data uninstall keeps the working uv resolvable."""
-    root = str(hermes_home).rstrip("\\/")
-    subs = ("hermes-agent", "git", "node", "venv") + (("bin",) if include_managed_bin else ())
-    return [f"{root}\\{sub}" for sub in subs]
+    node...). ``include_managed_bin`` adds each root's ``bin`` (launchers + managed uv) — only when
+    that dir is about to be deleted, so a keep-data uninstall keeps the working uv resolvable. On a
+    split install the canonical bin is the INSTALL root's while the data root may still name a stale
+    one, so both roots contribute the marker."""
+    roots = [str(hermes_home).rstrip("\\/")]
+    if include_managed_bin:
+        try:
+            from hermes_constants import get_install_root_dir
+
+            install_root = str(Path(get_install_root_dir()).resolve()).rstrip("\\/")
+            if install_root.casefold() not in {r.casefold() for r in roots}:
+                roots.append(install_root)
+        except Exception:  # noqa: BLE001 - an unresolvable anchor must not block the sweep
+            pass
+    subs = ("hermes-agent", "git", "node", "venv")
+    if include_managed_bin:
+        return [f"{root}\\{sub}" for root in roots for sub in (*subs, "bin")]
+    return [f"{root}\\{sub}" for root in roots for sub in subs]
 
 
 def remove_path_from_windows_registry(hermes_home: Path, *, include_managed_bin: bool = False) -> list[str]:
@@ -553,8 +566,8 @@ def remove_windows_bin_launchers(*, windows: bool | None = None) -> list[Path]:
     if not windows:
         return []
     try:
-        from hermes_constants import get_default_hermes_root
-        bin_dir = get_default_hermes_root() / "bin"
+        from hermes_constants import get_install_root_dir
+        bin_dir = get_install_root_dir() / "bin"
     except Exception as e:
         log_warn(f"Could not locate the managed binary dir: {e}")
         return []
