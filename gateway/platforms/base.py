@@ -870,9 +870,20 @@ def _media_delivery_recency_seconds() -> float:
 
 
 def _kanban_board_db_paths() -> List[Path]:
-    """Named-board ``kanban.db`` stores (+ sidecars): they sit beside the ATTACHMENTS dir
-    ``_kanban_attachment_roots`` allowlists and hold every task, comment and run transcript."""
-    return [board / name for board in _kanban_board_dirs() for name in _sqlite_files("kanban.db")]
+    """Every board's ``kanban.db`` (+ sidecars): the denylist side of the attachment allowlist.
+
+    The default board's store is the contract's DATA-root entry, so its path comes from
+    ``get_data_root_path``; the named ones sit beside the ATTACHMENTS dir
+    ``_kanban_attachment_roots`` allowlists. Both halves are here because of the non-strict
+    delivery mode: it allows anything the denylist does not name, so a relocation that left
+    the default board's new path off this list would hand a model a way to read every task,
+    comment and run transcript on the shared board.
+    """
+    from hermes_constants import get_data_root_path
+
+    default = get_data_root_path("kanban.db", category="kanban", root=_kanban_root())
+    return [*(default.parent / name for name in _sqlite_files(default.name)),
+            *(board / name for board in _kanban_board_dirs() for name in _sqlite_files("kanban.db"))]
 
 
 def _media_delivery_denied_paths() -> List[Path]:

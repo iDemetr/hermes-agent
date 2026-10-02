@@ -37,11 +37,19 @@ def desktop_userdata_dir() -> Path:
 def source_built_gui_artifacts(hermes_home: Path) -> "list[Path]":
     """GUI build artifacts produced by ``hermes desktop`` inside the checkout (same ``hermes-agent/`` layout
     install.sh uses). The Python agent runs from source + venv and never needs the Electron build output or
-    node_modules (the workspace-root node_modules only carries Electron, ~200MB)."""
+    node_modules (the workspace-root node_modules only carries Electron, ~200MB).
+
+    The build receipt is read through the contract rather than spelled: the data root declares
+    ``desktop-build-stamp.json`` under ``cache/``, and a cleaner that kept the old spelling would
+    report the receipt as still installed after the relocation moved it.
+    """
+    from hermes_constants import get_data_root_path
+
     agent_root = hermes_home / "hermes-agent"
     desktop_dir = agent_root / "apps" / "desktop"
     return [desktop_dir / "dist", desktop_dir / "release", desktop_dir / "node_modules",
-            agent_root / "node_modules", hermes_home / "desktop-build-stamp.json"]
+            agent_root / "node_modules",
+            get_data_root_path("desktop-build-stamp.json", category="cache", root=hermes_home)]
 
 
 def packaged_gui_app_paths() -> "list[Path]":

@@ -23,7 +23,6 @@ from typing import Any, Callable, NamedTuple, Optional
 
 from hermes_constants import (
     _get_platform_default_hermes_home,
-    get_hermes_home,
     get_hermes_home_path,
     get_process_hermes_home,
 )
@@ -206,7 +205,7 @@ def record_start_and_check_storm(
     """Record this start; :class:`StormInfo` when > ``max_starts`` landed in ``window_s``.
     Best-effort: a broken ``gateway-starts.log`` ledger is logged and swallowed, never fatal."""
     try:
-        path = get_hermes_home() / "gateway-starts.log"
+        path = get_hermes_home_path("gateway-starts.log", category="logs")
         path.parent.mkdir(parents=True, exist_ok=True)
         now = datetime.now(timezone.utc).timestamp()
         existing: list[float] = []
