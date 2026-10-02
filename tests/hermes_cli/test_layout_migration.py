@@ -22,7 +22,9 @@ import pytest
 
 from hermes_cli.layout_migration import (
     MACHINE_PAYLOAD,
+    all_profile_homes,
     marker_path,
+    migrate_all_profiles,
     migrate_data_root,
     migrate_machine_root,
     migrate_profile_home,
@@ -465,3 +467,317 @@ def test_the_snapshot_tree_converges_into_backups_and_the_root_spelling_is_absen
         ("state-snapshots", "relocated", "backups")
     ], report_2.misplaced
 
+
+
+def _profiles_root(tmp_path):
+    """A data root holding three profile homes, plus the debris a real one accumulates."""
+    data_root = tmp_path / "userdata" / "current"
+    for name in ("creator", "default", "job-hunter"):
+        home = data_root / "profiles" / name
+        home.mkdir(parents=True)
+        (home / "config.yaml").write_text("model: x\n", encoding="utf-8")
+    # A tombstoned profile: still a directory, still reported, still no-opped.
+    tombstoned = data_root / "profiles" / ".deleted"
+    tombstoned.mkdir()
+    (tombstoned / "retired").write_text("deleted\n", encoding="utf-8")
+    # Not a directory, and not a profile: a stray file at the profiles root.
+    (data_root / "profiles" / "README.txt").write_text("not a profile\n", encoding="utf-8")
+    return data_root
+
+
+def test_all_profile_homes_returns_real_directories_in_name_order(tmp_path):
+    """Membership is "which directories exist", not "which profiles are healthy".
+
+    The served-set enumerator would drop the tombstoned home and any marker-less
+    directory, and this must not: a coverage report whose membership shrinks with the
+    thing it reports can print "all converged" over nothing at all.
+    """
+    data_root = _profiles_root(tmp_path)
+
+    found = all_profile_homes(data_root)
+
+    assert found == [data_root / "profiles" / name for name in ("creator", "default", "job-hunter")], found
+    # Name order, not listing order: the table is diffed between runs.
+    assert [home.name for home in found] == sorted(home.name for home in found)
+    assert not any(home.name == ".deleted" for home in found), "the tombstone dir is not a profile"
+    assert not any(home.name == "README.txt" for home in found), "a stray file is not a profile home"
+
+
+def test_all_profile_homes_is_empty_rather_than_raising_without_a_profiles_tree(tmp_path):
+    assert all_profile_homes(tmp_path / "nowhere") == []
+
+
+def test_migrate_all_profiles_converges_every_home_it_returns_one_report_each_in_order(tmp_path):
+    from hermes_home_layout_check import check_home
+    import hermes_home_layout as layout
+
+    data_root = _profiles_root(tmp_path)
+    homes = all_profile_homes(data_root)
+    for home in homes:
+        _stamp(home / "state-snapshots" / "20260901-040000" / "state.db", 0)
+        _stamp(home / "state.db", 0)
+        _stamp(home / ".env", 0)
+
+    results = migrate_all_profiles(data_root)
+
+    assert [home for home, _ in results] == homes, "one pair per enumerated home, in order"
+    assert len(results) == len(homes) and len({id(r) for _, r in results}) == len(results), (
+        "each home gets its OWN report; a shared one would collapse five homes into one"
+    )
+    for home, report in results:
+        assert not report.conflicts, (home, report.conflicts)
+        # Converged means DRAINED, and drained is the only convergence marker this pass has.
+        assert not (home / "state-snapshots").exists(), home
+        assert (home / "backups" / "20260901-040000" / "state.db").is_file(), home
+        assert (home / "state" / "state.db").is_file(), home
+        assert (home / "state" / ".env").is_file(), home
+        # And the validator agrees with the pass's own claim, independently.
+        check = check_home(layout.PROFILE, home)
+        assert not check.misplaced, (home, check.misplaced)
+        assert not check.undeclared, (home, check.undeclared)
+
+
+def test_a_second_fleet_call_is_a_no_op_for_every_profile(tmp_path):
+    """Idempotence across the WHOLE set, not for one home.
+
+    Per-home idempotence is already covered above; what this adds is that running the
+    fleet twice converges nothing the second time, so "run it until it is quiet" is a
+    safe instruction to give someone holding five real profiles.
+    """
+    data_root = _profiles_root(tmp_path)
+    for home in all_profile_homes(data_root):
+        _stamp(home / "state-snapshots" / "20260901-040000" / "state.db", 0)
+
+    first = migrate_all_profiles(data_root)
+    assert any(report.changed for _, report in first), "the first call has work to do"
+
+    second = migrate_all_profiles(data_root)
+
+    for (home, report), (again, same) in zip(first, second):
+        assert again == home
+        assert not report.conflicts and not same.conflicts, (home, same.conflicts)
+        assert not same.changed, (home, same.as_dict())
+        assert not (home / "state-snapshots").exists(), "a drained source is never re-touched"
+
+
+def test_the_fleet_report_distinguishes_a_profile_that_moved_from_one_already_converged(tmp_path):
+    """One profile arrives holding a relocation; its siblings hold none. Both must be told apart.
+
+    ``MigrationReport.changed`` is the whole distinction, and a summary that printed only a
+    total would say the same thing about "converged five homes" and "moved one file, then
+    found four already done" — the first claim is what an operator needs to make.
+    """
+    data_root = _profiles_root(tmp_path)
+    busy, quiet = all_profile_homes(data_root)[0], all_profile_homes(data_root)[1]
+    _stamp(busy / "state-snapshots" / "20260901-040000" / "state.db", 0)
+
+    results = dict((home, report) for home, report in migrate_all_profiles(data_root))
+
+    assert results[busy].changed and results[busy].moved, "the busy profile reports what it moved"
+    assert not results[quiet].changed, "a home with nothing to move reports nothing"
+    assert results[quiet].conflicts == [], "no conflict is not a failure"
+
+    # The settled fleet, run again: nobody moved anything this time.
+    assert all(not report.changed for _, report in migrate_all_profiles(data_root))
+
+
+def test_a_conflict_in_one_profile_does_not_stop_the_others_and_is_still_reported(tmp_path):
+    """An unresolvable collision is a per-profile fact, not a fleet-wide abort.
+
+    The collision is manufactured the way the machine produces one: the same file in
+    both places with EQUAL mtimes and DIFFERENT bytes, which the merge refuses rather than
+    guess at. If the loop stopped there, the profiles after it would silently never be
+    migrated and the run would print a clean summary over three of five homes.
+    """
+    data_root = _profiles_root(tmp_path)
+    homes = all_profile_homes(data_root)
+    blocked, after = homes[0], homes[-1]
+    source = _stamp(blocked / "state.db", 0)
+    destination = _stamp(blocked / "state" / "state.db", 0)
+    destination.write_text("the other copy", encoding="utf-8")
+    os.utime(source, (destination.stat().st_atime, destination.stat().st_mtime))
+    for home in (homes[1], after):
+        _stamp(home / "state-snapshots" / "20260901-040000" / "state.db", 0)
+
+    results = migrate_all_profiles(data_root)
+
+    by_home = dict(results)
+    assert str(source) in by_home[blocked].conflicts, by_home[blocked].conflicts
+    assert source.is_file() and destination.is_file(), "neither side of a conflict is touched"
+    # The homes BEFORE and AFTER the conflicting one both converged.
+    for home in (homes[1], after):
+        assert by_home[home].moved, (home, by_home[home].as_dict())
+        assert (home / "backups" / "20260901-040000" / "state.db").is_file(), home
+    assert [home for home, _ in results] == homes, "every home is still reported, conflict or not"
+
+
+def test_the_fleet_entry_point_exits_non_zero_on_any_conflict_and_stays_profile_only(
+    tmp_path, monkeypatch, capsys
+):
+    """The flag converges PROFILES, and the machine/data passes stay out of it.
+
+    Both halves matter on a live machine. The machine and data roots are already
+    converged by the time anyone runs this, so repeating them would report work nobody
+    asked for as work someone needed; and a conflict is exactly the case where the exit
+    status is the only signal a script can read, so it has to be non-zero.
+    """
+    from hermes_cli import layout_migration
+
+    data_root = _profiles_root(tmp_path)
+    blocked = all_profile_homes(data_root)[0]
+    source = _stamp(blocked / "state.db", 0)
+    destination = _stamp(blocked / "state" / "state.db", 0)
+    destination.write_text("the other copy", encoding="utf-8")
+    os.utime(source, (destination.stat().st_atime, destination.stat().st_mtime))
+
+    ran: list[str] = []
+    monkeypatch.setattr(
+        layout_migration, "migrate_machine_root", lambda *a, **k: ran.append("machine") or _report()
+    )
+    monkeypatch.setattr(
+        layout_migration, "migrate_data_root", lambda *a, **k: ran.append("data") or _report()
+    )
+    monkeypatch.setattr(
+        layout_migration,
+        "migrate_all_profiles",
+        lambda *a, **k: [(blocked, layout_migration.MigrationReport(
+            install_root=blocked, data_root=blocked, conflicts=[str(source)]))],
+    )
+
+    code = layout_migration.main(["--all-profiles"])
+
+    out = capsys.readouterr().out
+    assert code == 1, "a conflict anywhere in the fleet must fail the command"
+    assert ran == [], f"--all-profiles must not run the machine or data passes: {ran}"
+    assert str(source) in out, "the conflict is named in full, not summarised away"
+    assert all(name in out for name in ("profile", "conflicts", "misplaced=", "undeclared=")), out
+
+
+def test_the_zero_argument_entry_point_still_converges_the_active_profile_only(tmp_path, monkeypatch):
+    """No flag, unchanged behaviour: the machine root, the data root, the ACTIVE profile.
+
+    The regression this guards is the tempting one — wiring the fleet pass into the CLI
+    start, which would walk five real profiles on every launch. ``argv=None`` has to keep
+    reading the ACTIVE profile only, and this pins it.
+    """
+    from hermes_cli import layout_migration
+
+    data_root = _profiles_root(tmp_path)
+    active = tmp_path / "active"
+    active.mkdir()
+    _stamp(active / "state-snapshots" / "x" / "state.db", 0)
+    every = all_profile_homes(data_root)
+    _stamp(every[0] / "state-snapshots" / "untouched" / "state.db", 0)
+
+    seen: list[Path] = []
+    monkeypatch.setattr(
+        layout_migration, "migrate_machine_root", lambda *a, **k: _report()
+    )
+    monkeypatch.setattr(layout_migration, "migrate_data_root", lambda *a, **k: _report())
+    monkeypatch.setattr(
+        layout_migration,
+        "migrate_profile_home",
+        lambda home=None, **k: seen.append(home) or _report(),
+    )
+    # argv=None reads sys.argv, so pin it to "no flags" -- this exercises the genuine
+    # zero-argument call, which is how `python -m hermes_cli.layout_migration` arrives here.
+    monkeypatch.setattr("sys.argv", ["python -m hermes_cli.layout_migration"])
+
+    layout_migration.main()
+
+    assert seen == [None], "home=None means get_hermes_home(): the active profile, exactly as before"
+    assert (every[0] / "state-snapshots").is_dir(), "no flag means no other profile is walked"
+
+
+def test_the_shared_category_junctions_are_never_relocation_targets(tmp_path):
+    """``lsp`` and ``pets`` are junctions to ``<data root>/shared`` in a real profile home.
+
+    The declared-convention pair is what makes them safe: the validator judges a link by
+    NAME (:func:`hermes_home_layout_check._is_directory`) so it never descends one, and the
+    removal guard never recurses into one. What is pinned here is the third half — that
+    neither name is a relocation SOURCE at all, so the mover has nothing to walk into. If
+    either became a placement row, this test would name the tree whose deletion is at risk
+    instead of leaving it to be discovered on a real machine.
+    """
+    from hermes_cli.layout_migration import RELOCATED_PROFILE_CATEGORIES, category_relocations
+
+    shared = tmp_path / "shared"
+    home = tmp_path / "profiles" / "coder"
+    home.mkdir(parents=True)
+    (home / "config.yaml").write_text("model: x\n", encoding="utf-8")
+    for name in ("lsp", "pets"):
+        (shared / name).mkdir(parents=True)
+        (shared / name / "payload").write_text("shared\n", encoding="utf-8")
+
+    sources = [
+        entry.relpath
+        for category in RELOCATED_PROFILE_CATEGORIES
+        for entry in category_relocations("profile", category)
+    ]
+
+    assert not {"lsp", "pets"} & set(sources), f"a junction must never be a relocation source: {sources}"
+    report = migrate_profile_home(home)
+    assert not any(name in line for line in report.conflicts for name in ("lsp", "pets")), report.conflicts
+    assert not any(name in line for line in report.kept for name in ("lsp", "pets")), report.kept
+
+
+def test_the_pending_messages_category_is_reachable_by_the_pass(tmp_path):
+    """A spool file stranded at the root has to be able to reach its category.
+
+    The contract declared BOTH sides of this already -- ``Category("pending-messages")`` and the
+    rename row ``pending_messages -> pending-messages`` -- and the writer was repointed to the
+    category path long ago (``gateway.shutdown_flush._canonical_flush_dir`` resolves the row).
+    What was missing was ``pending-messages`` in ``RELOCATED_PROFILE_CATEGORIES``, which is the
+    list the pass iterates, so the row was correct and unreachable at the same time: the
+    validator reported ``misplaced`` on every re-run and nothing ever moved.
+
+    So the assertion is the MOVE, not the row. A category absent from that list and a category
+    whose every reader is already repointed produce an identical report, which is exactly why the
+    stale root spelling survived a pass that claimed to converge the home.
+    """
+    home = tmp_path / "profiles" / "creator"
+    spool = home / "pending_messages" / "session-1.json"
+    _stamp(spool, 0)
+
+    report = migrate_profile_home(home)
+
+    canonical = home / "pending-messages" / "session-1.json"
+    assert canonical.is_file(), f"spool stranded at the root; report={report.as_dict()}"
+    assert (home / "pending_messages").exists() is False, "the root spelling must be drained"
+    assert not report.conflicts, report.conflicts
+
+    # Idempotent: the second run has nothing left to move, and re-running must not
+    # re-create an empty category beside a home that has already converged.
+    assert not migrate_profile_home(home).moved
+
+
+def test_a_populated_legacy_alias_converges_while_an_empty_one_is_only_retired(tmp_path):
+    """``LEGACY_ALIASES`` was reachable for the EMPTY case only, and that is a half-answer.
+
+    ``get_hermes_dir`` hands a reader the root spelling while it holds anything, so a POPULATED
+    alias is a directory the reader is still being served from -- the one case with something to
+    converge. The pass could only ``rmdir`` the empty stubs and reported the populated ones as
+    ``kept`` forever, so a real screenshot sat at a profile root indefinitely while the report
+    said the home had converged.
+
+    The three cases are pinned together because they are one table and three questions about it:
+    populated moves, empty-in-a-relocated-category is retired as the existing rule says, and
+    empty-in-a-category-this-pass-does-not-relocate (``pairing`` -> ``platforms/pairing``,
+    because ``platforms`` is not in ``RELOCATED_PROFILE_CATEGORIES``) is left exactly as found.
+    The last is the one that must not "helpfully" start deleting stubs: ``pairing/`` is empty on
+    every real profile here, ``get_hermes_dir`` ignores an empty one, and retiring it is not
+    this pass's call.
+    """
+    home = tmp_path / "profiles" / "creator"
+    shot = home / "browser_screenshots" / "browser_screenshot_6462049a.png"
+    _stamp(shot, 0)
+    (home / "audio_cache").mkdir(parents=True)
+    (home / "pairing").mkdir(parents=True)
+
+    migrate_profile_home(home)
+
+    assert (home / "cache" / "screenshots" / shot.name).is_file(), "a populated alias must move"
+    assert not (home / "browser_screenshots").exists()
+    assert not (home / "audio_cache").exists(), "an empty stub in a relocated category is retired"
+    assert not (home / "cache" / "audio").exists(), "retiring a stub must not create its canonical"
+    assert (home / "pairing").is_dir(), "an alias whose category this pass does not relocate stays"

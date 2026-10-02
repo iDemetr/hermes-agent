@@ -49,6 +49,9 @@ Every top-level directory a home can hold, and what may be deleted from it. The 
 | `pending` | Staged authored content awaiting /memory pending or /skills pending review: pending/<memory\|skills>/<id>.json, each a proposed write nothing has applied yet. | No | Created on first write |
 | `scripts` | User scripts referenced by cron and webhooks. | No | Created on first write |
 | `pending-messages` | Outbound messages buffered during shutdown. | Yes | Created on first write |
+| `workspace` | The user project tree plugins keep state under, currently workspace/meetings/ for the google_meet plugin. User-authored; never relocated. | No | Created on first write |
+| `home` | Back-compat HOME for tool subprocesses (containers persist state here): hermes_constants.get_subprocess_home(). | No | Created on first write |
+| `.curator_backups` | Content-addressed skill-content blobs for tools/skill_ledger.py (blobs/). Distinct from the curator's tar snapshots under skills/.curator_backups/. | No | Created on first write |
 
 ### Data side
 
@@ -116,6 +119,7 @@ These names must stay at their side's home root. They are not all pinned for the
 | `config.yaml` | Identity detection. `hermes_constants._HERMES_HOME_MARKERS` reads it to decide a directory is a Hermes home at all, so moving it makes the home an ordinary folder. |
 | `SOUL.md` | Identity detection (`_PROFILE_IDENTITY_MARKERS`). |
 | `profile.yaml` | Identity detection (`_PROFILE_IDENTITY_MARKERS`). |
+| `.no-bundled-skills` | A marker file whose **meaning is its location**. Written by `hermes_cli.profiles` (`profile create --no-skills`) and `hermes_cli.skills_hub.set_bundled_skills_opt_out` (`hermes skills opt-out`); read on every sync by `tools/skills_sync.py` and by `hermes_cli.profiles.profile_skips_bundled`. It is pinned rather than relocated because its readers resolve a bare `<home>/.no-bundled-skills` literal, and because the failure of moving it is not an orphaned receipt: it is a profile that silently regains the whole bundled skill set the operator opted out of. Its three lines of prose are also why it is a file and never a category. It is **not** a `DATA_ROOT_MARKERS`-style marker: those are declared-but-inert, and four call sites read this one. |
 | `.hermes-update-in-progress` | Read at the home root by four owners that are **not Python** and none of which reads this table: the Electron desktop (`apps/desktop/electron/update-marker.ts`, `remote-lifecycle.ts`, `managed-ssh-update.ts`), the Tauri updater (`apps/bootstrap-installer/src-tauri/src/paths.rs` plus twelve sites in `update.rs`), `scripts/desktop-update/posix.sh` and `scripts/desktop-update/windows.ps1`. Relocating it put the update guard in two files, and two updaters — one Python, one not — would each have held "the" lock at once. |
 | `.hermes-update-in-progress.mutex` | The desktop's sidecar mutex (the same `remote-lifecycle.ts` sites as the marker it guards). It travels with the marker and is pinned for the same reason. |
 | `gateway.sock` | **Its location is part of what it is.** `gateway/control_socket.resolve_server_socket_path` keeps the socket at the home root only while the whole path fits `_MAX_UNIX_PATH` (100 bytes, a margin under the `sun_path` cap); a deeper home gets the socket in the temp dir plus the pointer below. Inserting `state/` makes every path six bytes longer, which does not move that boundary — it pushes *more* homes over it. It is also a live bind address: the migration renames, and a renamed socket is an address every already-connected client is still holding. |
@@ -137,7 +141,7 @@ Entries that once sat at a home root and now live inside a category. Rows are or
 
 ### Profile side
 
-21 further root entries map a category to itself and are left out of the table: they are the categories of this side, and the category table above is where they live, saying which 9 of them a fresh home scaffolds and which 13 appear on first write.
+24 further root entries map a category to itself and are left out of the table: they are the categories of this side, and the category table above is where they live, saying which 9 of them a fresh home scaffolds and which 16 appear on first write.
 
 | At the home root | Canonical path | What it is |
 | --- | --- | --- |

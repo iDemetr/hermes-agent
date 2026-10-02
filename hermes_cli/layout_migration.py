@@ -44,6 +44,7 @@ stale entry is dropped.
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import shutil
@@ -465,8 +466,17 @@ class SubcategoryRelocation:
 # per-category constant (a ``STATE_CATEGORY`` beside this) would be a second home for a fact the
 # placement table already carries as each row's first path segment. Adding a category here is the
 # switch that says its readers are repointed.
+#
+# ``pending-messages`` was the one row that made that switch load-bearing rather than conventional:
+# the contract declares BOTH ``Category("pending-messages")`` and the rename row
+# ``pending_messages -> pending-messages``, so the row was correct and unreachable at the same
+# time. This tuple is what the pass iterates, so a category missing from it is a home-root entry
+# nothing can ever move -- the validator reported it as ``misplaced`` forever and every re-run was
+# a no-op. The reader side was already repointed: ``gateway.shutdown_flush._canonical_flush_dir``
+# resolves the contract row and writes the CATEGORY path, so nothing writes the root spelling any
+# more and the only thing standing between a spooled message and its category was this list.
 RELOCATED_PROFILE_CATEGORIES: tuple[str, ...] = (
-    "cache", "state", "runtime", "logs", "backups",
+    "cache", "state", "runtime", "logs", "backups", "pending-messages",
 )
 
 # The DATA-root categories this module relocates, same rule: a category is here because every
@@ -701,16 +711,22 @@ def _undo_companions(actions: list[tuple[str, Path, Path]], conflicts: list[str]
     actions.clear()
 
 
-def _empty_legacy_dirs(side: str, category: str) -> tuple[tuple[str, str], ...]:
+def _legacy_dirs(side: str, category: str) -> tuple[tuple[str, str], ...]:
     """``(legacy_dir, canonical)`` pairs whose canonical home is under *category*.
 
     The legacy-alias table declares directories a reader used to open at the home root and
-    now opens under a category. A POPULATED one is data the reader is still being served
-    and this pass must not touch: it is that reader's own fallback, and deleting it is the
-    data loss. An EMPTY one is the only kind left over from the days when
-    ``hermes_cli.config`` scaffolded the legacy names into every fresh home, and it is
-    exactly the stub ``get_hermes_dir``'s emptiness rule exists to ignore -- removing it
-    retires the name without the reader ever noticing.
+    now opens under a category. A POPULATED one is data the reader is still being served:
+    ``get_hermes_dir`` hands back the root spelling while it holds anything, so the reader has
+    not finished moving even though every writer was repointed years ago. An EMPTY one is the
+    only kind left over from the days when ``hermes_cli.config`` scaffolded the legacy names
+    into every fresh home, and it is exactly the stub ``get_hermes_dir``'s emptiness rule
+    exists to ignore -- removing it retires the name without the reader ever noticing.
+
+    One table, both verdicts, because they are the same question asked of the same row: what
+    does this alias hold right now. Splitting them across two hand-kept lists is how a
+    populated alias ends up in neither, which is the bug the populated branch below exists to
+    close -- ``browser_screenshots/`` sat at a profile root, holding a real screenshot, and the
+    pass reported it forever instead of moving it, because only the EMPTY case was reachable.
     """
     return tuple(
         (alias, canonical)
@@ -804,15 +820,23 @@ def migrate_category_root(
     # never-guess merge, and both are markerless no-ops once drained.
     _move_subcategory_entries(base, side, report)
 
-    for legacy, canonical in _empty_legacy_dirs(side, category):
+    for legacy, canonical in _legacy_dirs(side, category):
         path = base / legacy
-        if not path.is_dir() or _legacy_path_has_content(path):
-            # A populated legacy directory is still being served by the reader's own
-            # get_hermes_dir() fallback. Naming it is the operator's cue; removing it is
-            # the one thing this pass must not do.
-            if path.is_dir():
-                report.kept.append(f"{path} (populated; still served at {canonical})")
+        if not path.is_dir():
             continue
+        if _legacy_path_has_content(path):
+            # Still served at the root spelling by ``get_hermes_dir``'s own fallback, so the
+            # reader has not converged either. MOVE it (never discard it) into the canonical
+            # path: that is the only outcome after which the reader stops answering to the old
+            # name, and a merge never deletes a source file the destination lacks. The unit
+            # merge is the same never-guess rule the home-root rows above use -- a screenshot
+            # cache unpacked in both places is one cache, not two to interleave by timestamp.
+            actions, conflicts = _move_unit(path, base / canonical, (), "unit")
+            report.conflicts.extend(conflicts)
+            for action, moved, _destination in actions:
+                getattr(report, action).append(str(moved))
+            continue
+        # An empty stub the reader already ignores; rmdir retires the name.
         try:
             path.rmdir()
             report.moved.append(str(path))
@@ -961,6 +985,79 @@ def migrate_profile_home(
         _merge_category_report(report, migrate_category_root(base, category=category))
     report.sources.append(base)
     return report
+
+
+def all_profile_homes(data_root: Path | None = None) -> list[Path]:
+    """Every live profile home under the data root, in name order.
+
+    Skips non-directories and the ``.deleted`` tombstone directory. A profile
+    that is tombstoned or carries no identity marker is still returned -- the
+    migration is a no-op on a drained home, and hiding a profile from the report
+    would make "all five converged" unfalsifiable.
+
+    Deliberately NOT ``hermes_cli.profiles._iter_named_profile_dirs``, and that
+    difference is the point. That enumerator answers "which profiles may be
+    SERVED", so it filters to valid ids, excludes ``default``, demands an identity
+    marker and drops tombstoned homes -- correct for serving, wrong here: a report
+    whose membership depends on the very health it is reporting can shrink to empty
+    and print "all profiles converged" over nothing. This answers "which
+    directories exist", and a directory that exists is reported whether or not it is
+    healthy, so a machine can prove its own coverage rather than infer it.
+
+    One ``iterdir()``, links judged the way the validator judges them
+    (:func:`hermes_home_layout_check._is_directory`): a profile home that is a link
+    is a home, and nothing here resolves one. ``.deleted`` is the tombstone DIRECTORY
+    (``hermes_constants._DELETED_PROFILES_DIR``), holding one marker file per deleted
+    profile rather than being one itself, and its name is read from that module so
+    this list cannot drift into a second spelling.
+    """
+    from hermes_constants import _DELETED_PROFILES_DIR, get_default_hermes_root
+
+    root = Path(data_root) if data_root is not None else Path(get_default_hermes_root())
+    profiles = root / "profiles"
+    try:
+        entries = sorted(profiles.iterdir(), key=lambda entry: entry.name)
+    except OSError:
+        return []  # no profiles tree at all: nothing to converge, nothing to claim
+    return [
+        entry
+        for entry in entries
+        if entry.name != _DELETED_PROFILES_DIR and _is_profile_dir(entry)
+    ]
+
+
+def _is_profile_dir(entry: os.DirEntry) -> bool:
+    """Whether *entry* is a directory for this enumerator's purposes, links unfollowed.
+
+    The twin of the validator's own rule, and it has to agree with it: ``lsp`` and
+    ``pets`` are declared categories that MAY be a junction into ``<data root>/shared``
+    on a real machine, so ``is_dir()`` alone would drop them on 3.11 and ``resolve()``
+    would classify another tree's contents against this home. A link is a directory.
+    """
+    if entry.is_symlink():
+        return True
+    junction = getattr(entry, "is_junction", None)
+    if junction is not None and junction():
+        return True
+    return entry.is_dir()
+
+
+def migrate_all_profiles(data_root: Path | None = None) -> list[tuple[Path, MigrationReport]]:
+    """Converge EVERY profile home under the data root, and report one report per home.
+
+    :func:`migrate_profile_home` defaults to ``get_hermes_home()`` -- the ACTIVE profile.
+    That made fleet coverage lazy: the other profiles on a machine converged only if
+    someone happened to run ``hermes -p <name>``, and nothing recorded whether that had
+    ever happened, so "all five of mine have converged" was a hope rather than a
+    check. This is the check: one call, one pass per home, one report each.
+
+    It calls the existing pass rather than reimplementing it. The never-guess merge,
+    the ADJACENT refusals and the rollback that keeps a database whole with its locks
+    are the whole hard part of this module, and a second implementation would be the
+    second thing to drift. The only thing added here is the enumeration and the
+    iteration, and neither writes anything of its own.
+    """
+    return [(home, migrate_profile_home(home)) for home in all_profile_homes(data_root)]
 
 
 def migrate_data_root(
@@ -1218,8 +1315,26 @@ def write_layout_receipt(
     return True
 
 
-def main() -> int:
-    """Entry point for `python -m hermes_cli.layout_migration` (manual repair)."""
+def main(argv: list[str] | None = None) -> int:
+    """Entry point for `python -m hermes_cli.layout_migration` (manual repair).
+
+    With no arguments this is exactly what it always was: the machine root, the
+    data root and the ACTIVE profile. ``--all-profiles`` replaces that with one
+    converging pass per profile home under the data root, and nothing else — the
+    machine and data passes are not repeated there, because they are converged on
+    any machine that got this far and a fleet report that silently re-ran them
+    would report work the operator did not ask for as work the operator needed.
+    """
+    parser = argparse.ArgumentParser(prog="python -m hermes_cli.layout_migration")
+    parser.add_argument(
+        "--all-profiles",
+        action="store_true",
+        help="Converge and verify EVERY profile home under the data root, instead of the active one.",
+    )
+    args = parser.parse_args(argv)
+    if args.all_profiles:
+        return _print_fleet(migrate_all_profiles())
+
     report = migrate_machine_root()
     exit_code = 0
     if not report.sources:
@@ -1264,6 +1379,62 @@ def _print_report(report: MigrationReport, footer: str) -> int:
         print(f"  ! conflict {name} — left in place, resolve by hand", flush=True)
     print(footer)
     return 1 if report.conflicts else 0
+
+
+def _print_fleet(results: list[tuple[Path, MigrationReport]]) -> int:
+    """One table for every profile: what moved, what stayed, what the validator then says.
+
+    The move and the verification are printed together on purpose. A per-profile
+    ``misplaced``/``undeclared`` count is the only falsifiable statement about
+    coverage this module can make — the pass's own report says what it did, which is
+    not the same as proving nothing is left — so a report that printed only the
+    former would be a claim nobody could check. And it is read from
+    :func:`hermes_home_layout_check.check_home` directly rather than shelled out to
+    ``scripts/check_home_layout.py``: one implementation of the judgement, and no
+    second interpreter to resolve a home a fifth time.
+
+    A conflict is named in full, once per profile, and never resolved. It is a
+    question for a human — an equal-time collision on a live file — and this run has
+    no business answering it on their behalf; the non-zero exit is what says so.
+    """
+    from hermes_home_layout_check import check_home
+
+    if not results:
+        print("hermes: no profile homes under the data root — nothing to converge")
+        return 0
+
+    header = ("profile", "moved", "merged", "identical", "kept", "conflicts", "validator")
+    rows = []
+    for home, report in results:
+        check = check_home(layout.PROFILE, home)
+        rows.append(
+            (
+                home.name,
+                str(len(report.moved)),
+                str(len(report.merged)),
+                str(len(report.identical)),
+                str(len(report.kept)),
+                str(len(report.conflicts)),
+                f"misplaced={len(check.misplaced)} undeclared={len(check.undeclared)}",
+            )
+        )
+    widths = [max(len(cell) for cell in column) for column in zip(header, *rows)]
+    print("  ".join(cell.ljust(width) for cell, width in zip(header, widths)).rstrip())
+    print("  ".join("-" * width for width in widths))
+    for row in rows:
+        print("  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip())
+
+    conflicted = [(home, report) for home, report in results if report.conflicts]
+    for home, report in conflicted:
+        for name in sorted(report.conflicts):
+            print(f"  ! conflict {home.name}: {name} — left in place, resolve by hand", flush=True)
+
+    already = [home for home, report in results if not report.changed]
+    print(
+        f"hermes: {len(results) - len(conflicted)}/{len(results)} profile(s) converged "
+        f"({len(already)} already converged, {len(conflicted)} with conflicts)"
+    )
+    return 1 if conflicted else 0
 
 
 if __name__ == "__main__":  # pragma: no cover - module entry point

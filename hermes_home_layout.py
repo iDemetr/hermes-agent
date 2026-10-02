@@ -148,6 +148,54 @@ PROFILE_CATEGORIES: tuple[Category, ...] = (
     ),
     Category("scripts", "User scripts referenced by cron and webhooks.", False),
     Category("pending-messages", "Outbound messages buffered during shutdown.", True),
+    # The three below were live entries on real profile roots for longer than the contract had a
+    # row for them, and all three are DECLARED IN PLACE -- none of them has a relocation row, and
+    # that is the decision rather than the absence of one. Each is a name the code resolves as a
+    # bare ``<home>/<name>`` literal from an owner OUTSIDE the layout's own vocabulary (a plugin,
+    # a subprocess environment, a curator ledger), so a placement row would need every one of
+    # those owners repointed before it could be honest -- and each has a reason not to be.
+    #
+    # ``workspace`` is the google_meet plugin's project tree:
+    # ``plugins/google_meet/node/registry.py``, ``node/server.py``, ``cli.py`` and
+    # ``process_manager.py`` all build ``<home>/workspace/meetings/`` themselves. It is also
+    # already a documented extra of ``hermes_cli.profiles._PROFILE_DIRS`` -- the contract simply
+    # never learned about it -- so this row records a fact rather than inventing one. It is NOT
+    # relocated: the directory holds USER-AUTHORED trees (on a real profile: two hand-written
+    # analysis scripts sitting loose at the root, not under ``meetings/``), so a relocation would
+    # move data the plugin did not write and cannot re-create.
+    Category(
+        "workspace",
+        "The user project tree plugins keep state under, currently "
+        "workspace/meetings/ for the google_meet plugin. User-authored; never relocated.",
+        False,
+    ),
+    # ``home`` is the back-compat HOME for tool subprocesses: host subprocesses keep the real
+    # HOME so CLI credentials stay visible, while containers get ``{HERMES_HOME}/home`` so their
+    # persisted state lands in the profile. ``hermes_constants.get_subprocess_home`` is the one
+    # resolver. Also an extra of ``_PROFILE_DIRS``, and also empty on every real profile here --
+    # declared because the resolver exists and the name is Hermes's, not because anything was
+    # found in it.
+    Category(
+        "home",
+        "Back-compat HOME for tool subprocesses (containers persist state here): "
+        "hermes_constants.get_subprocess_home().",
+        False,
+    ),
+    # ``.curator_backups`` is NOT the curator's snapshot directory and the shared name is a
+    # genuine trap. ``agent/curator_backup.py::_backups_dir`` writes its tar snapshots to
+    # ``skills/.curator_backups/<utc-iso>/skills.tar.gz``; the ROOT ``.curator_backups/`` holds
+    # ``blobs/``, the content-addressed store behind the SKILL LEDGER
+    # (``tools/skill_ledger.blobs_dir`` -> ``get_hermes_home() / ".curator_backups" / "blobs"``).
+    # Two owners, two homes, one name. Declared in place because both owners spell their path as
+    # a literal off the home: the ledger's blob store is what ``hermes curator diff`` and the
+    # rollback path read back, and moving it under ``skills/.curator_backups/`` would bury a
+    # live store inside the directory the snapshot pruner walks.
+    Category(
+        ".curator_backups",
+        "Content-addressed skill-content blobs for tools/skill_ledger.py (blobs/). Distinct "
+        "from the curator's tar snapshots under skills/.curator_backups/.",
+        False,
+    ),
 )
 
 DATA_ROOT_CATEGORIES: tuple[Category, ...] = (    Category("profiles", "Every profile home, including the default.", False),
@@ -517,6 +565,23 @@ PROFILE_ROOT_ENTRIES: dict[str, str] = {
     "pets": "pets",
     "pastes": "pastes",
     "pending": "pending",
+    # Three ``name -> name`` rows for directories that are declared categories and are NOT
+    # relocated. They sit beside the identity rows above for the same reason those do: every
+    # reader resolves them as a bare literal off the home, so a destination spelled here would
+    # be a claim about code this table cannot see. Listing them means the validator sees them as
+    # declared rather than reporting a name the codebase provably writes.
+    #
+    # ``workspace`` and ``home`` are the two documented extras of
+    # ``hermes_cli.profiles._PROFILE_DIRS`` -- a profile is CREATED with both directories, which
+    # is why they are on disk in profiles that have never run the google_meet plugin. Neither has
+    # a placement row and neither should grow one: ``workspace`` holds user-authored trees the
+    # plugin cannot re-create, and ``home`` is the container-subprocess HOME an out-of-tree
+    # container image binds by path.
+    "workspace": "workspace",
+    "home": "home",
+    # ``.curator_backups`` is the ledger blob store, not the curator's snapshot directory -- see
+    # the category row for why the shared name is a trap and why both owners are left alone.
+    ".curator_backups": ".curator_backups",
     "scripts": "scripts",
     "platforms": "platforms",
     "cache": "cache",
@@ -625,6 +690,22 @@ _ROOT_ENTRIES: dict[str, dict[str, str]] = {
 PROFILE_IDENTITY_FILES: tuple[str, ...] = (
     "config.yaml", "SOUL.md",
     "profile.yaml",
+    # ``.no-bundled-skills`` is a MARKER, and it is pinned for the marker's own reason rather
+    # than for any of the four above: its location is what it is, because the file's entire
+    # meaning is "this profile opted out" and both readers resolve it as a bare
+    # ``<home>/.no-bundled-skills`` literal with no category and no ladder to grow. The writer is
+    # ``hermes_cli.profiles`` (``profile create --no-skills``) and
+    # ``hermes_cli.skills_hub.set_bundled_skills_opt_out`` (``hermes skills opt-out``); the
+    # readers are ``tools/skills_sync.py`` (both the sync decision and the opt-in probe) and
+    # ``hermes_cli.profiles.profile_skips_bundled``. Content is three lines of human-readable
+    # prose telling the operator to delete it, which is why it is a FILE and never a category.
+    #
+    # Not in :data:`_MARKERS` either, and the two tables are not interchangeable: a marker there
+    # is DECLARED-BUT-INERT, read by no code. Four call sites read this one on every sync, so
+    # relocating it would not orphan a receipt, it would silently re-seed the bundled skills the
+    # operator opted out of -- the failure mode is a profile quietly regaining content, not a
+    # validator going quiet.
+    ".no-bundled-skills",
     # NOT here any more: ``state.db``, ``.env``, ``auth.json``. Unpinned once every reader
     # was repointed to a new->legacy ladder (``hermes_state._STATE_DB_CANDIDATES``,
     # ``hermes_constants._ENV_FILE_CANDIDATES``, ``hermes_cli.auth._AUTH_STORE_CANDIDATES``);
@@ -1082,6 +1163,17 @@ _LAZY_CATEGORIES: dict[str, dict[str, str]] = {
         "lsp": "the first language-server install writes it",
         "platforms": "the first platform adapter writes its pairing/session state",
         "scripts": "user-authored alongside cron jobs; created by the user, not scaffolded",
+        # The three in-place categories declared at the bottom of ``PROFILE_CATEGORIES``. LAZY
+        # rather than scaffolded because the LAZY table is the one whose contract is "its first
+        # writer creates it" -- and for these the honest answer is that the first writer is
+        # outside the layout: a plugin that joins the profile, a container subprocess, a curator
+        # ledger append. ``hermes_cli.profiles._PROFILE_DIRS`` does scaffold all three at profile
+        # CREATE, so both statements are true at once and this row is what says why that is not
+        # a contradiction: an empty directory handed to a plugin is not the same as a category
+        # the layout promises to pre-create.
+        "workspace": "the google_meet plugin's first node registry or meeting write",
+        "home": "the first container-backed tool subprocess that needs a HOME to persist under",
+        ".curator_backups": "the first skill-ledger append that stores a blob",
     },
     DATA: {
         "runtimes": "a runtime is downloaded by an install the user asked for",
