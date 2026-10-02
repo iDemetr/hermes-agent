@@ -13,6 +13,11 @@ from collections.abc import Callable, Mapping, MutableMapping
 from contextvars import ContextVar, Token
 from pathlib import Path
 
+# Pure data, stdlib-only, and it imports nothing from here — so the dependency runs this
+# way and not the other. Read by :func:`get_hermes_cache_path`, the one resolver whose
+# destination is a table row rather than a path a caller already knows.
+import hermes_home_layout as home_layout
+
 _profile_fallback_warned: bool = False
 _UNSET = object()
 _HERMES_HOME_OVERRIDE: ContextVar[str | object] = ContextVar("_HERMES_HOME_OVERRIDE", default=_UNSET)
@@ -530,6 +535,47 @@ def get_hermes_dir(new_subpath: str, old_name: str, *, home: Path | None = None)
     home = home or get_hermes_home()
     old_path = home / old_name
     return old_path if _legacy_path_has_content(old_path) else home / new_subpath
+
+
+# The category whose home-root entries a reader resolves by NAME rather than by spelling
+# its destination. Every other placement is a fixed subdirectory a reader already knows, or
+# a ``get_hermes_dir`` pair; the relocated home-root files each have a name the contract
+# maps somewhere new, and one reader per literal is exactly the drift the contract table
+# exists to prevent. Must stay a declared profile category.
+_CACHE_CATEGORY = "cache"
+
+
+def get_hermes_cache_path(name: str, *, home: Path | None = None) -> Path:
+    """Resolve a declared ``cache``-category home-root entry to the path a reader must use.
+
+    The destination is not written here: it is the row
+    ``hermes_home_layout.PROFILE_ROOT_ENTRIES`` gives *name*, so relocating an entry is a
+    one-line edit to that table and every reader follows it. This is the file-shaped twin of
+    :func:`get_hermes_dir` — the same emptiness rule, reached by NAME instead of by a
+    hand-written ``(new_subpath, old_name)`` pair, so a reader can no longer disagree with
+    the contract about where its own cache lives.
+
+    A copy still sitting at the home ROOT wins while it has content, for the same reason
+    ``get_hermes_dir`` keeps one: an install whose migration has not run yet must go on
+    serving the cache it has, and an empty stub must never shadow the canonical path with a
+    directory holding no data. A legacy alias that already had a ``get_hermes_dir`` pair
+    (``image_cache`` and friends) keeps that pair and does not come through here — this is
+    not a second fallback for them.
+
+    Raises ``KeyError`` for a name the contract does not place under ``cache/``, including a
+    pinned identity file. Falling back to a root-level guess would hide a reader that has
+    drifted from the table, which is the one thing the table is there to make impossible.
+    """
+    resolved = home_layout.classify(home_layout.PROFILE, name)
+    if resolved is None or resolved[0] != _CACHE_CATEGORY or resolved[1] == name:
+        raise KeyError(
+            f"{name!r} is not a cache-category home-root entry of the profile home. "
+            f"Declare it in hermes_home_layout.PROFILE_ROOT_ENTRIES (or use get_hermes_dir "
+            f"for a legacy-alias directory) before resolving it here."
+        )
+    base = home or get_hermes_home()
+    legacy = base / name
+    return legacy if _legacy_path_has_content(legacy) else base / resolved[1]
 
 
 def iter_hermes_node_dirs(home: Path | None = None) -> list[Path]:

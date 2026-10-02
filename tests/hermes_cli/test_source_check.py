@@ -184,14 +184,14 @@ def test_counts_are_honest_without_fetch(installation, tip_kind, compare, expect
 
 def test_cache_force_expiry_and_passive_opt_out(installation, monkeypatch):
     from hermes_cli import source_check
-    root, _linked, home, _base, head, responses, requests, git = installation
-    clock = [1000000.0]
+    from hermes_constants import get_hermes_cache_path
+    root, linked, home, base, head, responses, requests, git = installation
     monkeypatch.setattr(source_check.time, "time", lambda: clock[0])
     url = "/repos/fixture/fork/commits/main"
     responses[url] = (200, head)
     check = lambda **kw: source_check.check_for_updates(install_root=root, home=home, **kw)
     assert check()["behind"] == 0
-    cache = next((home / "source-checks").glob("*.json"))
+    cache = next(get_hermes_cache_path("source-checks", home=home).glob("*.json"))
     raw = cache.read_bytes()
     assert not raw.startswith(b"\xef\xbb\xbf")
     cache.write_bytes(b"\xef\xbb\xbf" + raw)

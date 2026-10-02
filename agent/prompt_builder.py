@@ -1095,7 +1095,8 @@ _SKILLS_SNAPSHOT_VERSION = 4
 
 
 def _skills_prompt_snapshot_path() -> Path:
-    return get_hermes_home() / ".skills_prompt_snapshot.json"
+    from hermes_constants import get_hermes_cache_path
+    return get_hermes_cache_path(".skills_prompt_snapshot.json")
 
 
 def clear_skills_system_prompt_cache(*, clear_snapshot: bool = False) -> None:

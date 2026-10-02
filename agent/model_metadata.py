@@ -1099,8 +1099,8 @@ def _resolve_endpoint_context_length(model: str, base_url: str, api_key: str = "
 
 def _get_context_cache_path() -> Path:
     """Path to the persistent context length cache file."""
-    from hermes_constants import get_hermes_home
-    return get_hermes_home() / "context_length_cache.yaml"
+    from hermes_constants import get_hermes_cache_path
+    return get_hermes_cache_path("context_length_cache.yaml")
 
 
 def _load_context_cache_document() -> dict:
