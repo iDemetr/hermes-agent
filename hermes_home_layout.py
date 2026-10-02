@@ -832,12 +832,14 @@ PROFILE_IDENTITY_FILES: tuple[str, ...] = (
 # argued. A data root is far more often the operator's own version-control repository, so a
 # fourth reason here would need a much stronger argument than on a profile home.
 DATA_ROOT_IDENTITY_FILES: tuple[str, ...] = (
-    # ``MIGRATED_TO_PROFILES_DEFAULT.md`` is the root migration pointer read by
-    # ``hermes_constants._root_is_migrated``. ``active_profile`` is the sticky
-    # profile pointer, read at the ROOT by ``_warn_profile_fallback_once`` and
-    # ``hermes_cli.profiles._get_active_profile_marker`` — which is why it must
-    # NOT also appear in ``DATA_ROOT_ENTRIES`` pointing under ``state/``: the
-    # two spellings cannot both be true, and the root one is the one on disk.
+    # ``MIGRATED_TO_PROFILES_DEFAULT.md`` is the pointer the default-profile move
+    # writes at a root, and that move is not on this branch: nothing here creates or
+    # reads it. It stays declared so the reader that move brings finds it at the root,
+    # and so a home already carrying it is recognised rather than called a regression.
+    # ``active_profile`` is the sticky profile pointer, read at the ROOT by
+    # ``_warn_profile_fallback_once`` and ``hermes_cli.profiles._get_active_profile_marker``
+    # — which is why it must NOT also appear in ``DATA_ROOT_ENTRIES`` pointing under
+    # ``state/``: the two spellings cannot both be true, and the root one is the one on disk.
     "MIGRATED_TO_PROFILES_DEFAULT.md", "active_profile",
     # ``auth.json`` is the machine-wide credential store
     # (``hermes_cli.auth._global_auth_file_path`` returns ``<data root>/auth.json`` under profile
@@ -860,10 +862,11 @@ _IDENTITY_FILES: dict[str, tuple[str, ...]] = {
 # This is a third bucket and neither existing one fits honestly:
 #
 # * not :data:`DATA_ROOT_IDENTITY_FILES`, because every member of THAT table is
-#   read by code. ``MIGRATED_TO_PROFILES_DEFAULT.md`` is read by
-#   ``hermes_constants._root_is_migrated``; this receipt is read by nobody. Putting
-#   it in the identity table would assert a reader that does not exist, and the
-#   table's whole contract is that its members are load-bearing.
+#   read by code. The reader that makes ``MIGRATED_TO_PROFILES_DEFAULT.md`` qualify
+#   belongs to the default-profile move, which is not on this branch; this receipt is
+#   written by ``hermes_cli.layout_migration`` and read by nobody. Putting it in the
+#   identity table would assert a reader that does not exist, and the table's whole
+#   contract is that its members are load-bearing.
 # * not :data:`UNMANAGED_ENTRIES`, because every member of THAT table is a name
 #   Hermes neither creates nor classifies. This one is written by
 #   ``hermes_cli.layout_migration`` on a run that changed something, so it is
@@ -1059,10 +1062,12 @@ UNMANAGED_ENTRIES: dict[str, tuple[str, ...]] = {
     # ``.migrated-from-root.json`` is the root->profiles migration marker, and it is in this
     # table rather than in ``PROFILE_ROOT_ENTRIES`` for the operator's ruling: the file is OUR
     # OWN artefact and the layout does not manage it. It was carrying a row to ``state/`` and
-    # ``hermes_constants._root_is_migrated`` was reaching it through ``get_hermes_home_path``,
-    # which couples a boot-path read to a contract row — and raises ``KeyError`` the moment that
-    # row is not there. That is the wrong way round for a marker: its reader must not be able to
-    # fail because a table changed.
+    # the default-profile move's reader reaches it through ``get_hermes_home_path``, which
+    # couples a boot-path read to a contract row — and raises ``KeyError`` the moment that
+    # row is not there. That is the wrong way round for a marker: its reader must not be
+    # able to fail because a table changed. That move is not on this branch, so nothing here
+    # creates or reads the marker; the row stays so a home already carrying it is
+    # recognised rather than called a regression.
     #
     # The bucket fits, and the difference from the three git names above is the whole point. A
     # git name is the OPERATOR's file that Hermes neither creates nor classifies; this one is
@@ -1073,8 +1078,8 @@ UNMANAGED_ENTRIES: dict[str, tuple[str, ...]] = {
     #
     # It was a relocation row for one commit and is this instead from the next, so a home that
     # ran the layout migration already carries a copy at ``state/.migrated-from-root.json``. The
-    # reader honours the ROOT spelling, which is where ``scripts/migrate_default_profile.py``
-    # writes it, and the profile-root copy is what the contract guarantees nothing about.
+    # ROOT spelling is the one ``scripts/migrate_default_profile.py`` writes and the one its
+    # reader honours, so the profile-root copy is what the contract guarantees nothing about.
     PROFILE: (".git", ".gitignore", ".gitattributes", ".migrated-from-root.json"),
     DATA: (".git", ".gitignore", ".gitattributes", ".machine-root-migrated.json"),
 }

@@ -140,8 +140,10 @@ _PIN_REASONS: dict[tuple[str, str], str] = {
         "of a missed consume."
     ),
     (layout.DATA, "MIGRATED_TO_PROFILES_DEFAULT.md"): (
-        "Identity detection: `hermes_constants._root_is_migrated` reads it to decide a root "
-        "already went through the default-profile move."
+        "An artefact of the default-profile move, and that move is not on this branch, so "
+        "nothing here creates or reads it. Pinned so the reader that move brings finds it at "
+        "the root, and so a home already carrying it is recognised rather than reported as a "
+        "regression."
     ),
     (layout.DATA, "active_profile"): (
         "The sticky profile pointer, read at the **root** by `_warn_profile_fallback_once` "
@@ -202,12 +204,13 @@ _UNMANAGED_NOTES = {
         "the neighbourhood."
     ),
     ".migrated-from-root.json": (
-        "**Hermes's own file, deliberately outside this contract.** "
-        "`scripts/migrate_default_profile.py` writes it into the profile home after the "
-        "root→`profiles/default` move, and `hermes_constants._root_is_migrated` reads it from "
-        "there — directly, on the boot path, where a `KeyError` from a contract row would be a "
-        "machine that cannot start. No placement row, no category, and the validator reports it "
-        "as unmanaged rather than misplaced: the layout has nothing to say about where it goes."
+        "**Hermes's own file, deliberately outside this contract.** An artefact of the "
+        "default-profile move, which is not on this branch, so nothing here creates or reads "
+        "it. `scripts/migrate_default_profile.py` writes it into the profile home after the "
+        "root→`profiles/default` move, and the reader that move brings takes it from there — "
+        "directly, on the boot path, where a `KeyError` from a contract row would be a machine "
+        "that cannot start. No placement row, no category, and the validator reports it as "
+        "unmanaged rather than misplaced: the layout has nothing to say about where it goes."
     ),
 }
 
