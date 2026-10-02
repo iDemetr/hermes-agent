@@ -181,6 +181,13 @@ _ZIP_MEMBER_READ_ERRORS: tuple[type[BaseException], ...] = (
 # vault.key / vault.json.enc: the local credential vault (agent/vault_store.py)
 # IS included in backups (user-entered secrets, not regenerable — unlike the
 # excluded browser-profile/ snapshot) but must come back owner-only.
+#
+# Matched on ``target.name`` (the BASENAME), not on the home-relative path, and that is the
+# whole reason this set needs no relocated spelling: the restore sites compare
+# ``Path(...).name`` against it, so ``state/state.db`` matches on ``state.db`` and still comes
+# back owner-only. A ``state/``-relative entry here could never match anything and would be a
+# name that LOOKS relocated while doing nothing — the failure mode this file's other tables
+# exist to prevent. Adding a path spelling to a basename-keyed set is the drift, not the fix.
 _SECRET_FILE_NAMES = {".env", "auth.json", "state.db", "vault.key", "vault.json.enc"}
 
 # Reserved archive subtree for memory-provider state OUTSIDE HERMES_HOME (e.g. ~/.honcho, via
@@ -1139,7 +1146,19 @@ def _revive_gateway_after_import(hermes_root: Path) -> None:
 # the new spelling would drop the live one without a word. Missing entries are skipped anyway.
 _contract = contract_relpaths
 _QUICK_STATE_FILES = (
-    "state.db", "config.yaml", ".env", "auth.json", "cron/jobs.json", "cron/executions.db",
+    # The session store and the two credential stores are PINNED identity files today, so
+    # ``_contract`` resolves each of them to its own name and this row spells exactly what it
+    # spelled before. That is deliberate, and it is the point: the day a relocation row lands
+    # for one of them, ``_contract`` starts yielding its ``state/`` spelling with NO edit here,
+    # and a snapshot that carried only the root spelling would stop covering the live database
+    # without a word. A literal would have to be remembered at the moment of the move; this
+    # cannot forget, and it cannot raise at import (a name the contract does not place comes
+    # back as itself).
+    *_contract("state.db"),
+    "config.yaml",
+    *_contract(".env"),
+    *_contract("auth.json"),
+    "cron/jobs.json", "cron/executions.db",
     *_contract("gateway_state.json"), *_contract("channel_directory.json"),
     *_contract("channel_aliases.json"), *_contract("processes.json"),
     "gateway/discord_message_recovery.db",  # Discord reconnect replay ledger

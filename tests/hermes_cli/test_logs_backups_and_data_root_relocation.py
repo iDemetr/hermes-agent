@@ -108,7 +108,7 @@ def _relocated(side: str, categories: tuple[str, ...]) -> set[str]:
 # reader, since a missed reader is a file that keeps looking in the old place and produces no
 # error anywhere.
 #
-# Two of the five are asserted through something other than a pure resolver, and say so at
+# Some of these are asserted through something other than a pure resolver, and say so at
 # their rows: a WRITER is the only proof that a destination is followed, because a reader
 # that only ever reads can be served by the legacy fallback forever.
 _PROFILE_READERS = {
@@ -128,6 +128,36 @@ _PROFILE_READERS = {
     f"state.db{_VARYING}.bak": lambda home: _quarantine(home),
     # The config-migration writer: the name it invents is stamped, so the callable makes one.
     f"config.yaml.bak-{_VARYING}": lambda home: _config_backup(home),
+    # The gateway's own diagnostics, declared by a commit that repointed every reader to
+    # resolve by NAME. Three of the five resolve the name inside a function that then does
+    # something the test cannot invoke (a component handler that installs root handlers, a
+    # macOS launchd plist builder, a detached-spawn helper), so the seam is the resolver
+    # those functions call rather than the function.
+    "gateway.log": lambda home: get_hermes_home_path("gateway.log", category=LOGS, home=home),
+    "gateway.error.log": lambda home: get_hermes_home_path("gateway.error.log", category=LOGS, home=home),
+    # The OTHER writer of this name, and the one a reader cannot substitute for: the CLI's
+    # ``_make_exit_diag`` closure is installed inside ``run_gateway``, so the ledger's own
+    # appender is the reachable half.
+    "gateway-exit-diag.log": lambda home: _append_exit_diag(home),
+    # The shutdown-watchdog dump, which does have a plain resolver of its own.
+    "gateway-shutdown-watchdog.log": lambda home: importlib.import_module(
+        "gateway.shutdown_watchdog"
+    ).get_shutdown_watchdog_dump_path(home),
+    # ``gateway_faulthandler.log`` is resolved inside a runner method that OPENS the file and
+    # lets a configured ``log_dir`` override the destination, so the contract answer is the
+    # non-overridden branch and is the resolver that branch calls.
+    "gateway_faulthandler.log": lambda home: get_hermes_home_path(
+        "gateway_faulthandler.log", category=LOGS, home=home
+    ),
+    # The windowless sidecar. Its two writers are the Windows detach helper and the generated
+    # respawn-watcher script, both of which resolve it inline before opening it.
+    "gateway-stdio.log": lambda home: get_hermes_home_path("gateway-stdio.log", category=LOGS, home=home),
+    # The quick-snapshot tree. Its row points at the ``backups`` CATEGORY root rather than at
+    # ``backups/state-snapshots``, so the reader that answers "where do snapshots live" returns
+    # that category root — the merge, not a second spelling.
+    "state-snapshots": lambda home: importlib.import_module(
+        "hermes_cli.backup"
+    )._quick_snapshot_root(home),
 }
 
 # Every reader this change repointed on the DATA side.
@@ -183,6 +213,24 @@ def _record_gateway_start(home: Path) -> Path:
     declared = home / _declared(layout.PROFILE, "gateway-starts.log", MOVED_PROFILE_CATEGORIES)
     assert declared.is_file(), f"the storm ledger was not written where the contract says ({declared})"
     assert not (home / "gateway-starts.log").exists(), "the ledger was still written at the home root"
+    return declared
+
+
+def _append_exit_diag(home: Path) -> Path:
+    """Append one unclean-exit record through the lifecycle ledger's own writer; return the file.
+
+    The ledger is one of this name's TWO writers on purpose (see ``_make_exit_diag`` at its
+    row), and it is the one that can be called directly: the CLI's recorder is a closure
+    installed inside ``run_gateway``. Same two halves as ``_record_gateway_start`` — the
+    declared file existing proves the writer followed the contract, the root copy's absence
+    proves it did not merely append to a legacy one.
+    """
+    importlib.import_module("gateway.lifecycle_ledger")._append_exit_diag(
+        {"tag": "relocation-probe"}, home
+    )
+    declared = home / _declared(layout.PROFILE, "gateway-exit-diag.log", MOVED_PROFILE_CATEGORIES)
+    assert declared.is_file(), f"the exit diagnostic was not written where the contract says ({declared})"
+    assert not (home / "gateway-exit-diag.log").exists(), "the diagnostic was still written at the home root"
     return declared
 
 
@@ -849,14 +897,18 @@ def test_the_relocation_lists_are_derived_from_the_contract_not_written_out(home
 def test_a_pinned_identity_file_is_refused_by_the_relocation_list(home, monkeypatch):
     """The one rule whose breakage is unrecoverable, and the reason the ADJACENT rows matter.
 
-    ``config.yaml``, ``state.db`` and the rest are what identity detection reads to answer "is
+    ``config.yaml`` and the rest are what identity detection reads to answer "is
     this a Hermes home" and "is this a live profile". A migration that swept one up would make
     the profile stop being listed, served and resolvable with ``-p`` — silently, on the first
     start after the update, with no error anywhere. So the guard is a raise, not a filtered
     row, and it raises for the category this commit added readers to.
+
+    ``state.db`` used to be asserted pinned alongside ``config.yaml`` here; it now RELOCATES
+    to ``state/``, so the probe is ``config.yaml`` alone.
     """
     pinned = layout.identity_files(layout.PROFILE)
-    assert "config.yaml" in pinned and "state.db" in pinned
+    assert "config.yaml" in pinned
+    assert "state.db" not in pinned, "state.db relocates now; it must not be the refusal probe"
 
     monkeypatch.setitem(layout.PROFILE_ROOT_ENTRIES, "config.yaml", f"{BACKUPS}/config.yaml")
     with pytest.raises(ValueError, match="config.yaml"):

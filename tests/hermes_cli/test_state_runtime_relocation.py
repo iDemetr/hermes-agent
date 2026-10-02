@@ -8,9 +8,9 @@ holds databases and ``runtime/`` holds locks, and the contract draws one line be
 * a ``state.db.<kind>.lock`` is RELOCATABLE and moves into ``state/`` — its holder creates the
   file, its content is a holder record that means nothing once the holder is gone, and it guards
   work rather than the database image;
-* a ``state.db-wal``/``-shm``/``-journal`` is ADJACENT and must never move, because SQLite
-  resolves those against the EXACT database path and ``state.db`` is pinned to the home root.
-  One of them moving is a corrupted database, not a stray file.
+* a ``state.db-wal``/``-shm``/``-journal`` is ADJACENT and travels WITH the database,
+  because SQLite resolves those against the EXACT database path and ``state.db`` itself
+  relocates to ``state/``. A sidecar left behind is a corrupted database, not a stray file.
 
 Those two halves are asserted together below rather than in separate files: a test suite that
 proves only the first would pass just as happily on a mover that swept the sidecars up.
@@ -41,7 +41,7 @@ from hermes_cli.layout_migration import (
     derived_relocations,
     migrate_category_root,
 )
-from hermes_constants import get_hermes_db_lock_path, get_hermes_home_path
+from hermes_constants import get_hermes_db_lock_path, get_hermes_home, get_hermes_home_path
 
 STATE = "state"
 RUNTIME = "runtime"
@@ -97,6 +97,29 @@ def _reader_set() -> dict[str, object]:
             "gateway_voice_mode.json", category=STATE
         ),
         ".hermes_history": lambda: get_hermes_home_path(".hermes_history", category=STATE),
+        # The gateway's own liveness/shutdown evidence, declared in one commit that repointed
+        # every reader to resolve by NAME. Each is a private resolver with a ``home=None``
+        # default, so calling it here is what production does.
+        "gateway.heartbeat": lambda: importlib.import_module(
+            "gateway.shutdown_watchdog"
+        ).get_loop_heartbeat_path(),
+        "gateway.lifecycle.json": lambda: importlib.import_module(
+            "gateway.lifecycle_ledger"
+        ).get_lifecycle_sentinel_path(),
+        "gateway.start-attestation.json": lambda: importlib.import_module(
+            "hermes_cli.gateway_windows"
+        )._start_attestation_path(),
+        # macOS-only receipt; a Windows home never has one, and the resolver is platform-blind.
+        ".gateway-launchd-unsupported": lambda: importlib.import_module(
+            "hermes_cli.gateway_launchd"
+        )._launchd_unsupported_marker_path(),
+        # ``_manifest_path`` is the one reader here that takes its home as an argument rather
+        # than resolving the process's own: the manifest belongs to the DEFAULT profile and
+        # every call site passes ``plan.default_home``. Under this fixture ``HERMES_HOME`` IS
+        # that home, so the argument is what the call site would supply.
+        "gateway_migration.json": lambda: importlib.import_module(
+            "hermes_cli.gateway_migrate"
+        )._manifest_path(get_hermes_home()),
         # NOT a reader of a relocated name any more: ``.migrated-from-root.json`` left
         # ``PROFILE_ROOT_ENTRIES`` and is now an UNMANAGED entry (``hermes_home_layout``), so
         # ``category_relocations`` no longer offers it and listing it here would fail the
@@ -129,6 +152,19 @@ def _reader_set() -> dict[str, object]:
         # itself, so the resolver is the cheaper of the two.
         "spawn-trees": lambda: get_hermes_home_path("spawn-trees", category=RUNTIME),
         "bot-desktop": lambda: importlib.import_module("tools.bot_desktop.runtime").state_dir(),
+        # Ladders: these three unpinned in the same commit that repointed every reader to a
+        # new->legacy ladder, so on a fresh home they resolve the LEGACY root spelling (a fresh
+        # home keeps writing the root copy until the migration moves it) and on a migrated home
+        # the canonical one. The legacy half is covered by the generic legacy-served test
+        # below; the canonical half by
+        # ``test_a_ladder_reader_resolves_the_canonical_path_once_migrated`` — the generic
+        # canonical-resolution test cannot cover them, and excluding them there is what
+        # ``_LADDER_READERS`` records.
+        "state.db": lambda: importlib.import_module("hermes_state").default_db_path_for(
+            get_hermes_home()
+        ),
+        ".env": lambda: importlib.import_module("hermes_constants").get_env_path(),
+        "auth.json": lambda: importlib.import_module("hermes_cli.auth")._auth_file_path(),
     }
 
 
@@ -146,6 +182,10 @@ def _reader_set() -> dict[str, object]:
 _READERLESS = frozenset({".update_check"})
 
 _READERS = _reader_set()
+# The three ladder readers above: new->legacy ladders that resolve the legacy root spelling
+# on a fresh home BY DESIGN, so the generic fresh-home canonical-resolution test excludes
+# them (each gets its migrated-home equivalent below instead).
+_LADDER_READERS = frozenset({"state.db", ".env", "auth.json"})
 _RELOCATED = {
     entry.relpath
     for category in MOVED_CATEGORIES
@@ -189,13 +229,39 @@ def test_every_repointed_reader_covers_every_relocated_entry():
     )
 
 
-@pytest.mark.parametrize("name", sorted(_READERS))
+@pytest.mark.parametrize("name", sorted(set(_READERS) - _LADDER_READERS))
 def test_a_repointed_reader_resolves_the_contract_path(home, name):
     """The reader's own resolution IS the expectation — read back through the same helper the
-    reader uses, so a reader that bypassed the helper cannot pass."""
+    reader uses, so a reader that bypassed the helper cannot pass.
+
+    The ladder readers are excluded: on this bare fixture home they resolve the legacy root
+    spelling by design (a fresh home keeps writing the root copy until the migration moves
+    it), so asserting the canonical path here would fail on correct behaviour. Their
+    migrated-home equivalent is ``test_a_ladder_reader_..._once_migrated`` below.
+    """
     path = _READERS[name]()
     assert path == home / _declared(name)
     assert get_hermes_home_path(name, category=_category_of(name)) == path
+
+
+def test_a_ladder_reader_resolves_the_canonical_path_once_migrated(home):
+    """The canonical half of the ladder contract, for the three names the test above excludes.
+
+    Seed ``state/<name>`` and both answers must name it: the production ladder and the
+    contract resolver. Together with the generic legacy-served test (a root copy still wins
+    while populated) this proves the ladder reads new-first and falls back, which is the
+    whole relocation safety argument for these three.
+    """
+    for name in sorted(_LADDER_READERS):
+        target = home / _declared(name)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # Non-empty: the ``.env`` ladder only honours a POPULATED new spelling (an empty one
+        # is the crashed-``profile create`` shell, which must fall through exactly like an
+        # empty root copy does).
+        target.write_text('{"migrated": "yes"}', encoding="utf-8")
+    for name in sorted(_LADDER_READERS):
+        assert _READERS[name]() == home / _declared(name)
+        assert get_hermes_home_path(name, category=_category_of(name)) == home / _declared(name)
 
 
 @pytest.mark.parametrize("name", sorted(_READERS))
@@ -236,21 +302,22 @@ def _adjacent_rows() -> tuple[layout.DerivedEntry, ...]:
     return tuple(
         entry
         for entry in layout.derived_entries(layout.PROFILE)
-        if entry.category is None and entry.base in layout.identity_files(layout.PROFILE)
+        if entry.category is None and entry.base in layout.root_entries(layout.PROFILE)
     )
 
 
-def test_the_adjacent_rows_are_declared_and_base_on_a_pinned_file():
+def test_the_adjacent_rows_are_declared_and_follow_a_relocated_base():
     """Guards the guard: the ADJACENT mechanism only means anything if the sidecar rows are
-    actually in the derived table with a ``None`` category. ``state.db`` and ``auth.json`` are
-    both PINNED, which is the whole reason their companions may not move — an ADJACENT row whose
-    base is free to relocate would be a rule protecting a file that is not there."""
+    actually in the derived table with a ``None`` category. ``state.db`` and ``auth.json``
+    RELOCATE to ``state/``, which is the whole reason their companions travel with the base
+    instead of staying at the root — an ADJACENT row whose base moves while its companions
+    stay behind would be a rule protecting a file that is not there."""
     bases = {entry.base for entry in _adjacent_rows()}
-    assert "state.db" in bases
-    assert "auth.json" in bases
+    assert bases == {"state.db", "auth.json"}
     for base in bases:
-        assert base in layout.identity_files(layout.PROFILE), (
-            f"{base!r} is ADJACENT but not pinned, so its companions would have nothing to follow"
+        assert layout.classify(layout.PROFILE, base) == (STATE, f"{STATE}/{base}"), (
+            f"{base!r} is ADJACENT but does not relocate into {STATE!r}, "
+            "so its companions would have nothing to follow"
         )
 
 
@@ -266,13 +333,15 @@ def _seed_sidecars(home: Path) -> tuple[Path, ...]:
     return sidecars
 
 
-def test_the_adjacent_sidecars_are_not_moved_by_the_migration(home):
-    """The real assertion, on a real filesystem: the sidecars are still beside the database after
-    the pass has run, and the pass says in its own report that it refused them.
+def test_the_adjacent_sidecars_move_with_the_database(home):
+    """The real assertion, on a real filesystem: the sidecars end up beside the database at
+    its NEW home, and the pass says in its own report that it moved them there.
 
-    Both halves matter. The file check is the behaviour; the report check is what makes the
-    refusal auditable rather than an absence, and it is what a future change that widened the
-    derived filter would break loudly instead of quietly.
+    Both halves matter. The file check is the behaviour — SQLite resolves ``-wal``/``-shm``
+    against the EXACT database path, so the companions of a relocating base have to land in
+    the base's new directory, or the database moves out from under them. The report check is
+    what makes the move auditable rather than an absence, and it is what a future change
+    that widened the derived filter would break loudly instead of quietly.
     """
     sidecars = _seed_sidecars(home)
     assert all(sidecar.is_file() for sidecar in sidecars)
@@ -280,13 +349,22 @@ def test_the_adjacent_sidecars_are_not_moved_by_the_migration(home):
     report = migrate_category_root(home, category=STATE)
     report_runtime = migrate_category_root(home, category=RUNTIME)
 
+    assert not report.conflicts, report.conflicts
+    db_new = home / STATE / "state.db"
+    assert db_new.is_file(), "the database itself did not reach state/"
+    assert str(home / "state.db") in report.moved, report.moved
     for sidecar in sidecars:
-        assert sidecar.is_file(), f"{sidecar.name} was moved; SQLite resolves it against the exact db path"
-    assert (home / "state.db").is_file(), "the pinned database itself must not move either"
-    for report_one in (report, report_runtime):
-        moved = set(report_one.moved) | set(report_one.merged) | set(report_one.identical)
-        assert not moved & {str(s) for s in sidecars}, sorted(moved)
-        assert any(sidecar.name in kept for kept in report_one.kept), report_one.kept
+        assert not sidecar.exists(), f"{sidecar.name} was left at the root beside nothing"
+        assert (db_new.parent / sidecar.name).is_file(), (
+            f"{sidecar.name} did not follow the database to state/"
+        )
+        assert str(sidecar) in report.moved, report.moved
+    moved_runtime = (
+        set(report_runtime.moved) | set(report_runtime.merged) | set(report_runtime.identical)
+    )
+    assert not moved_runtime & {str(home / "state.db"), *(str(s) for s in sidecars)}, (
+        sorted(moved_runtime)
+    )
 
 
 def test_the_relocatable_state_db_locks_are_moved_by_the_same_pass(home):
@@ -383,26 +461,35 @@ def test_an_adjacent_name_is_never_resolvable_through_the_plain_resolver(home):
 # ---------------------------------------------------------------------------
 
 
-def test_auth_lock_is_adjacent_to_its_pinned_store(home):
+def test_auth_lock_is_adjacent_to_its_relocated_store(home):
     """``auth.lock`` is ``auth_path.with_suffix(".lock")``, so its base is ``auth.json`` — which
-    identity detection PINS to the home root. Every argument the ``state.db`` sidecars get applies
-    to it, and the pre-commit table contradicted its own prose: the row said ``runtime/`` while
-    the comment above it said "a profile's beside its own ``auth.json``".
+    now RELOCATES to ``state/`` (every reader resolves the ``_AUTH_STORE_CANDIDATES`` ladder).
+    Every argument the ``state.db`` sidecars get applies to it: the lock must end up beside
+    the store wherever the store resolves.
 
-    It is therefore ADJACENT. Concretely, in both directions: the contract does not place it, and
-    the pass that would have moved it refuses to name it.
+    Asserted in both directions: the contract does not place it on its own, a pass for a
+    category that is not its base's leaves it alone, and the base's own pass carries it along.
     """
     assert layout.classify_derived(layout.PROFILE, "auth.lock") == (None, "auth.json")
     assert layout.classify(layout.PROFILE, "auth.lock") is None, (
-        "auth.lock is a DERIVED name; a placement row for it is the contradiction this commit removed"
+        "auth.lock is a DERIVED name; a placement row for it would contradict the adjacency rule"
     )
+    (home / "auth.json").write_text("{}", encoding="utf-8")
     (home / "auth.lock").write_text(" ", encoding="utf-8")
     assert "auth.lock" not in {entry.relpath for entry in derived_relocations(home, layout.PROFILE, RUNTIME)}
     assert "auth.lock" not in {entry.relpath for entry in category_relocations(layout.PROFILE, RUNTIME)}
 
-    report = migrate_category_root(home, category=RUNTIME)
-    assert (home / "auth.lock").is_file(), "an ADJACENT lock was moved away from the store it guards"
-    assert not set(report.moved) & {str(home / "auth.lock")}, report.moved
+    report_runtime = migrate_category_root(home, category=RUNTIME)
+    assert (home / "auth.lock").is_file(), (
+        "an ADJACENT lock was moved by a pass that is not its base's"
+    )
+    assert not set(report_runtime.moved) & {str(home / "auth.lock")}, report_runtime.moved
+
+    report = migrate_category_root(home, category=STATE)
+    assert (home / STATE / "auth.json").is_file(), "the store itself did not reach state/"
+    assert (home / STATE / "auth.lock").is_file(), "the lock did not follow its store to state/"
+    assert not (home / "auth.lock").exists(), "the lock was copied, not moved"
+    assert str(home / "auth.lock") in report.moved, report.moved
 
 
 # ---------------------------------------------------------------------------
@@ -508,18 +595,23 @@ def test_a_home_with_no_relocated_entries_is_left_untouched(home):
 
 
 def test_the_migration_refuses_a_pinned_identity_file(home, monkeypatch):
-    """The one rule whose breakage is unrecoverable, and the reason ``state.db``'s sidecars matter
-    at all. ``config.yaml``, ``state.db`` and the rest are what identity detection reads to answer
-    "is this a Hermes home" and "is this a live profile". A migration that swept one up would make
-    the profile stop being listed, served and resolvable with ``-p`` — silently, on the first start
-    after the update, with no error anywhere. So the guard is a raise, not a filtered row."""
-    pinned = layout.identity_files(layout.PROFILE)
-    assert "state.db" in pinned
+    """The one rule whose breakage is unrecoverable. ``config.yaml`` and the rest are what
+    identity detection reads to answer "is this a Hermes home" and "is this a live profile".
+    A migration that swept one up would make the profile stop being listed, served and
+    resolvable with ``-p`` — silently, on the first start after the update, with no error
+    anywhere. So the guard is a raise, not a filtered row.
 
-    monkeypatch.setitem(layout.PROFILE_ROOT_ENTRIES, "state.db", f"{STATE}/state.db")
-    with pytest.raises(ValueError, match="state.db"):
+    ``state.db`` used to be the probe here; it now RELOCATES to ``state/`` (its readers all
+    grew new->legacy ladders first), so the probe is ``config.yaml``, which is still pinned.
+    """
+    pinned = layout.identity_files(layout.PROFILE)
+    assert "config.yaml" in pinned
+    assert "state.db" not in pinned, "state.db relocates now; it must not be the refusal probe"
+
+    monkeypatch.setitem(layout.PROFILE_ROOT_ENTRIES, "config.yaml", f"{STATE}/config.yaml")
+    with pytest.raises(ValueError, match="config.yaml"):
         category_relocations(layout.PROFILE, STATE)
-    with pytest.raises(ValueError, match="state.db"):
+    with pytest.raises(ValueError, match="config.yaml"):
         migrate_category_root(home, category=STATE)
 
 

@@ -64,7 +64,8 @@ class _StateDbVersion:
         self._conn: Optional[sqlite3.Connection] = None
 
     def read(self) -> Optional[int]:
-        path = _hermes_home() / "state.db"
+        from hermes_state import _default_db_path
+        path = _default_db_path()
         try:
             conn = self._conn
             if conn is None or self._path != path:

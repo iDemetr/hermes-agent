@@ -41,7 +41,21 @@ _UI_META_CACHE: dict[str, tuple[tuple, dict]] = {}
 _READER_SESSION_CACHE: dict[tuple, tuple[tuple, dict]] = {}
 _MAX_ENTRIES = 512
 
-_STORE_FILES = ("state.db", "state.db-wal")
+
+def _store_paths(profile_path: "str | Path") -> tuple[Path, Path]:
+    """The profile's session store plus its ``-wal``, both derived from ONE ladder answer.
+
+    The live store is ``state/state.db`` once the migration has moved it, the root
+    spelling until then (root for a fresh profile): ``default_db_path_for`` picks
+    whichever exists, so the memo keys on the same store the listing reads. The
+    sidecar is ADJACENT -- SQLite resolves ``-wal`` against the exact database
+    path -- so it is taken from the database's own name rather than resolved a
+    second time.
+    """
+    from hermes_state import default_db_path_for
+
+    db = default_db_path_for(profile_path)
+    return db, db.with_name(db.name + "-wal")
 
 
 def _file_parts(path: Path, *, with_inode: bool = False) -> Optional[tuple]:
@@ -74,7 +88,7 @@ def store_signature(profile_path: str | Path) -> Optional[tuple]:
     mtime is fresh enough that a same-tick, same-size WAL rewrite could still hide behind it.
     """
     base = Path(profile_path)
-    parts = [p for p in (_file_parts(base / name) for name in _STORE_FILES) if p is not None]
+    parts = [p for p in (_file_parts(path) for path in _store_paths(base)) if p is not None]
     # Our own read-only open creates an EMPTY -wal sidecar on a store that never had one; it
     # carries no frames, so it must not read as "the store moved" on the very next poll.
     parts = [p for p in parts if not (p[0].endswith("-wal") and p[2] == 0)]
