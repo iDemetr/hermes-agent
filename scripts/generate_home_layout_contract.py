@@ -49,18 +49,20 @@ GENERATED_MARKER = (
 # Deriving it from the checkout keeps the generator portable to a clone anywhere.
 AGENTS_ROOT = REPO_ROOT.parent / ".agents"
 
-_SIDES = (layout.PROFILE, layout.DATA)
+_SIDES = layout.sides()
 
 _SIDE_LABELS = {
     layout.PROFILE: "Profile side",
     layout.DATA: "Data side",
+    layout.INSTALL: "Install side",
 }
 
-# Which resolver answers "where is this side". The install root is the third root and
-# is out of scope -- see _INSTALL_ROOT_NOTE.
+# Which resolver answers "where is this side". One entry per side, and every value is the
+# authority ``hermes_constants`` already holds -- the generator never spells a path.
 _SIDE_RESOLVERS = {
     layout.PROFILE: "`hermes_constants.get_hermes_home()`",
     layout.DATA: "`hermes_constants.get_default_hermes_root()`",
+    layout.INSTALL: "`hermes_constants.get_install_root_dir()`",
 }
 
 _SIDE_HOLDS = {
@@ -72,6 +74,27 @@ _SIDE_HOLDS = {
         "The root holding every profile plus the state shared between them: the profile "
         "registry, kanban, the shared credential store and cross-profile caches."
     ),
+    layout.INSTALL: (
+        "Machine payload: the checkout this install runs from, its launcher shims, the "
+        "runtimes it downloaded and the diagnostics that belong to the machine rather than to "
+        "any profile. **No user data.** Re-homing `HERMES_HOME` must never drag an "
+        "installation along with it."
+    ),
+}
+
+# The "Fresh home" cell for a category that NEITHER the skeleton nor the lazy table explains.
+#
+# There is exactly one such side today, and "Unclassified" would be the wrong word for it: the
+# install root's categories are created by the INSTALLER, not by nothing. Rendering them as
+# unclassified would tell a reader the installer leaves the tree it lays down to be assembled
+# by whichever subsystem first writes to each directory — which is the opposite of what happens,
+# and is the reading that makes an operator distrust the two columns above it.
+#
+# So the third side is rendered from who actually creates its root rather than from a partition
+# this side is deliberately outside (see ``hermes_home_layout._SKELETON_DIRS``'s ``INSTALL``
+# row). A side that grows a fourth kind of creator needs an entry here, not a second mechanism.
+_SIDE_FRESH_HOME = {
+    layout.INSTALL: "Created by the installer",
 }
 
 # Why each PINNED name cannot move, keyed by ``(side, name)``.
@@ -240,7 +263,7 @@ def _scaffolded(side: str) -> set[str]:
 
 def _pattern(entry: layout.DerivedEntry) -> str:
     """``entry`` as the glob a reader would type, ``*`` standing for the varying middle."""
-    return f"{entry.base}{entry.prefix}*{entry.suffix}"
+    return f"{'.' if entry.dot_prefixed else ''}{entry.base}{entry.prefix}*{entry.suffix}"
 
 
 def _relocations(side: str) -> list[tuple[str, str]]:
@@ -258,8 +281,13 @@ def _relocations(side: str) -> list[tuple[str, str]]:
 
 
 def _categories(side: str):
-    """The declared :class:`Category` rows of *side*, in declaration order."""
-    return layout.PROFILE_CATEGORIES if side == layout.PROFILE else layout.DATA_ROOT_CATEGORIES
+    """The declared :class:`Category` rows of *side*, in declaration order.
+
+    Asked of the layout module rather than selected here: the previous spelling was
+    ``PROFILE_CATEGORIES if side == PROFILE else DATA_ROOT_CATEGORIES``, which answers the DATA
+    table for every side it has not heard of — correct for two roots and a third one silent.
+    """
+    return layout.categories(side)
 
 
 def _destinations(side: str) -> dict[str, str]:
@@ -292,18 +320,64 @@ def _why() -> str:
 
 
 _INSTALL_ROOT_NOTE = (
-    "A third root exists and is deliberately out of scope here: "
-    "`hermes_constants.get_install_root_dir()` returns the install root, which holds the "
-    "checkout and its machine-wide payload. That is machine payload, not user data, so "
-    "re-homing `HERMES_HOME` must never drag an installation along with it. The two roots "
-    "coincide only on an install that has never split them."
+    "**The install root is not a place you keep data, and the tables below say so rather than "
+    "leaving it to be inferred.** It is machine-owned: the installer lays it down, an update "
+    "rebuilds it, and nothing in it is user content. That is why re-homing `HERMES_HOME` must "
+    "never drag an installation along with it, and why the install root is resolved by its own "
+    "helper instead of falling out of `HERMES_HOME`.\n\n"
+    "Two consequences are worth reading before the install-side tables, because both are "
+    "decisions rather than omissions.\n\n"
+    "**Its categories are created by the installer, not by a bootstrap.** Nothing scaffolds the "
+    "install root on a config load, so this side has no directory skeleton and no "
+    "created-on-first-write table: every category below is laid down by the install that owns "
+    "it. An empty pair of tables is the truthful answer, and a scaffold here would be exactly "
+    "the defect the other two sides' partition exists to prevent — a directory made by nothing, "
+    "which does not exist until some unrelated subsystem first happens to write to it.\n\n"
+    "**Nothing on it relocates.** Every name the install side declares lives where the installer "
+    "put it, because the owners spell their paths as bare literals off the install root and the "
+    "installer rewrites the tree wholesale rather than migrating names out of it. So the "
+    "install-side placement table is all identity rows, and the relocated-entries table "
+    "below has no rows for it at all.\n\n"
+    "And one thing on this root deserves a human decision rather than a layout one: "
+    "**`.agents/` is where Hermes' own agent skills live, and it sits inside a tree the "
+    "installer owns.** That makes it user content inside machine payload, which is the one "
+    "combination on this page that has no good answer on its own — a reinstall that wipes the "
+    "install root takes hand-authored skills with it, and moving `.agents/` into the data root "
+    "would put them somewhere no existing reader looks. It is declared here because that is "
+    "where it is, not because that is where it should be."
 )
 
 
-def _two_sides() -> str:
+def _side_table() -> str:
     return _table(
         ["Side", "What it holds", "Resolved by"],
         [(_SIDE_LABELS[side], _SIDE_HOLDS[side], _SIDE_RESOLVERS[side]) for side in _SIDES],
+    )
+
+
+def _fresh_home(side: str, category: str) -> str:
+    """The "Fresh home" cell for one category of *side*: who creates the directory."""
+    if category in _scaffolded(side):
+        return "Scaffolded"
+    if category in layout.lazy_categories(side):
+        return "Created on first write"
+    return _SIDE_FRESH_HOME.get(side, "Unclassified")
+
+
+def _creator_clause(side: str) -> str:
+    """The trailing clause of the relocation section's identity-row sentence.
+
+    Sides whose categories are partitioned into scaffolded and lazy get the counts, because
+    that partition is where the numbers come from. The install side gets the installer, because
+    it is outside the partition entirely and "0 scaffolded and 0 created on first write" would
+    read as "created by nothing" — the one claim about this root that is definitely wrong.
+    """
+    creator = _SIDE_FRESH_HOME.get(side)
+    if creator is not None:
+        return f"every one of them {creator.lower()}, so this side has no skeleton and no lazy table"
+    return (
+        f"saying which {len(_scaffolded(side))} of them a fresh home scaffolds and which "
+        f"{len(layout.lazy_categories(side))} appear on first write"
     )
 
 
@@ -314,22 +388,15 @@ def _categories_section() -> str:
         "last column is derived from the directory skeletons and the lazy table: a fresh "
         "home is created with some of these directories and creates the rest on first "
         "write, because a home that materialises a path nothing has written to only "
-        "teaches you to look in an empty place.",
+        "teaches you to look in an empty place. The install root is the exception and says "
+        "so in its own column — nothing bootstraps that root, so its creator is the "
+        "installer.",
     ]
     for side in _SIDES:
-        scaffolded = _scaffolded(side)
-        lazy = layout.lazy_categories(side)
-        rows = []
-        for category in _categories(side):
-            if category.name in scaffolded:
-                created = "Scaffolded"
-            elif category.name in lazy:
-                created = "Created on first write"
-            else:
-                created = "Unclassified"
-            rows.append(
-                (f"`{category.name}`", category.purpose, "Yes" if category.disposable else "No", created)
-            )
+        rows = [
+            (f"`{category.name}`", category.purpose, "Yes" if category.disposable else "No", _fresh_home(side, category.name))
+            for category in _categories(side)
+        ]
         blocks.append(f"### {_SIDE_LABELS[side]}")
         blocks.append(_table(["Directory", "Purpose", "Disposable", "Fresh home"], rows))
     return "\n\n".join(blocks)
@@ -403,11 +470,22 @@ def _identity_section() -> str:
         ":::",
     ]
     for side in _SIDES:
+        pinned = layout.identity_files(side)
+        if not pinned:
+            blocks.append(f"### {_SIDE_LABELS[side]}")
+            blocks.append(
+                "This side pins nothing. Pinning is for a name whose reader this page's table "
+                "cannot repoint in the same commit, and the install root's one candidate — the "
+                "spawn ledger the Electron desktop reads raw — has its reader in TypeScript "
+                "that no Python table consulted. It is declared in place instead, which is "
+                "enough to stop this page inventing a destination for it."
+            )
+            continue
         blocks.append(f"### {_SIDE_LABELS[side]}")
         blocks.append(
             _table(
                 ["Pinned at the home root", "Why it cannot move"],
-                [(f"`{name}`", _pin_reason(side, name)) for name in layout.identity_files(side)],
+                [(f"`{name}`", _pin_reason(side, name)) for name in pinned],
             )
         )
     return "\n\n".join(blocks)
@@ -425,6 +503,17 @@ def _relocation_section() -> str:
     for side in _SIDES:
         relocations = _relocations(side)
         purposes = _destinations(side)
+        skipped = sorted(
+            name for name, target in layout.root_entries(side).items() if target == name
+        )
+        blocks.append(f"### {_SIDE_LABELS[side]}")
+        if not relocations:
+            blocks.append(
+                "Nothing here relocates: this root is machine-owned and every name in it "
+                "lives where the installer put it. See the install-root note above for why."
+            )
+            blocks.append(f"{_identity_rows_sentence(side, skipped)}")
+            continue
         rows = [
             (
                 f"`{name}`",
@@ -433,18 +522,35 @@ def _relocation_section() -> str:
             )
             for name, target in relocations
         ]
-        skipped = sum(1 for name, target in layout.root_entries(side).items() if target == name)
-        scaffolded = _scaffolded(side)
-        lazy = layout.lazy_categories(side)
-        blocks.append(f"### {_SIDE_LABELS[side]}")
-        blocks.append(
-            f"{skipped} further root entries map a category to itself and are left out of "
-            f"the table: they are the categories of this side, and the category table above "
-            f"is where they live, saying which {len(scaffolded)} of them a fresh home "
-            f"scaffolds and which {len(lazy)} appear on first write."
-        )
+        blocks.append(f"{_identity_rows_sentence(side, skipped)}")
         blocks.append(_table(["At the home root", "Canonical path", "What it is"], rows))
     return "\n\n".join(blocks)
+
+
+def _identity_rows_sentence(side: str, skipped: Sequence[str]) -> str:
+    """The sentence about the ``name -> name`` rows a side's placement table also carries.
+
+    Split out because a side that relocates nothing still needs to be told about them — they
+    are the reason ``install_id`` and ``spawn-ledger.json`` are not reported as misplaced, and
+    on the install side they are the ONLY rows there are.
+    """
+    categories = set(layout.category_names(side))
+    plain = [name for name in skipped if name not in categories]
+    head = (
+        f"{len(skipped)} further root entries map a name to itself and are left out of the "
+        f"table: they are the categories of this side, and the category table above is where "
+        f"they live, {_creator_clause(side)}."
+    )
+    if not plain:
+        return head
+    plural = "s" if len(plain) != 1 else ""
+    return (
+        f"{len(skipped)} further root entries map a name to itself and are left out of the "
+        f"table: {len(skipped) - len(plain)} of them are this side's categories, which the "
+        f"category table above is where they live ({_creator_clause(side)}), and the other "
+        f"{len(plain)} are plain file{plural} that correctly live at the root "
+        f"({', '.join(f'`{name}`' for name in plain)})."
+    )
 
 
 def _derived_section() -> str:
@@ -613,10 +719,12 @@ def render_contract() -> str:
                 GENERATED_MARKER,
                 "# Hermes home layout contract",
                 _why(),
-                "## The two sides",
-                "There are two roots, and they hold different things. A name means nothing "
-                "without the side it was found on.",
-                _two_sides(),
+                "## The three sides",
+                "There are three roots, and they hold different things. A name means nothing "
+                "without the side it was found on — which is not a formality: `install_id` and "
+                "`spawn-ledger.json` sit at the root of two different roots and belong in "
+                "`state/` on only one of them.",
+                _side_table(),
                 _INSTALL_ROOT_NOTE,
                 _categories_section(),
                 _shared_link_section(),

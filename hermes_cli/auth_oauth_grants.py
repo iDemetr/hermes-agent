@@ -316,15 +316,23 @@ def _oauth_heal_clean_mark_path() -> Optional[Path]:
     """Where the persisted clean marks live, or None when unavailable.
 
     Resolved through the contract (``oauth_heal_clean.json`` is a declared ``cache``-category
-    entry) so this writer follows a declared relocation. The home is the auth store's own
-    directory, which is where the fingerprint has to be measured from: it records the CREDENTIAL
-    STORES, and a mark written beside a different profile's store would vouch for the wrong one.
+    entry) so this writer follows a declared relocation. The home is the auth store's own PROFILE
+    home, which is where the fingerprint has to be measured from: it records the CREDENTIAL
+    STORES, and a mark written under a different profile's home would vouch for the wrong one.
+
+    The store's own DIRECTORY is not that home. The contract moved ``auth.json`` under
+    ``state/``, so resolving against its directory treated ``state/`` as a profile and wrote the
+    mark to ``state/cache/oauth_heal_clean.json`` — a path no table declares, one level deeper
+    than the row above says it belongs.
     """
     try:
         from hermes_cli.auth import _auth_file_path
 
+        from hermes_constants import profile_home_for_store
+
         return get_hermes_cache_path(
-            _OAUTH_HEAL_CLEAN_MARK_FILENAME, home=_auth_file_path().parent
+            _OAUTH_HEAL_CLEAN_MARK_FILENAME,
+            home=profile_home_for_store(_auth_file_path()),
         )
     except Exception:
         return None
