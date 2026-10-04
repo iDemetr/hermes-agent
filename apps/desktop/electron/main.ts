@@ -1413,10 +1413,21 @@ const PROFILE_NAME_RE = DESKTOP_PROFILE_NAME_RE
 // tracks main. User can also override at runtime via
 // hermesDesktop.updates.setBranch().
 const DEFAULT_UPDATE_BRANCH = 'main'
-// desktop.log lives under HERMES_HOME/logs/ so it sits next to agent.log,
-// errors.log, gateway.log produced by hermes_logging.setup_logging — one log
-// directory per user, regardless of which UI surface produced the line.
-const DESKTOP_LOG_PATH = path.join(HERMES_HOME, 'logs', 'desktop.log')
+// The install root is what RUNTIME_ROOT sits inside: <install root>/hermes-agent. HERMES_HOME is
+// NOT it -- that is the data root, or a profile, and this process is pooled above every profile.
+function resolveInstallRoot(): string {
+  const override = process.env.HERMES_INSTALL_DIR
+  if (override) return override
+  return path.dirname(RUNTIME_ROOT)
+}
+
+const INSTALL_ROOT = resolveInstallRoot()
+// desktop.log is a MACHINE log, not a profile's. The Electron main process is pooled above
+// every profile (one backend serves five of them), and this file exists for the boot BEFORE any
+// profile is established -- so there is no profile whose logs/ it could belong to. It lives at
+// the install root, where the layout contract declares `logs` on the INSTALL side, and
+// `hermes logs desktop` reads it from the same place.
+const DESKTOP_LOG_PATH = path.join(INSTALL_ROOT, 'logs', 'desktop.log')
 const DESKTOP_LOG_FLUSH_MS = 120
 const DESKTOP_LOG_BUFFER_MAX_CHARS = 64 * 1024
 // Bound desktop.log on disk. It is an append-only forensic log, so a boot loop

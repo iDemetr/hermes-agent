@@ -8,20 +8,29 @@ It exists because the version of this page that was written by hand went stale. 
 
 The same tables fix a second failure that the prose could not even see. The directory skeleton used to create the legacy names below (`image_cache`, `audio_cache`, `pairing`) at a fresh home — names the code then read only through a backwards-compatible fallback, so a new install materialised the old layout before it had a single byte of data. The skeleton is now derived from the same declaration, and this page is derived from it.
 
-## The two sides
+## The three sides
 
-There are two roots, and they hold different things. A name means nothing without the side it was found on.
+There are three roots, and they hold different things. A name means nothing without the side it was found on — which is not a formality: `install_id` and `spawn-ledger.json` sit at the root of two different roots and belong in `state/` on only one of them.
 
 | Side | What it holds | Resolved by |
 | --- | --- | --- |
 | Profile side | One profile's home: its config and identity files, its runtime state, sessions, memories, skills and per-platform state. | `hermes_constants.get_hermes_home()` |
 | Data side | The root holding every profile plus the state shared between them: the profile registry, kanban, the shared credential store and cross-profile caches. | `hermes_constants.get_default_hermes_root()` |
+| Install side | Machine payload: the checkout this install runs from, its launcher shims, the runtimes it downloaded and the diagnostics that belong to the machine rather than to any profile. **No user data.** Re-homing `HERMES_HOME` must never drag an installation along with it. | `hermes_constants.get_install_root_dir()` |
 
-A third root exists and is deliberately out of scope here: `hermes_constants.get_install_root_dir()` returns the install root, which holds the checkout and its machine-wide payload. That is machine payload, not user data, so re-homing `HERMES_HOME` must never drag an installation along with it. The two roots coincide only on an install that has never split them.
+**The install root is not a place you keep data, and the tables below say so rather than leaving it to be inferred.** It is machine-owned: the installer lays it down, an update rebuilds it, and nothing in it is user content. That is why re-homing `HERMES_HOME` must never drag an installation along with it, and why the install root is resolved by its own helper instead of falling out of `HERMES_HOME`.
+
+Two consequences are worth reading before the install-side tables, because both are decisions rather than omissions.
+
+**Its categories are created by the installer, not by a bootstrap.** Nothing scaffolds the install root on a config load, so this side has no directory skeleton and no created-on-first-write table: every category below is laid down by the install that owns it. An empty pair of tables is the truthful answer, and a scaffold here would be exactly the defect the other two sides' partition exists to prevent — a directory made by nothing, which does not exist until some unrelated subsystem first happens to write to it.
+
+**Nothing on it relocates.** Every name the install side declares lives where the installer put it, because the owners spell their paths as bare literals off the install root and the installer rewrites the tree wholesale rather than migrating names out of it. So the install-side placement table is all identity rows, and the relocated-entries table below has no rows for it at all.
+
+And one thing on this root deserves a human decision rather than a layout one: **`.agents/` is where Hermes' own agent skills live, and it sits inside a tree the installer owns.** That makes it user content inside machine payload, which is the one combination on this page that has no good answer on its own — a reinstall that wipes the install root takes hand-authored skills with it, and moving `.agents/` into the data root would put them somewhere no existing reader looks. It is declared here because that is where it is, not because that is where it should be.
 
 ## Categories per side
 
-Every top-level directory a home can hold, and what may be deleted from it. The last column is derived from the directory skeletons and the lazy table: a fresh home is created with some of these directories and creates the rest on first write, because a home that materialises a path nothing has written to only teaches you to look in an empty place.
+Every top-level directory a home can hold, and what may be deleted from it. The last column is derived from the directory skeletons and the lazy table: a fresh home is created with some of these directories and creates the rest on first write, because a home that materialises a path nothing has written to only teaches you to look in an empty place. The install root is the exception and says so in its own column — nothing bootstraps that root, so its creator is the installer.
 
 ### Profile side
 
@@ -65,6 +74,18 @@ Every top-level directory a home can hold, and what may be deleted from it. The 
 | `state` | Cross-profile runtime state: the backup slot, spawn ledger, install id and the TUI's boot hint. | Yes | Scaffolded |
 | `runtimes` | Downloaded local runtimes (llama.cpp and friends). | Yes | Created on first write |
 | `models` | Downloaded model weights. | Yes | Created on first write |
+
+### Install side
+
+| Directory | Purpose | Disposable | Fresh home |
+| --- | --- | --- | --- |
+| `hermes-agent` | The source checkout this install runs. Not regenerable: it IS the install. | No | Created by the installer |
+| `.agents` | Hermes' own agent directory: user skills, plugins and agent state. | No | Created by the installer |
+| `bin` | Installed launcher shims on PATH. Recreated by re-running the installer, not by deleting. | No | Created by the installer |
+| `tools` | Managed language runtimes (Python, Node) downloaded per install. | Yes | Created by the installer |
+| `installs` | Staged install payloads, one per resolved commit. | Yes | Created by the installer |
+| `cache` | Install-side cache: partial downloads, uv cache, build stamps. | Yes | Created by the installer |
+| `logs` | Machine diagnostics that belong to no single profile: desktop.log. | Yes | Created by the installer |
 
 ## Categories that may be a shared link
 
@@ -135,13 +156,17 @@ These names must stay at their side's home root. They are not all pinned for the
 | `active_profile` | The sticky profile pointer, read at the **root** by `_warn_profile_fallback_once` and `hermes_cli.profiles._get_active_profile_marker` — which is why it must not also carry a `state/` placement row: two spellings cannot both be true. |
 | `auth.json` | The machine-wide credential store (`hermes_cli.auth._global_auth_file_path`), held at the root by the pinned table rather than by the `shared` category, because the category's own rows are relocation rows and this name is the one its `auth.lock` is derived from. |
 
+### Install side
+
+This side pins nothing. Pinning is for a name whose reader this page's table cannot repoint in the same commit, and the install root's one candidate — the spawn ledger the Electron desktop reads raw — has its reader in TypeScript that no Python table consulted. It is declared in place instead, which is enough to stop this page inventing a destination for it.
+
 ## Relocated entries
 
 Entries that once sat at a home root and now live inside a category. Rows are ordered by canonical path, so the table groups by where things ended up and reads as a layout rather than as an alphabet. A home that still has one at the old path keeps working through the legacy fallback below — retiring it is the migration's job, not a hand edit.
 
 ### Profile side
 
-24 further root entries map a category to itself and are left out of the table: they are the categories of this side, and the category table above is where they live, saying which 9 of them a fresh home scaffolds and which 16 appear on first write.
+24 further root entries map a name to itself and are left out of the table: they are the categories of this side, and the category table above is where they live, saying which 9 of them a fresh home scaffolds and which 16 appear on first write.
 
 | At the home root | Canonical path | What it is |
 | --- | --- | --- |
@@ -224,7 +249,7 @@ Entries that once sat at a home root and now live inside a category. Rows are or
 
 ### Data side
 
-8 further root entries map a category to itself and are left out of the table: they are the categories of this side, and the category table above is where they live, saying which 6 of them a fresh home scaffolds and which 2 appear on first write.
+8 further root entries map a name to itself and are left out of the table: they are the categories of this side, and the category table above is where they live, saying which 6 of them a fresh home scaffolds and which 2 appear on first write.
 
 | At the home root | Canonical path | What it is |
 | --- | --- | --- |
@@ -235,6 +260,12 @@ Entries that once sat at a home root and now live inside a category. Rows are or
 | `install_id` | `state/install_id` | Cross-profile runtime state: the backup slot, spawn ledger, install id and the TUI's boot hint. |
 | `spawn-ledger.json` | `state/spawn-ledger.json` | Cross-profile runtime state: the backup slot, spawn ledger, install id and the TUI's boot hint. |
 | `tui-theme-boot.json` | `state/tui-theme-boot.json` | Cross-profile runtime state: the backup slot, spawn ledger, install id and the TUI's boot hint. |
+
+### Install side
+
+Nothing here relocates: this root is machine-owned and every name in it lives where the installer put it. See the install-root note above for why.
+
+11 further root entries map a name to itself and are left out of the table: 7 of them are this side's categories, which the category table above is where they live (every one of them created by the installer, so this side has no skeleton and no lazy table), and the other 4 are plain files that correctly live at the root (`electron-main.mjs`, `hermes-setup.exe`, `install_id`, `spawn-ledger.json`).
 
 ## Derived names
 
@@ -253,12 +284,13 @@ Row order is part of the contract: the table is scanned in order and the first m
 | `config.yaml.bak-*` | `config.yaml` | Profile side | `backups` |
 | `kanban.db*.lock` | `kanban.db` | Data side | **Adjacent** — must stay beside its base |
 | `auth.json*.lock` | `auth.json` | Data side | **Adjacent** — must stay beside its base |
+| `.install_id*.lock` | `install_id` | Install side | **Adjacent** — must stay beside its base |
 
 ### Adjacent names: the one rule that loses data
 
-The ADJACENT rows above are not placement decisions, they are a warning. SQLite resolves `-wal`, `-shm` and `-journal` against the EXACT database path, and a cross-process lock is named FROM the path of the database it guards, so each of these names has to stay immediately beside the database it belongs to — here `auth.json` on the data side, kept at the home root by the pinned identity files above; `kanban.db` on the data side, moved to `kanban/kanban.db` by the relocation that carries its companions with it; `auth.json` on the profile side, moved to `state/auth.json` by the relocation that carries its companions with it; `state.db` on the profile side, moved to `state/state.db` by the relocation that carries its companions with it. Moving one out from under its database is not a tidy-up: for a sidecar it is a corrupted database, and for a lock it is a guard that reports holding while protecting nothing. It is the single rule on this page whose violation destroys data or silently disables mutual exclusion rather than merely confusing a reader, which is why it gets a paragraph and not a table cell.
+The ADJACENT rows above are not placement decisions, they are a warning. SQLite resolves `-wal`, `-shm` and `-journal` against the EXACT database path, and a cross-process lock is named FROM the path of the database it guards, so each of these names has to stay immediately beside the database it belongs to — here `auth.json` on the data side, kept at the home root by the pinned identity files above; `kanban.db` on the data side, moved to `kanban/kanban.db` by the relocation that carries its companions with it; `install_id` on the install side, declared at the home root by the entries table above; `auth.json` on the profile side, moved to `state/auth.json` by the relocation that carries its companions with it; `state.db` on the profile side, moved to `state/state.db` by the relocation that carries its companions with it. Moving one out from under its database is not a tidy-up: for a sidecar it is a corrupted database, and for a lock it is a guard that reports holding while protecting nothing. It is the single rule on this page whose violation destroys data or silently disables mutual exclusion rather than merely confusing a reader, which is why it gets a paragraph and not a table cell.
 
-The adjacent names on this contract are: `state.db*-wal`, `state.db*-shm`, `state.db*-journal`, `auth.json*.lock`, `kanban.db*.lock`, `auth.json*.lock`.
+The adjacent names on this contract are: `state.db*-wal`, `state.db*-shm`, `state.db*-journal`, `auth.json*.lock`, `kanban.db*.lock`, `auth.json*.lock`, `.install_id*.lock`.
 
 ## Legacy aliases
 
@@ -301,3 +333,5 @@ Entries that can sit at a home root without being Hermes's to classify. A valida
 | `.gitignore` | Data side | Version-control ignore rules the operator wrote. |
 | `.gitattributes` | Data side | Version-control attribute rules the operator wrote. |
 | `.machine-root-migrated.json` | Data side | This series' own convergence marker. Hermes writes it, but the operator owns the neighbourhood. |
+| `.machine-root-migrated.json` | Install side | This series' own convergence marker. Hermes writes it, but the operator owns the neighbourhood. |
+| `.pytest_cache` | Install side | Neither created nor classified by Hermes. |
