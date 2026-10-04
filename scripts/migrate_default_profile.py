@@ -65,13 +65,24 @@ MOVE_DIRS = frozenset({
     "runtime", "lsp", "desktop", "pairing", "platforms", "pending_messages",
     "pets", "terminal-sessions", "cron", "mcp-tokens", "vault",
     "gateway-service",
+    # Contract-placed category HEADS (``hermes_home_layout`` maps these into ``runtime/``).
+    # Listed so a root that has NOT been through the state/runtime relocation still moves them;
+    # once it has, they are inside ``state/``/``runtime/`` and arrive with their parent.
+    "spawn-trees", "bot-desktop", "telemetry",
 })
 
 MOVE_FILES = frozenset({
     "config.yaml", ".env", "SOUL.md", "MEMORY.md", "USER.md", "todo.json",
     "system_prompt.md", "AGENTS.md", "CLAUDE.md", ".cursorrules",
     "desktop.json", "profile.yaml", "distribution.yaml", "auth.json",
-    "auth.lock", "gateway_state.json", "gateway.pid", "gateway.lock",
+    # ``auth.lock`` is ADJACENT to the pinned ``auth.json`` (``hermes_home_layout``'s derived
+    # table), so it still lives at the profile root and still travels with the profile.
+    # ``.hermes-update-in-progress`` is PINNED to the profile root for a different reason --
+    # the Electron desktop, the Tauri updater and the desktop-update shims read it there
+    # (``hermes_home_layout.PROFILE_IDENTITY_FILES``) -- so it travels at the root too, and is
+    # deliberately absent from the relocated names below.
+    "auth.lock", ".hermes-update-in-progress",
+    "gateway_state.json", "gateway.pid", "gateway.lock",
     "cron.pid", "processes.json", "gateway-starts.log", "honcho.json",
     "channel_directory.json", "channel_aliases.json",
     "feishu_comment_pairing.json", "import-sync.json", "gateway_migration.json",
@@ -79,6 +90,12 @@ MOVE_FILES = frozenset({
     "models_dev_cache.etag", "models_dev_cache.json",
     "ollama_cloud_models_cache.json", "provider_models_cache.json",
     ".no-bundled-skills",
+    # The rest of the ``state``/``runtime`` root entries the contract relocates
+    # (``hermes_home_layout.PROFILE_ROOT_ENTRIES``). Absent on a home that has already been
+    # through the relocation, and listed here for the one that has not.
+    "local-patches.stamp", "sticker_cache.json", "gateway_voice_mode.json",
+    "mem0.json", ".update_check", ".hermes_history",
+    ".backup.lock", ".mcp-discovery.lock", ".sync.lock",
 })
 
 # SQLite stores (+ journals/sidecars) that travel with the profile.
@@ -91,6 +108,35 @@ MOVE_GLOBS = (
 )
 
 MARKER_NAME = ".migrated-from-root.json"
+# Spelled here rather than imported, for the reason ``IDENTITY_MARKERS`` above is spelled: this
+# script is stdlib-only and import-free by design, so it cannot ask the contract — and it no
+# longer needs to. The marker is Hermes's OWN artefact and the layout deliberately does not
+# manage it (``hermes_home_layout.UNMANAGED_ENTRIES``, PROFILE side), so there is no contract
+# row to follow and no category it might land in. ``hermes_constants._root_is_migrated`` reads
+# the ROOT spelling below, and it reads it directly rather than through
+# ``get_hermes_home_path`` because it runs on the boot path where a raise is a machine that
+# cannot start.
+#
+# The ``state/`` spelling a short-lived contract row produced is still honoured on READ, so a
+# home whose marker was already relocated keeps rolling back — this script reads whichever copy
+# exists and writes the root one.
+MARKER_REL = MARKER_NAME
+_MARKER_FALLBACK_REL = "state/.migrated-from-root.json"
+
+
+def _marker_path(default_dir: Path) -> Path:
+    """Where this script reads and writes the migration marker inside *default_dir*.
+
+    Root spelling first (the one its writer and its reader both use), then the ``state/`` copy a
+    home that ran the layout migration may still carry, and finally the root spelling to write.
+    """
+    primary = default_dir / MARKER_REL
+    if primary.exists():
+        return primary
+    relocated = default_dir / _MARKER_FALLBACK_REL
+    if relocated.exists():
+        return relocated
+    return primary
 
 # Machine-owned entries that stay live at the root even when their parent moves.
 # ``cache/uv`` is the hermes-owned uv cache: machine-scoped and shared across
@@ -209,7 +255,7 @@ def move_entry(root: Path, target: Path, name: str) -> str:
 
 def cmd_migrate(root: Path, args) -> int:
     default_dir = root / "profiles" / "default"
-    marker = default_dir / MARKER_NAME
+    marker = _marker_path(default_dir)
 
     if (root / "profiles" / ".deleted" / "default").exists():
         print("ERROR: profiles/.deleted/default tombstone exists — refusing.", file=sys.stderr)
@@ -319,7 +365,7 @@ def cmd_migrate(root: Path, args) -> int:
 
 def cmd_rollback(root: Path, args) -> int:
     default_dir = root / "profiles" / "default"
-    marker = default_dir / MARKER_NAME
+    marker = _marker_path(default_dir)
     if not marker.is_file():
         print(f"ERROR: no marker at {marker} — nothing to roll back.", file=sys.stderr)
         return 2
