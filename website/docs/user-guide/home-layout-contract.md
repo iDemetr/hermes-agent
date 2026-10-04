@@ -70,6 +70,7 @@ Every top-level directory a home can hold, and what may be deleted from it. The 
 | `kanban` | Kanban boards, workspaces and the kanban database. | No | Scaffolded |
 | `platforms` | Cross-profile platform state and relay queues. | No | Scaffolded |
 | `shared` | Cross-profile state the user manages: the shared credential stores and the shared state database. | No | Scaffolded |
+| `backups` | Operator-recoverable copies at the data root: full pre-update and pre-migration archives, and quick snapshots of cross-profile state. Each is the only copy; nothing regenerates them. | No | Created on first write |
 | `cache` | Regenerable cross-profile data. Safe to delete. | Yes | Scaffolded |
 | `state` | Cross-profile runtime state: the backup slot, spawn ledger, install id and the TUI's boot hint. | Yes | Scaffolded |
 | `runtimes` | Downloaded local runtimes (llama.cpp and friends). | Yes | Created on first write |
@@ -249,7 +250,7 @@ Entries that once sat at a home root and now live inside a category. Rows are or
 
 ### Data side
 
-8 further root entries map a name to itself and are left out of the table: they are the categories of this side, and the category table above is where they live, saying which 6 of them a fresh home scaffolds and which 2 appear on first write.
+8 further root entries map a name to itself and are left out of the table: they are the categories of this side, and the category table above is where they live, saying which 6 of them a fresh home scaffolds and which 3 appear on first write.
 
 | At the home root | Canonical path | What it is |
 | --- | --- | --- |

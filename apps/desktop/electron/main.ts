@@ -2754,7 +2754,13 @@ async function waitForUpdateToFinish() {
       rememberLog(`[updates] detached update finished OK (branch ${result.branch})`)
     } else if (result) {
       rememberLog(`[updates] detached update FAILED (exit ${result.exitCode}): ${result.message}`)
-      const handoffLogPath = path.join(HERMES_HOME, 'logs', 'desktop-update-handoff.log')
+      // The install root, NOT HERMES_HOME. The update shims take HERMES_HOME to mean the
+      // install root (scripts/desktop-update/posix.sh derives it from --install-root's parent,
+      // windows.ps1 splits it out the same way), so that is where the handoff log they write
+      // actually lands — and where hermes_cli.update_stage reads it back. Pointing this at
+      // HERMES_HOME looked in the data root, where nothing writes the file, so "reveal the
+      // update log" on a failure opened a path that did not exist.
+      const handoffLogPath = path.join(INSTALL_ROOT, 'logs', 'desktop-update-handoff.log')
 
       // Async so boot is not blocked behind the dialog; the response handlers
       // reuse the menu's open-updates path (queued until the renderer is ready)

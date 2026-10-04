@@ -218,6 +218,34 @@ DATA_ROOT_CATEGORIES: tuple[Category, ...] = (    Category("profiles", "Every pr
     # ``DATA_ROOT_IDENTITY_FILES`` below, and a category purpose that forbade a placement row
     # would only have been contradicted by the first one written.
     Category("shared", "Cross-profile state the user manages: the shared credential stores and the shared state database.", False),
+    # NOT disposable, and the reason is the same one the profile-side ``backups`` row gives,
+    # only sharper here because of what this side's directory actually holds on a real home.
+    # Every snapshot in it is the ONLY copy of something: the quick snapshots are written by
+    # ``hermes_cli.backup.create_quick_snapshot`` through ``sqlite3.backup()`` precisely because
+    # they are copies and not mirrors of the live databases, nothing re-derives them, and the
+    # full zip archives under the same directory are the operator-recoverable copies the update
+    # pipeline prunes by name prefix rather than replicating anywhere. The flag has two readers
+    # -- the generated page's "Disposable" column and one assertion in the contract tests -- so
+    # the whole cost of choosing wrong is a published page telling an operator that deleting
+    # this directory is free when, on this machine, it is the only surviving copy of one
+    # profile's kanban database. "Copies of regenerable things" is not the same sentence as
+    # "regenerable": the kanban store is live data, and the backup is the only thing standing
+    # between a mistake and its loss.
+    #
+    # Declared here rather than relocated under ``kanban/`` because BOTH owners resolve through
+    # the contract and already agree on this spelling: the writer is
+    # ``hermes_cli.backup._QUICK_SNAPSHOTS_DIR`` and the full-archive writer derives the same
+    # ``_PRE_UPDATE_BACKUPS_DIR`` off ``get_default_hermes_root()``, and the reader is
+    # ``restore_quick_snapshot`` replaying paths relative to that root. A relocation row would
+    # have to be repointed in every one of them, and a snapshot whose manifest recorded the
+    # other spelling would land outside the directory the reader scans.
+    Category(
+        "backups",
+        "Operator-recoverable copies at the data root: full pre-update and pre-migration "
+        "archives, and quick snapshots of cross-profile state. Each is the only copy; "
+        "nothing regenerates them.",
+        False,
+    ),
     Category("cache", "Regenerable cross-profile data. Safe to delete.", True),
     Category("state", "Cross-profile runtime state: the backup slot, spawn ledger, install id and the TUI's boot hint.", True),
     Category("runtimes", "Downloaded local runtimes (llama.cpp and friends).", True),
@@ -1387,6 +1415,11 @@ _LAZY_CATEGORIES: dict[str, dict[str, str]] = {
     DATA: {
         "runtimes": "a runtime is downloaded by an install the user asked for",
         "models": "model weights are downloaded by an install the user asked for",
+        # Same reasoning as the profile-side row: ``backups`` is a destination Hermes COPIES to
+        # (``hermes_cli.backup.create_quick_snapshot`` and the prefixed full-archive writer both
+        # ``mkdir`` it on first use), so scaffolding an empty recovery directory in every fresh
+        # data root would teach an operator to look in a place with nothing in it.
+        "backups": "the first full archive or quick snapshot writes it",
     },
     # Empty on purpose; see the ``INSTALL`` row of :data:`_SKELETON_DIRS` for why the install
     # root is outside the scaffolded/lazy partition altogether. Its categories have a first
