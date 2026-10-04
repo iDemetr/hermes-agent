@@ -18,7 +18,7 @@ import pytest
 import hermes_home_layout as layout
 import hermes_home_layout_check as checker
 
-_SIDES = (layout.PROFILE, layout.DATA)
+_SIDES = layout.sides()
 
 
 def _contract_home(tmp_path: Path, side: str, *, skip: frozenset[str] = frozenset()) -> Path:
@@ -30,6 +30,38 @@ def _contract_home(tmp_path: Path, side: str, *, skip: frozenset[str] = frozense
             (home / name).mkdir()
     for name in layout.identity_files(side):
         (home / name).write_text("", encoding="utf-8")
+    return home
+
+
+def _derived_name(entry) -> str:
+    """A concrete name *entry* derives, spelled the way the matcher spells it.
+
+    The leading dot included, because a ``dot_prefixed`` row's real name has one and a synthetic
+    name without it would match nothing — which turns an assertion about the disposition into an
+    assertion about the absence of a name.
+    """
+    return f"{'.' if entry.dot_prefixed else ''}{entry.base}{entry.prefix}x{entry.suffix}"
+
+
+def _install_home(tmp_path: Path) -> Path:
+    """An install root holding exactly what the INSTALL contract declares, and nothing else.
+
+    Every category as a directory, every root entry as a plain file at the root, and every
+    ADJACENT derived name beside its base. Those three groups are enough for the whole side
+    because the install side relocates nothing, so a home carrying all of them is conforming by
+    construction rather than by accident — which is the property the tests below need, since a
+    report with nothing in it proves nothing.
+    """
+    home = tmp_path / "install-home"
+    home.mkdir()
+    categories = set(layout.category_names(layout.INSTALL))
+    for name in categories:
+        (home / name).mkdir()
+    for name in layout.root_entries(layout.INSTALL):
+        if name not in categories:
+            (home / name).write_bytes(b"")
+    for entry in layout.derived_entries(layout.INSTALL):
+        (home / _derived_name(entry)).write_bytes(b"")
     return home
 
 
@@ -281,3 +313,81 @@ def test_the_two_buckets_the_relocation_fixes_must_keep_catching_their_own_failu
     assert scattered.undeclared == ("a-file-no-table-accounts-for",)
     assert scattered.misplaced == (checker.Misplaced(name, "relocated", target),)
     assert scattered.is_failure and report.is_failure
+
+
+def test_a_plain_install_root_file_is_not_a_relocation_into_state(tmp_path):
+    """The regression this side exists to fix, and the whole reason for it.
+
+    Pointed at a real install root, the validator had no INSTALL tables to read, so it read the
+    name through the DATA side's: ``install_id`` and ``spawn-ledger.json`` resolve to
+    ``state/install_id`` and ``state/spawn-ledger.json`` there, so on the install root — where
+    both are the correct answer — it reported them ``misplaced, belongs at state/…`` and told
+    the operator to move the identity file of a live install into a directory it does not have.
+
+    So the claim is about the two verdicts, and it is asserted from the table so it keeps
+    holding if the install side grows entries: a plain root file on this side classifies to
+    itself, which means neither bucket can fire. If a future row genuinely relocates one, the
+    ``misplaced`` verdict below becomes the correct answer and this test is what says so.
+    """
+    plain = [
+        name
+        for name in layout.root_entries(layout.INSTALL)
+        if name not in layout.category_names(layout.INSTALL)
+    ]
+    assert plain, "the install side declares no plain root file, so this proves nothing"
+
+    home = _install_home(tmp_path)
+    assert checker.check_home(layout.INSTALL, home).is_failure is False
+
+    for name in plain:
+        assert layout.classify(layout.INSTALL, name) == (name, name), (
+            f"{name!r} is declared where it already lives, so it must not resolve to a "
+            f"destination the install root does not have"
+        )
+    report = checker.check_home(layout.INSTALL, home)
+    assert report.misplaced == ()
+    assert report.undeclared == ()
+    # The ADJACENT lock comes along for the ride: a guard beside the identity it protects is a
+    # known name on this side, and a report that called it undeclared would be crying wolf on
+    # every install that has ever published an identity.
+    locks = [_derived_name(entry) for entry in layout.derived_entries(layout.INSTALL)]
+    assert locks, "the install side declares no derived name, so the lock is unexercised"
+    for name in locks:
+        assert (home / name).is_file(), f"{name!r} was not built into the synthetic root"
+        assert name not in report.undeclared, (
+            f"{name!r} is derived from a declared entry, so it is a known name"
+        )
+        assert name not in {entry.name for entry in report.misplaced}, (
+            "an ADJACENT derived name is never reported as misplaced: the verdict to give it "
+            "is 'stays where it is', which is not a thing this report can say"
+        )
+
+
+def test_an_install_root_reports_one_undeclared_and_one_misplaced_entry(tmp_path):
+    """Both buckets firing on one install root, side by side, on the INSTALL side.
+
+    The two verdicts are what the validator is for, and the install side reaches them through
+    the same table-driven buckets as the other two — there is no branch on ``side`` in
+    ``check_home`` for it to take a different route. Both offenders are named from the tables
+    rather than written out, so this keeps testing the mechanism when the inventory grows:
+
+    * ``undeclared`` — a name no table accounts for, the regression bucket.
+    * ``misplaced`` — a declared CATEGORY that is a regular file. Not a relocation, because the
+      install side has none: this side is how a home is checked for a category that cannot be
+      the kind of thing its own table calls it, which is the verdict that stays available when
+      every other one is out of reach.
+    """
+    home = _install_home(tmp_path)
+    (home / "a-file-no-table-accounts-for").write_text("x", encoding="utf-8")
+    broken = layout.category_names(layout.INSTALL)[0]
+    (home / broken).rmdir()
+    (home / broken).write_text("not a directory", encoding="utf-8")
+
+    report = checker.check_home(layout.INSTALL, home)
+
+    assert report.undeclared == ("a-file-no-table-accounts-for",)
+    assert report.misplaced == (checker.Misplaced(broken, "not-a-directory", broken),)
+    assert broken not in report.undeclared, "a declared category is a known name, not a regression"
+    assert report.is_failure
+    assert "a-file-no-table-accounts-for" in report.render()
+    assert broken in report.render()

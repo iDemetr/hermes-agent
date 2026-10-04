@@ -18,7 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "generate_home_layout_contract.py"
 COMMITTED = REPO_ROOT / "website" / "docs" / "user-guide" / "home-layout-contract.md"
 
-_SIDES = (layout.PROFILE, layout.DATA)
+_SIDES = layout.sides()
 
 # The heading whose section is the data-loss rule. The staleness coverage test looks the
 # section up by this heading, so a renderer that renamed it would fail rather than quietly
@@ -86,6 +86,46 @@ def test_render_mentions_every_declared_category_and_pinned_identity_file():
         if name not in document
     ]
     assert not missing, f"contract does not mention: {missing}"
+
+
+def test_the_install_side_renders_without_claiming_the_root_is_user_data():
+    """The install root is machine-owned, and a generated page that says otherwise is worse
+    than no page at all -- a reader who believes it holds their data will put something there
+    and lose it on the next reinstall.
+
+    Everything is asserted against the RENDERED document rather than against the generator's own
+    constants, because the rendered page is the artefact a reader gets: a table holding the right
+    strings while the renderer prints nothing is a passing test over a page that does not exist.
+
+    The prose check is one negative claim and one positive one. The negative is that the summary
+    must say what the root is NOT holding, because the sentence that misleads is one that
+    describes the root positively and reads perfectly well on its own. The positive is that the
+    side's categories and root entries are on the page, and that the resolver it names is the
+    existing helper -- so "where is the install root" has exactly one documented answer and it
+    is not a second resolver spelled in prose.
+    """
+    module = _load()
+    document = module.render_contract()
+    label = module._SIDE_LABELS[layout.INSTALL]
+
+    assert label in document, "the install side has no heading, so its tables are unfindable"
+    for name in layout.category_names(layout.INSTALL):
+        assert name in document, f"install category {name!r} is missing from the contract"
+    for name in layout.root_entries(layout.INSTALL):
+        assert name in document, (
+            f"install root entry {name!r} is missing from the contract, so a reader has no way "
+            f"to learn it belongs at the install root rather than under state/"
+        )
+    assert "get_install_root_dir()" in document, (
+        "the page must name the resolver that answers 'where is the install root', so there is "
+        "one documented answer and it is not a second resolver spelled in prose"
+    )
+
+    summary = document.split(f"| {label} |", 1)[1].split("\n", 1)[0]
+    assert "No user data" in summary, (
+        f"the install side's summary does not say what it is NOT holding: {summary!r}"
+    )
+    assert "machine payload" in summary.lower()
 
 
 def test_every_adjacent_derived_name_is_named_in_the_adjacent_discussion():

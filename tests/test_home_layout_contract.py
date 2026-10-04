@@ -22,21 +22,35 @@ import pytest
 
 import hermes_home_layout as layout
 
-_SIDES = (layout.PROFILE, layout.DATA)
+_SIDES = layout.sides()
 
 
 def _tables(side):
-    """The per-side entry table under test, so each invariant runs on both sides."""
-    return layout.PROFILE_ROOT_ENTRIES if side == layout.PROFILE else layout.DATA_ROOT_ENTRIES
+    """The per-side entry table under test, so each invariant runs on every side.
+
+    Asked of the module rather than named here: a test that spelled
+    ``PROFILE_ROOT_ENTRIES if side == PROFILE else DATA_ROOT_ENTRIES`` would answer the DATA
+    table for the install side and keep passing while asserting nothing about it — which is
+    how two of these invariants stayed silent about a root that did not exist when they were
+    written.
+    """
+    return layout.root_entries(side)
 
 
-def _other(side):
-    return layout.DATA if side == layout.PROFILE else layout.PROFILE
+def _others(side):
+    """Every side other than *side* — the pair-wise comparison the cross-side rules need."""
+    return tuple(other for other in _SIDES if other != side)
 
 
 def _synthetic(entry):
-    """A concrete name of the shape *entry* matches, with a non-empty varying middle."""
-    return f"{entry.base}{entry.prefix}x{entry.suffix}"
+    """A concrete name of the shape *entry* matches, with a non-empty varying middle.
+
+    Spelled the way the matcher spells it, leading dot included: a ``dot_prefixed`` row derives
+    ``.install_id.lock`` from ``install_id``, so a synthetic name built without the dot would
+    match nothing and every derived-name assertion below would quietly be testing the empty
+    case.
+    """
+    return f"{'.' if entry.dot_prefixed else ''}{entry.base}{entry.prefix}x{entry.suffix}"
 
 
 def _skeleton_heads(side):
@@ -51,16 +65,27 @@ def _skeleton_heads(side):
 
 
 def test_every_entry_target_is_a_declared_category_of_its_own_side():
-    """A placement names a category its own side declares, never one exclusive to the other side.
+    """A placement names a category its own side declares, never one exclusive to another side.
 
-    ``cache``, ``state`` and ``platforms`` are declared on BOTH sides on purpose
-    (a profile has its own cache and its own platform state), so the cross-side
-    check is over the names only the other side owns.
+    ``cache``, ``logs`` and ``platforms`` are declared on more than one side on purpose (a
+    profile has its own cache, a machine has its own diagnostics), so the cross-side check is
+    over the names only the OTHER sides own.
+
+    A ``name -> name`` row is exempt, and that exemption is a finding rather than a loophole:
+    on the two home roots every identity row happens to be a declared category, which hid the
+    fact that the rule does not apply to one. The install side has plain root FILES among its
+    identity rows (``install_id``, ``spawn-ledger.json``, the installer, the Electron main
+    process), and a row that maps a name to itself declares no destination at all -- it says
+    "this name is correct where it is", so there is no category for it to name wrongly.
     """
     for side in _SIDES:
         declared = set(layout.category_names(side))
-        foreign = set(layout.category_names(_other(side))) - declared
+        foreign = set().union(
+            *(set(layout.category_names(other)) - declared for other in _others(side))
+        ) if _others(side) else set()
         for name, target in _tables(side).items():
+            if target == name:
+                continue
             head = target.split("/", 1)[0]
             assert head in declared, f"{side} entry {name!r} targets undeclared category {head!r}"
             assert head not in foreign, f"{side} entry {name!r} targets {side}-foreign category {head!r}"
@@ -90,28 +115,58 @@ def test_skeleton_only_creates_declared_and_never_a_lazy_category():
         assert not (lazy & heads), f"{side} scaffolds lazily created {sorted(lazy & heads)}"
 
 
-def test_every_category_is_either_scaffolded_up_front_or_created_on_first_write():
-    """Skeleton and lazy are a PARTITION of the categories, so none falls through both.
+def test_every_category_of_a_bootstrapped_root_is_either_scaffolded_up_front_or_created_on_first_write():
+    """Skeleton and lazy are a PARTITION of a root something BOOTSTRAPS, so none falls through both.
 
-    The two tables together have to account for every declared category. A
-    category in neither is created by nothing: it is not scaffolded, so it does
-    not exist at a fresh home, and no code path ever makes it, so the first write
-    to it either fails or silently creates a path the contract never promised.
-    That is how ``skins`` stopped being a fresh profile's directory when the
-    skeletons started deriving from this module — the category was still declared,
-    just in neither table.
+    The two tables together have to account for every declared category OF SUCH A ROOT. A
+    category in neither is created by nothing: it is not scaffolded, so it does not exist at a
+    fresh home, and no code path ever makes it, so the first write to it either fails or
+    silently creates a path the contract never promised. That is how ``skins`` stopped being a
+    fresh profile's directory when the skeletons started deriving from this module — the
+    category was still declared, just in neither table.
 
-    Compared against category HEADS because a skeleton entry may be nested
-    (``a/b``): the head is what the category table names, and the nested tail is
-    placement within a category this table does not own.
+    Compared against category HEADS because a skeleton entry may be nested (``a/b``): the head
+    is what the category table names, and the nested tail is placement within a category this
+    table does not own.
+
+    Which sides those are is read from the tables rather than written down here, because the
+    partition is a claim about WHO CREATES A ROOT and the install root is deliberately outside
+    it: nothing bootstraps the install root on a config load, the installer lays it down, and
+    every one of its categories has a known first writer that is not a caller of this module.
+    A side belongs in this test iff it has a skeleton or a lazy category, and the assertion
+    below is that the install root has neither — so the day something DOES start bootstrapping
+    it, this test starts holding it to the partition instead of exempting it.
     """
-    for side in _SIDES:
+    bootstrapped = [side for side in _SIDES if layout.skeleton_dirs(side) or layout.lazy_categories(side)]
+    assert layout.INSTALL not in bootstrapped, (
+        "the install root is now in the skeleton or lazy table, so it is bootstrapped and "
+        "belongs in the partition this test asserts"
+    )
+    for side in bootstrapped:
         declared = set(layout.category_names(side))
         unaccounted = declared - _skeleton_heads(side) - layout.lazy_categories(side)
         assert not unaccounted, (
             f"{side} categories in neither the skeleton nor the lazy table, so nothing "
             f"creates them: {sorted(unaccounted)}"
         )
+
+
+def test_the_install_root_has_no_skeleton_because_no_bootstrap_makes_it():
+    """The decision, asserted as a relationship rather than as a comment nobody can check.
+
+    Two tables and no scaffold: the install root is produced by the installer in one pass, and
+    a skeleton entry would be a directory made by nothing -- the exact defect the partition
+    test above exists to catch, aimed at the one root where it would be hardest to notice
+    because every real install root already has all of these directories on it.
+
+    So the assertions are negative on purpose and they are the WHOLE claim: an empty skeleton,
+    an empty lazy table, and a declared category set that is nonetheless non-empty. A test that
+    froze the seven category NAMES would fail on every routine addition while proving nothing;
+    what must not change is that the root is not bootstrapped.
+    """
+    assert layout.skeleton_dirs(layout.INSTALL) == (), "something is scaffolding the install root"
+    assert layout.lazy_categories(layout.INSTALL) == frozenset(), "a lazy category implies a first writer in this tree"
+    assert layout.category_names(layout.INSTALL), "the install root declares no categories at all"
 
 
 def test_pets_is_a_declared_category_a_fresh_home_creates_and_deleting_it_would_cost_data():
@@ -161,6 +216,118 @@ def test_undeclared_entries_preserves_input_order_without_duplicates():
     assert layout.undeclared_entries(
         layout.PROFILE, [undeclared, known, undeclared, "another-undeclared", known]
     ) == (undeclared, "another-undeclared")
+
+
+def test_the_install_side_is_declared_and_classifiable_like_every_other_side():
+    """The third root answers every per-side question, and answers them about ITSELF.
+
+    Each accessor used to be the one hardcoding two sides, so the way the install root failed
+    was silently: ``category_names`` and ``classify`` keyed off dictionaries the install side
+    was simply not in, ``skeleton_dirs`` would have raised ``KeyError``, and the shape of the
+    failure differed per accessor. Asserted through the accessors rather than against
+    ``_CATEGORIES``/``_SIDE_MEMBERSHIP`` so a table edit and an accessor edit both have to hold
+    — the whole point of this side is that a reader reaches it the same way it reaches the
+    other two.
+
+    Nothing here names a category or an entry: the inventory grows with every release, and the
+    claim is that every declared name round-trips, not which names they are.
+    """
+    assert layout.INSTALL in _SIDES
+    assert layout.category_names(layout.INSTALL), "the install side declares no categories"
+
+    for category in layout.category_names(layout.INSTALL):
+        assert layout.is_category(layout.INSTALL, category)
+        assert layout.classify(layout.INSTALL, category) == (category, category), (
+            f"{category!r} is a declared install category and must classify as itself, so the "
+            f"validator sees a directory rather than an undeclared name"
+        )
+        assert layout.classify(layout.INSTALL, category) is not None
+
+    # Every INSTALL entry round-trips: an identity row resolves to itself and to a category this
+    # side declares, so no row can be a relocation into a category nobody owns. The round-trip is
+    # through ``classify`` rather than through the dict because ``classify`` is what the validator,
+    # the migration and ``hermes_constants`` ask — a table row they never reach proves nothing.
+    categories = set(layout.category_names(layout.INSTALL))
+    assert layout.root_entries(layout.INSTALL), "the install side declares no root entries"
+    for name, target in layout.root_entries(layout.INSTALL).items():
+        resolved = layout.classify(layout.INSTALL, name)
+        assert resolved is not None, f"{name!r} is declared and does not classify"
+        assert resolved == (target.split("/", 1)[0], target), (
+            f"{name!r} is placed at {target!r} but classifies as {resolved!r}"
+        )
+        # A relocation has to name a category this side declares. An identity row does not: it
+        # declares no destination, so ``classify`` answers with the name itself, and there is
+        # nothing for it to name wrongly.
+        assert resolved[0] in categories or target == name, (
+            f"{name!r} is a relocation into {resolved[0]!r}, which the install side does not "
+            f"declare as a category"
+        )
+        assert resolved[0] != "identity", f"{name!r} is pinned, so it cannot also carry a placement"
+        assert layout.is_marker(layout.INSTALL, name) is False
+        assert layout.undeclared_entries(layout.INSTALL, [name]) == ()
+
+    # The two remaining per-side accessors, which have no name to round-trip: they exist so a
+    # caller does not have to know this side is outside the scaffolded/lazy partition.
+    assert layout.subcategories(layout.INSTALL) == ()
+    assert layout.subcategory_disagreements(layout.INSTALL) == ()
+    assert layout.classify_subcategory(layout.INSTALL, "no-such-entry") is None
+    for name in layout.root_entries(layout.INSTALL):
+        assert layout.classify_subcategory(layout.INSTALL, name) is None
+
+
+def test_the_install_id_lock_is_declared_adjacent_to_the_identity_it_guards():
+    """``.install_id.lock`` is ADJACENT, and ADJACENT because its base does not move.
+
+    ``hermes_cli.install_identity._install_id_file_lock`` opens ``root / ".install_id.lock"``
+    with ``O_CREAT`` and holds an OS lock across the read-then-mint window two processes can
+    enter together. Both halves of the row are load-bearing and both are asserted here:
+
+    * the disposition is ADJACENT (category ``None``). A lock is advisory, so a holder that
+      cannot find the file does not fail — it concludes it has exclusive access and mints. The
+      failure of relocating it is not a stale file, it is two identities.
+    * the reported owner is ``install_id``, not ``.install_id``. The writer spells the name as a
+      literal ``.install_id.lock`` rather than deriving it from the resolved base path, so a row
+      that spelled the dot as part of the base would satisfy the matcher and tell every reader
+      the lock belongs beside a TEMPORARY FILE PREFIX (``atomic_write_text``'s
+      ``tmp_prefix=".install_id-"``). That is why ``DerivedEntry`` carries ``dot_prefixed``
+      rather than the base carrying a dot, and this assertion is what keeps the flag honest.
+
+    The concrete name is asserted alongside the synthetic one because the writer has no varying
+    segment: ``.install_id.lock`` is a CONSTANT, so a synthetic name is the only one of the two
+    that exercises the ``*`` half of the pattern and the real one is the only one that exercises
+    what is actually on disk.
+    """
+    rows = [entry for entry in layout.derived_entries(layout.INSTALL) if entry.base == "install_id"]
+    assert len(rows) == 1, (
+        f"expected exactly one derived row for install_id on the install side, got {rows!r}"
+    )
+    (row,) = rows
+
+    assert row.category is None, (
+        "a lock guarding the identity file must stay beside it; relocating it makes the "
+        "guard report holding while protecting nothing"
+    )
+    assert layout.root_entries(layout.INSTALL).get(row.base) == row.base, (
+        "the row is only safely ADJACENT because its base is declared in place -- a relocated "
+        "base would need its companion relocated with it, which this side never does"
+    )
+    assert row not in layout.derived_entries(layout.PROFILE)
+    assert row not in layout.derived_entries(layout.DATA)
+
+    for name in (".install_id.lock", _synthetic(row)):
+        assert layout.classify_derived(layout.INSTALL, name) == (None, "install_id"), (
+            f"{name!r} does not classify as ADJACENT to install_id"
+        )
+        assert layout.undeclared_entries(layout.INSTALL, [name]) == (), (
+            f"{name!r} is derived from a declared entry, so it is a known name"
+        )
+    # The three shapes that must NOT match: the lock is spelled with a dot and a fixed name, so
+    # the base alone, the temporary prefix the atomic writer uses, and the base's own path with
+    # a suffix swapped in are three different files.
+    for name in ("install_id.lock", ".install_id-7f3c.tmp", "install_id"):
+        assert layout.classify_derived(layout.INSTALL, name) is None, (
+            f"{name!r} is not the lock's name and must not be declared as its companion"
+        )
 
 
 def test_a_sidecar_derived_name_is_never_declared_relocatable():

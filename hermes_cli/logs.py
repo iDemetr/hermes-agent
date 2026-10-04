@@ -25,6 +25,24 @@ LOG_FILES = {
     "mcp": "mcp-stderr.log",
 }
 
+# Which home a log lives under, for the names that are NOT per-profile.
+#
+# Every other entry is written by a Python process running under one profile, so it lands in
+# that profile's ``logs/``. ``desktop.log`` is not: it is written by the Electron main process,
+# which sits ABOVE every profile — the pooled backend serves five of them, and the file exists
+# precisely for the boot before any profile is established. It is a machine artefact, which is
+# why the contract declares ``logs`` on the INSTALL side for it rather than on the profile side.
+_LOG_ROOTS = {"desktop": "install"}
+
+
+def _log_dir(log_name: str | None = None) -> Path:
+    """The directory holding *log_name*, defaulting to this profile's ``logs/``."""
+    if log_name is not None and _LOG_ROOTS.get(log_name) == "install":
+        from hermes_constants import get_install_root_dir
+
+        return get_install_root_dir() / "logs"
+    return get_hermes_home() / "logs"
+
 # "2026-04-05 22:35:00[,123]" at the start of a line.
 _TS_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})")
 _LEVEL_RE = re.compile(r"\s(DEBUG|INFO|WARNING|ERROR|CRITICAL)\s")
@@ -125,7 +143,7 @@ def tail_log(
         print(f"Unknown log: {log_name!r}. Available: {', '.join(sorted(LOG_FILES))}")
         sys.exit(1)
 
-    log_path = get_hermes_home() / "logs" / filename
+    log_path = _log_dir(log_name) / filename
     if not log_path.exists():
         print(f"Log file not found: {log_path}")
         print("(Logs are created when Hermes runs — try 'hermes chat' first)")
@@ -264,20 +282,26 @@ def _age_label(mtime: datetime) -> str:
 
 
 def list_logs() -> None:
-    """Print available log files with sizes."""
-    log_dir = get_hermes_home() / "logs"
-    if not log_dir.exists():
-        print(f"No logs directory at {display_hermes_home()}/logs/")
-        return
+    """Print available log files with sizes: this profile's, then the machine-level ones."""
+    from hermes_constants import get_install_root_dir
 
-    print(f"Log files in {display_hermes_home()}/logs/:\n")
     found = False
-    for entry in sorted(log_dir.iterdir()):
-        if entry.is_file() and entry.suffix == ".log":
-            st = entry.stat()
-            age_str = _age_label(datetime.fromtimestamp(st.st_mtime))
-            print(f"  {entry.name:<25} {_size_label(st.st_size):>8}   {age_str}")
-            found = True
+    for log_dir, label in ((get_hermes_home() / "logs", f"{display_hermes_home()}/logs/"),
+                           (get_install_root_dir() / "logs", f"{get_install_root_dir()}/logs/")):
+        if not log_dir.is_dir():
+            continue
+        rows = []
+        for entry in sorted(log_dir.iterdir()):
+            if entry.is_file() and entry.suffix == ".log":
+                st = entry.stat()
+                age_str = _age_label(datetime.fromtimestamp(st.st_mtime))
+                rows.append(f"  {entry.name:<25} {_size_label(st.st_size):>8}   {age_str}")
+        if not rows:
+            continue
+        print(f"Log files in {label}:\n")
+        print("\n".join(rows))
+        found = True
 
     if not found:
-        print("  (no log files yet — run 'hermes chat' to generate logs)")
+        print(f"No log files yet in {display_hermes_home()}/logs/ or the install root's "
+              "logs/ — run 'hermes chat' to generate logs")

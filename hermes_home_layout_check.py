@@ -199,9 +199,16 @@ def check_home(side: str, home: Path) -> Report:
     wrapper that answers "which home is mine". A home that does not exist is not
     an error: a fresh install legitimately has no profile yet, and a check that
     raised there would make the validator unusable exactly when it is most useful.
+
+    Every side is handled by the same table-driven buckets — there is no branch on
+    ``side`` below this guard, and that is the assertion worth making: the install
+    side used to be unreachable here precisely because the guard named two roots,
+    so a caller handed this module an install root got a ``ValueError`` rather than a
+    verdict. ``_legacy_path_has_content`` needs no special case either — it is asked
+    whether a path holds content, not which root it is under.
     """
-    if side not in (layout.PROFILE, layout.DATA):
-        raise ValueError(f"Unknown Hermes home side {side!r}; expected profile or data.")
+    if side not in layout.sides():
+        raise ValueError(f"Unknown Hermes home side {side!r}; expected one of {', '.join(layout.sides())}.")
     home = Path(home)
     if not home.is_dir():
         return Report(side=side, home=home, home_exists=False)
