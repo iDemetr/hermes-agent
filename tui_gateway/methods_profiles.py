@@ -232,12 +232,30 @@ def _latest_profile_session_rows(db):
 def _profile_session_fields(row, profile_path):
     """Attach last_session / worker_session / canonical_session to a roster row. The DB is a
     read-only attach (a writable ``SessionDB()`` waits up to 20s for the write lock + runs DDL
-    and stalled the 5s roster poll); no/unreadable DB -> every field None (the readers swallow)."""
-    def _read() -> dict:
+    and stalled the 5s roster poll); no/unreadable DB -> every field None (the readers swallow).
+
+    A store that exists but will not open returns ``None`` rather than the empty fields, so the
+    roster memo does not pin the failure. Otherwise one unreadable moment — a migration swapping
+    the file under us, a writer holding the lock — leaves the profile's chats invisible until
+    something else happens to move a file the signature covers, which for an idle profile is
+    never.
+    """
+    def _read() -> dict | None:
         db_path = _lazy("hermes_state", "default_db_path_for")(profile_path)
         db = None
         if _try(db_path.exists, False):
             db = _try(lambda: _lazy("hermes_state", "SessionDB")(db_path=db_path, read_only=True), None)
+        if db is None:
+            # Readable store missing entirely is the ordinary "new profile" case and stays
+            # quiet; a store that is there but refused is a fault and is worth a line.
+            if _try(db_path.exists, False):
+                import logging
+
+                logging.getLogger(__name__).warning(
+                    "Session store %s exists but would not open; profile roster shows no "
+                    "sessions for %s until it does.", db_path, profile_path,
+                )
+            return None
         try:
             last, worker = _latest_profile_session_rows(db)
             # Resolved server-side on every listing so no client carries a session pointer.
@@ -251,7 +269,10 @@ def _profile_session_fields(row, profile_path):
     # 5s per connection — so they are reused while that store has not moved (#117257).
     from tui_gateway.profile_roster_cache import cached_session_fields
 
-    row.update(cached_session_fields(profile_path, _read))
+    fields = cached_session_fields(profile_path, _read)
+    if fields is None:
+        fields = {"last_session": None, "worker_session": None, "canonical_session": None}
+    row.update(fields)
 
 
 def _profile_ui_meta_fields(row: dict, profile_dir) -> None:

@@ -10,6 +10,7 @@ Usage::
 
     python scripts/check_home_layout.py                          # this process's profile home
     python scripts/check_home_layout.py --side data              # the data root
+    python scripts/check_home_layout.py --side install           # the install root
     python scripts/check_home_layout.py --home /path/to/home     # a home you name
     python scripts/check_home_layout.py --json                   # machine-readable
 
@@ -24,7 +25,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -35,26 +36,36 @@ import hermes_constants  # noqa: E402  (the repo root has to be importable first
 import hermes_home_layout as layout  # noqa: E402
 import hermes_home_layout_check as checker  # noqa: E402
 
+# The one resolver per side, and each is the authority that already owns it: the profile side
+# is this process's own home (override, ``HERMES_HOME``, platform default, in that order), the
+# data side is the root that holds every profile, and the install side is the tree holding the
+# checkout this interpreter was imported from.
+_SIDE_HOMES: dict[str, Callable[[], Path]] = {
+    layout.PROFILE: hermes_constants.get_hermes_home,
+    layout.DATA: hermes_constants.get_default_hermes_root,
+    layout.INSTALL: hermes_constants.get_install_root_dir,
+}
+
 
 def resolve_home(side: str) -> Path:
     """The home a real process is running against for *side*.
 
-    The two sides are different trees, so the resolver differs too: the profile side
-    is this process's own home (override, ``HERMES_HOME``, platform default, in that
-    order), and the data side is the root that holds every profile.
+    One table rather than a branch, because "where is the install root" has exactly one
+    answer and this module is not allowed to have a second: ``hermes_constants`` already owns
+    it in ``get_install_root_dir()``, which honours ``HERMES_INSTALL_DIR`` and the
+    data-root-equals-install-root fallback. Spelling it out here would be a resolver that
+    drifts the moment that helper grows an input.
     """
-    if side == layout.PROFILE:
-        return hermes_constants.get_hermes_home()
-    return hermes_constants.get_default_hermes_root()
+    return _SIDE_HOMES[side]()
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "--side",
-        choices=(layout.PROFILE, layout.DATA),
+        choices=layout.sides(),
         default=layout.PROFILE,
-        help="Which root to check: a profile home (default) or the data root.",
+        help="Which root to check: a profile home (default), the data root, or the install root.",
     )
     parser.add_argument(
         "--home",

@@ -16,13 +16,23 @@ Two things forced it into existence:
   immediately reads through ``get_hermes_dir()``'s legacy fallback, so a new
   install materialises the old layout before it has a single byte of data.
 
-Two sides, because there are two roots and they hold different things:
+Three sides, because there are three roots and they hold different things:
 
 * the **profile side** is one profile home — ``hermes_constants.get_hermes_home()``
 * the **data side** is the data root holding every profile —
   ``hermes_constants.get_default_hermes_root()``
+* the **install side** is the install root holding the checkout this process runs
+  from and its machine-wide payload — ``hermes_constants.get_install_root_dir()``
 
-Consumers: ``get_hermes_dir()``, the directory skeletons, the contract generator
+The install side is the odd one out and its tables say so where it matters: it holds
+nothing a user keeps, it is recreated by the installer rather than by a bootstrap
+that runs on a config load, and the only non-disposable thing in it that is not code is
+``.agents/`` — a directory a human writes skills into, sitting inside a tree the
+installer owns. That is worth a person's decision rather than a table's, and
+:func:`sides` exists so every consumer asks the same question instead of hardcoding
+two.
+
+Consumers: ``get_hermes_dir()``, the directory skeletons, the published contract doc
 and the validator, which reports a home's DERIVED names (relocatable and
 adjacent) and its UNMANAGED names next to its real violations. Import it; do
 not import ``hermes_constants`` from here (that would invert the dependency the
@@ -36,8 +46,9 @@ from dataclasses import dataclass
 
 PROFILE = "profile"
 DATA = "data"
+INSTALL = "install"
 
-_SIDES = (PROFILE, DATA)
+_SIDES = (PROFILE, DATA, INSTALL)
 
 
 @dataclass(frozen=True)
@@ -207,10 +218,77 @@ DATA_ROOT_CATEGORIES: tuple[Category, ...] = (    Category("profiles", "Every pr
     # ``DATA_ROOT_IDENTITY_FILES`` below, and a category purpose that forbade a placement row
     # would only have been contradicted by the first one written.
     Category("shared", "Cross-profile state the user manages: the shared credential stores and the shared state database.", False),
+    # NOT disposable, and the reason is the same one the profile-side ``backups`` row gives,
+    # only sharper here because of what this side's directory actually holds on a real home.
+    # Every snapshot in it is the ONLY copy of something: the quick snapshots are written by
+    # ``hermes_cli.backup.create_quick_snapshot`` through ``sqlite3.backup()`` precisely because
+    # they are copies and not mirrors of the live databases, nothing re-derives them, and the
+    # full zip archives under the same directory are the operator-recoverable copies the update
+    # pipeline prunes by name prefix rather than replicating anywhere. The flag has two readers
+    # -- the generated page's "Disposable" column and one assertion in the contract tests -- so
+    # the whole cost of choosing wrong is a published page telling an operator that deleting
+    # this directory is free when, on this machine, it is the only surviving copy of one
+    # profile's kanban database. "Copies of regenerable things" is not the same sentence as
+    # "regenerable": the kanban store is live data, and the backup is the only thing standing
+    # between a mistake and its loss.
+    #
+    # Declared here rather than relocated under ``kanban/`` because BOTH owners resolve through
+    # the contract and already agree on this spelling: the writer is
+    # ``hermes_cli.backup._QUICK_SNAPSHOTS_DIR`` and the full-archive writer derives the same
+    # ``_PRE_UPDATE_BACKUPS_DIR`` off ``get_default_hermes_root()``, and the reader is
+    # ``restore_quick_snapshot`` replaying paths relative to that root. A relocation row would
+    # have to be repointed in every one of them, and a snapshot whose manifest recorded the
+    # other spelling would land outside the directory the reader scans.
+    Category(
+        "backups",
+        "Operator-recoverable copies at the data root: full pre-update and pre-migration "
+        "archives, and quick snapshots of cross-profile state. Each is the only copy; "
+        "nothing regenerates them.",
+        False,
+    ),
     Category("cache", "Regenerable cross-profile data. Safe to delete.", True),
     Category("state", "Cross-profile runtime state: the backup slot, spawn ledger, install id and the TUI's boot hint.", True),
     Category("runtimes", "Downloaded local runtimes (llama.cpp and friends).", True),
     Category("models", "Downloaded model weights.", True),
+)
+
+# Non-disposable first, then disposable, because that is the order a reader wants to read
+# them in and the order that makes the ``disposable`` column readable at a glance: everything
+# above this line has to be there, everything below it can be re-fetched or rebuilt.
+INSTALL_CATEGORIES: tuple[Category, ...] = (
+    # NOT disposable, and not because it holds data: this is the CHECKOUT, so the install root
+    # without it is not an install. ``pm.paths`` resolves ``HERMES_INSTALL_ROOT`` and falls back
+    # to the tree the running interpreter was imported from, which is
+    # ``<install root>/hermes-agent`` on every layout the installer produces.
+    Category("hermes-agent", "The source checkout this install runs. Not regenerable: it IS the install.", False),
+    # The one category on this side that a HUMAN writes into, and the reason the install side is
+    # not simply "the other side with different names". ``.agents/skills/`` is where Hermes'
+    # own agent skills live, which makes it user content by any definition the profile side
+    # uses -- sitting inside a tree that is machine-owned, recreated by the installer, and the
+    # wrong thing to point ``HERMES_HOME`` at. It is declared HERE, in the tree it is actually
+    # in, rather than relocated under a profile home: no writer in this tree constructs that
+    # path, so moving it would put the skills somewhere nothing looks.
+    #
+    # Which means the honest reading of this row is a question, not an answer. A reinstall
+    # that wipes the install root takes user-authored skills with it, and moving ``.agents/``
+    # into the data root would fix that at the cost of every reader of the literal path. The
+    # decision belongs to whoever owns the install; the contract's part is to have made the
+    # directory a DECLARED category of the root it occupies, so the validator reports it
+    # rather than calling the tree untidy.
+    Category(".agents", "Hermes' own agent directory: user skills, plugins and agent state.", False),
+    # NOT disposable, and the reason is narrower than it looks. These are the launcher shims on
+    # PATH, and re-running the installer does put them back -- but the interval between deleting
+    # them and reinstalling is an interval in which ``hermes`` is not on PATH, so every command
+    # the operator could run to fix it is the command that is missing. "Regenerable, do not
+    # delete" and "disposable" are not the same sentence.
+    Category("bin", "Installed launcher shims on PATH. Recreated by re-running the installer, not by deleting.", False),
+    # Below this line everything is re-fetched or rebuilt, so the flag can be cheap.
+    Category("tools", "Managed language runtimes (Python, Node) downloaded per install.", True),
+    Category("installs", "Staged install payloads, one per resolved commit.", True),
+    Category("cache", "Install-side cache: partial downloads, uv cache, build stamps.", True),
+    # The machine's diagnostics, deliberately NOT per-profile: these name the machine and the
+    # install, and a log that belongs to no single profile has no profile home to live in.
+    Category("logs", "Machine diagnostics that belong to no single profile: desktop.log.", True),
 )
 
 
@@ -286,11 +364,18 @@ _SUBCATEGORIES: dict[str, tuple[Subcategory, ...]] = {
     # below the data root is a second-level grouping today; the table is here so the first one
     # is declared rather than discovered.
     DATA: (),
+    # The install root's ``cache/`` and ``tools/`` are PARTIAL DOWNLOADS and the runtimes the
+    # install fetched for itself -- a third and fourth meaning, and the reason two roots already
+    # disagreeing about one name is a reason to declare rather than infer. Nothing below the
+    # install root is a second-level grouping today either; the table is here so the first one is
+    # declared rather than discovered.
+    INSTALL: (),
 }
 
 _CATEGORIES: dict[str, tuple[Category, ...]] = {
     PROFILE: PROFILE_CATEGORIES,
     DATA: DATA_ROOT_CATEGORIES,
+    INSTALL: INSTALL_CATEGORIES,
 }
 
 # Home-root entry -> category-relative home, grounded in a real inventory of a
@@ -601,11 +686,12 @@ DATA_ROOT_ENTRIES: dict[str, str] = {
     # ``<data root>/cache/<name>`` to ``<install root>/cache/<name>``, beside the install's
     # other caches — and ``hermes_cli.gui_uninstall`` reads the desktop one off the install root.
     #
-    # They are NOT contract rows here on purpose. A row is a statement about the data root, and
-    # this contract describes the two home roots only: the install root is deliberately out of
-    # scope for the published contract (see ``generate_home_layout_contract._INSTALL_ROOT_NOTE``),
-    # so the machine side's placement lives with the machine side's mover. Declaring them would
-    # put the same name in two tables that answer for two different roots — the contradiction
+    # They are NOT contract rows here on purpose, and the install side that now exists is why
+    # that is a gap rather than a resolution: a row on ``DATA_ROOT_ENTRIES`` is a statement
+    # about the data root, and these two name files that live on the install root. The install
+    # side's ``cache`` category is where they belong, and they are absent from it because this
+    # commit's scope is the plain install-root files. Declaring them here instead is what put
+    # the same name in two tables answering for two different roots — the contradiction
     # ``DATA_ROOT_IDENTITY_FILES`` already documents at ``active_profile``.
     "shared-state.db": "shared/shared-state.db",
     "spawn-ledger.json": "state/spawn-ledger.json",
@@ -655,9 +741,62 @@ DATA_ROOT_ENTRIES: dict[str, str] = {
     "models": "models",
 }
 
+# Every row on this side is a ``name -> name`` row, and that is the whole point of the table
+# rather than an omission. This root is not a home a layout is progressively reorganising:
+# nothing here relocates, because the owners all spell these paths as bare literals off
+# ``get_install_root_dir()`` and the installer rewrites the tree wholesale on update rather
+# than migrating names out of it.
+#
+# The rows are still here, and are still load-bearing, for the reason the data side's identity
+# rows give at ``active_profile``: a name that no table accounts for is one the validator
+# reports as an ``undeclared`` regression. Before this side existed, pointing the validator at
+# the install root produced exactly that -- it read the root through the PROFILE and DATA
+# tables, so ``install_id`` and ``spawn-ledger.json`` were told they belonged at
+# ``state/install_id`` and ``state/spawn-ledger.json``. That verdict was not wrong about the
+# DATA root, which really does place both under ``state/``; it was wrong about this one, where
+# both are the correct answer. Two roots, one name, two spellings, and a validator with no way
+# to tell which root it had been handed.
+#
+# They are NOT :data:`_IDENTITY_FILES` members, which is a decision rather than an oversight.
+# Pinning is for a name this commit cannot repoint, and here every owner is in this tree:
+# ``hermes_cli.install_identity`` resolves ``install_id`` through ``get_install_root_dir()``,
+# and the desktop reads ``spawn-ledger.json`` raw (``apps/desktop/electron/
+# backend-discovery.ts``) -- which is the SAME reason ``layout_migration.INSTALL_ROOT_OWNED_
+# ENTRIES`` already declines to relocate them from the data side. So they are declared in place
+# and the placement is recorded, which is enough to keep the validator honest without claiming
+# a reader nobody consulted.
+INSTALL_ROOT_ENTRIES: dict[str, str] = {
+    # The opaque per-physical-install identity, minted once and read by every profile in the
+    # install (``hermes_cli.install_identity``). Its lock is the ADJACENT row in
+    # ``_DERIVED_ENTRIES[INSTALL]``.
+    "install_id": "install_id",
+    # The spawn ledger the desktop reads raw to decide which backend process it launched.
+    "spawn-ledger.json": "spawn-ledger.json",
+    # The installer that produced this tree. Not runtime state and not a receipt: it is the
+    # thing that REBUILDS the root, so it belongs beside the tree it owns rather than in a
+    # category of it.
+    "hermes-setup.exe": "hermes-setup.exe",
+    # The desktop's Electron main process, unpacked next to the checkout rather than installed
+    # into Program Files. Same reasoning as the installer above: it is part of the application
+    # the installer laid down, not something the install root has accumulated.
+    "electron-main.mjs": "electron-main.mjs",
+    # The ``name -> name`` CATEGORY rows, for the reason the profile and data sides carry
+    # theirs: a declared category is exempt from the misplaced bucket by its own name, so
+    # listing them means every reader of this side's tables sees all seven without assembling
+    # the list from two places. Ordering matches ``INSTALL_CATEGORIES``.
+    "hermes-agent": "hermes-agent",
+    ".agents": ".agents",
+    "bin": "bin",
+    "tools": "tools",
+    "installs": "installs",
+    "cache": "cache",
+    "logs": "logs",
+}
+
 _ROOT_ENTRIES: dict[str, dict[str, str]] = {
     PROFILE: PROFILE_ROOT_ENTRIES,
     DATA: DATA_ROOT_ENTRIES,
+    INSTALL: INSTALL_ROOT_ENTRIES,
 }
 
 # Names that MUST stay at the home root and must never be moved. The first reason
@@ -854,6 +993,18 @@ DATA_ROOT_IDENTITY_FILES: tuple[str, ...] = (
 _IDENTITY_FILES: dict[str, tuple[str, ...]] = {
     PROFILE: PROFILE_IDENTITY_FILES,
     DATA: DATA_ROOT_IDENTITY_FILES,
+    # The install root pins nothing, and that is a claim rather than an empty table. Every
+    # reason that earns a place in :data:`PROFILE_IDENTITY_FILES` is about a reader this commit
+    # cannot repoint in the same breath as the row: an identity detector, an owner outside
+    # Python, a live handshake, or a path that is part of what it is. The install root has one
+    # candidate of the second kind -- ``spawn-ledger.json``, read raw by the Electron desktop's
+    # ``backend-discovery.ts`` -- and it is declined here for the same reason
+    # ``layout_migration.INSTALL_ROOT_OWNED_ENTRIES`` declines to relocate it: pinning would
+    # assert a decision about a TypeScript reader that no Python table has consulted, and a
+    # pinned name is a promise about a reader. Declared in place in
+    # :data:`INSTALL_ROOT_ENTRIES` instead, which is enough to stop the validator inventing a
+    # ``state/`` destination nobody asked for.
+    INSTALL: (),
 }
 
 # Names Hermes WRITES at a home root for a person -- or a machine with a text
@@ -889,6 +1040,14 @@ DATA_ROOT_MARKERS: tuple[str, ...] = (
 _MARKERS: dict[str, tuple[str, ...]] = {
     PROFILE: (),
     DATA: DATA_ROOT_MARKERS,
+    # No marker on the install root. A marker is a receipt a PERSON reads, and the one receipt
+    # this side has -- ``.machine-root-migrated.json``, which the layout migration writes when it
+    # has moved something onto the install root -- is machine bookkeeping that the operator never
+    # opens and the next converging run rewrites. It is in :data:`UNMANAGED_ENTRIES` below for
+    # the same reason it is on the data side: the file is OURS and the layout has nothing to say
+    # about where it belongs, and declaring it inert-but-visible would put it in a report bucket
+    # that promises a reader.
+    INSTALL: (),
 }
 
 
@@ -938,6 +1097,18 @@ class DerivedEntry:
     ``suffix``, and ``base`` is still reported whole so a reader can be told what
     the name belongs beside. Without it, a locked store's guard has nowhere to be
     declared and a healthy home reports it as undeclared.
+
+    ``dot_prefixed`` covers the third way, and it is the only row on any side that
+    needs it: a guard written as a DOT-PREFIXED sibling of a base that has no
+    extension to replace, so ``install_id`` yields ``.install_id.lock``
+    (``hermes_cli.install_identity._install_id_file_lock``, one hard-coded
+    ``root / ".install_id.lock"`` literal). The match is a leading dot, then the
+    anchor, then the prefix and suffix as usual, and ``base`` is still reported
+    whole — which is the part that matters here: with the dot spelled as part of the
+    base, ``.install_id`` would be the reported owner and every reader would be told
+    the lock belongs beside a temporary file prefix rather than beside the identity
+    it guards. It is a flag rather than a second mechanism because it changes only
+    the head of the same comparison and no existing row is ``True`` for it.
     """
 
     base: str
@@ -945,6 +1116,7 @@ class DerivedEntry:
     suffix: str
     category: str | None
     replaces_suffix: bool = False
+    dot_prefixed: bool = False
 
 
 # The declared root entries are literal names, but a real home also holds the
@@ -1051,6 +1223,25 @@ _DERIVED_ENTRIES: dict[str, tuple[DerivedEntry, ...]] = {
         # is how a contract row and the file on disk drift apart in the first place.
         DerivedEntry("auth.json", "", ".lock", None, replaces_suffix=True),
     ),
+    # The install root's one derived name, and ADJACENT for the same reason every other ADJACENT
+    # row in this table is: the guard is worthless anywhere but beside the thing it guards.
+    # ``hermes_cli.install_identity._install_id_file_lock`` opens ``root / ".install_id.lock"``
+    # with ``O_CREAT`` and holds ``flock``/``msvcrt.locking`` on it across the read-then-mint
+    # window in ``read_or_create_install_id``, which is the window in which two processes
+    # starting together would each mint a different identity. Both facts are reasons not to move
+    # it: a lock is advisory, so a holder that cannot find it does not fail, it concludes it has
+    # exclusive access and proceeds — the guard would report holding while protecting nothing.
+    #
+    # It is ADJACENT rather than RELOCATABLE because the BASE never moves either. Unlike
+    # ``state.db``, ``install_id`` has no ``state/`` to go to on this side: it is declared in
+    # place, so a lock relocated to a category would be a lock guarding a file beside it that
+    # nothing opens. The row carries ``dot_prefixed`` because the writer spells the name as a
+    # literal ``.install_id.lock`` rather than deriving it from the resolved base — see
+    # :class:`DerivedEntry` for why that is spelled as a flag on the row rather than as a dot
+    # inside ``base``.
+    INSTALL: (
+        DerivedEntry("install_id", "", ".lock", None, dot_prefixed=True),
+    ),
 }
 
 # Names that can legitimately sit at a home root without being Hermes's to
@@ -1082,6 +1273,26 @@ UNMANAGED_ENTRIES: dict[str, tuple[str, ...]] = {
     # reader honours, so the profile-root copy is what the contract guarantees nothing about.
     PROFILE: (".git", ".gitignore", ".gitattributes", ".migrated-from-root.json"),
     DATA: (".git", ".gitignore", ".gitattributes", ".machine-root-migrated.json"),
+    # No git names here, and the reason is that the repository is one level DOWN: the checkout
+    # this contract's ``hermes-agent`` category names is the working tree, so its ``.git`` is
+    # ``<install root>/hermes-agent/.git`` and never a name at the install root itself. The data
+    # and profile rows exist because those roots are very often the operator's own repository;
+    # an install root is a directory the installer owns, and the version-control question there
+    # is answered one level down where the checkout is.
+    #
+    # ``.machine-root-migrated.json`` is on all three sides for one reason and not three: it is
+    # the convergence marker this series writes, whichever root the migration ran against, and
+    # the layout declines to manage it everywhere it appears.
+    #
+    # ``.pytest_cache`` is a TEST TOOL's directory, not a build output the product ships and not
+    # anything the layout creates. There is no ``__pycache__``/``node_modules`` mechanism to
+    # reuse here -- the other two roots simply do not carry this problem, because a developer's
+    # checkout lives at ``<install root>/hermes-agent`` and running the suite from the install
+    # root is not how it is done. It is declared rather than special-cased in the validator
+    # because that is the whole discipline of this table: a name that is present, is not ours to
+    # judge, and is exempted by being NAMED rather than by a rule that would exempt anything
+    # matching it.
+    INSTALL: (".machine-root-migrated.json", ".pytest_cache"),
 }
 
 # The ``get_hermes_dir(new_subpath, old_name)`` pairs the codebase already knows,
@@ -1143,6 +1354,27 @@ _SKELETON_DIRS: dict[str, tuple[str, ...]] = {
     # Six of the data side's eight categories; ``runtimes`` and ``models`` are the
     # other two and are lazy below.
     DATA: ("profiles", "kanban", "shared", "state", "cache", "platforms"),
+    # The install root is in NEITHER half of this partition, which the
+    # "every declared category lands in exactly one of the two tables" rule above would
+    # otherwise forbid -- so read that rule as what it is: a claim about a home that
+    # something BOOTSTRAPS.
+    #
+    # Nothing bootstraps the install root. ``hermes_cli.config.ensure_hermes_home`` and
+    # ``hermes_cli.profiles.create_profile`` scaffold the profile side, and the data root's
+    # categories are created by whatever profile or subsystem first writes to them; the install
+    # root is produced by the installer, which lays down the checkout, the PATH shims, the tool
+    # store and the staged payloads in one pass and is not running on a config load. An empty
+    # row is the truthful answer to "what does a fresh install root get scaffolded with", and a
+    # scaffold here would be the specific defect this partition exists to prevent: a home whose
+    # directories are made by nothing, so the first write to one either fails or silently
+    # creates a path the contract never promised.
+    #
+    # Which also means :func:`lazy_categories` is empty here for the same reason and not because
+    # the first writer is unknown. Every one of these has a KNOWN first writer -- the installer,
+    # or an ``installs/`` payload unpacking into the tree -- and none of them is a caller of this
+    # module, so there is nothing for the lazy table to name. The generated contract renders this
+    # side's "Fresh home" column from the installer rather than from these two tables.
+    INSTALL: (),
 }
 
 # The other half of the partition: categories created on first write, never
@@ -1183,13 +1415,47 @@ _LAZY_CATEGORIES: dict[str, dict[str, str]] = {
     DATA: {
         "runtimes": "a runtime is downloaded by an install the user asked for",
         "models": "model weights are downloaded by an install the user asked for",
+        # Same reasoning as the profile-side row: ``backups`` is a destination Hermes COPIES to
+        # (``hermes_cli.backup.create_quick_snapshot`` and the prefixed full-archive writer both
+        # ``mkdir`` it on first use), so scaffolding an empty recovery directory in every fresh
+        # data root would teach an operator to look in a place with nothing in it.
+        "backups": "the first full archive or quick snapshot writes it",
     },
+    # Empty on purpose; see the ``INSTALL`` row of :data:`_SKELETON_DIRS` for why the install
+    # root is outside the scaffolded/lazy partition altogether. Its categories have a first
+    # writer (the installer) that is not a caller of this module, so there is nothing here for
+    # this table to record.
+    INSTALL: {},
 }
 
 
 def _require_side(side: str) -> None:
     if side not in _SIDES:
         raise ValueError(f"Unknown Hermes home side {side!r}; expected one of {', '.join(_SIDES)}.")
+
+
+def sides() -> tuple[str, ...]:
+    """Every declared side, in declaration order.
+
+    Public because "how many sides are there" is a question with one answer, and the three
+    places that used to answer it by writing down ``(PROFILE, DATA)`` each held a copy that
+    nothing would have updated when a fourth root arrived. A validator that accepted two sides
+    would reject the third with a ``ValueError`` about the wrong roots; the whole point of the
+    install side is that the other tables already had to learn about it.
+    """
+    return _SIDES
+
+
+def categories(side: str) -> tuple[Category, ...]:
+    """The declared :class:`Category` rows of *side*, in declaration order.
+
+    The rows rather than their names, because every consumer that walks them wants the purpose
+    and the ``disposable`` flag too — and a caller that reached for ``PROFILE_CATEGORIES if side
+    == PROFILE else DATA_ROOT_CATEGORIES`` silently answered ``DATA``'s table for any side it
+    had not heard of, which is the exact failure a third side turns from latent into loud.
+    """
+    _require_side(side)
+    return _CATEGORIES[side]
 
 
 def category_names(side: str) -> tuple[str, ...]:
@@ -1259,12 +1525,13 @@ def classify_derived(side: str, name: str) -> tuple[str | None, str] | None:
     Matching is a prefix/suffix comparison rather than a glob: the varying middle
     may be empty (a bare ``*``), and the two anchors may not overlap. A
     ``replaces_suffix`` row matches the base's stem plus ``suffix`` instead, because
-    the name shares no head with the base at all.
+    the name shares no head with the base at all; a ``dot_prefixed`` row matches a
+    leading dot, then that anchor, then the prefix and suffix as usual.
     """
     _require_side(side)
     for entry in _DERIVED_ENTRIES[side]:
         anchor = entry.base.rsplit(".", 1)[0] if entry.replaces_suffix else entry.base
-        head = anchor + entry.prefix
+        head = ("." if entry.dot_prefixed else "") + anchor + entry.prefix
         if not name.startswith(head) or not name.endswith(entry.suffix):
             continue
         if len(name) < len(head) + len(entry.suffix):

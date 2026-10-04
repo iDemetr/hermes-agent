@@ -712,7 +712,7 @@ def _quarantine_dest(db_path: Path, name: str) -> Path:
     resolves a sidecar against the EXACT database path, and this file is what
     ``hermes sessions recover --source <qpath>`` is pointed at.
 
-    Resolved against the DATABASE's own directory, not the process home, because this
+    Resolved against the DATABASE's own profile home, not the process home, because this
     function is also reached for a store outside it: a repair run against another profile, or
     ``hermes sessions --db <other>``. And when the contract declares nothing for the name — a
     database it does not describe — the copy stays beside the database it is a copy of, which
@@ -723,9 +723,11 @@ def _quarantine_dest(db_path: Path, name: str) -> Path:
     derived = layout.classify_derived(layout.PROFILE, name)
     if derived is None or derived[0] != "backups":
         return db_path.parent / name
-    from hermes_constants import get_hermes_home_path
+    from hermes_constants import get_hermes_home_path, profile_home_for_store
 
-    dest = get_hermes_home_path(name, category="backups", home=db_path.parent)
+    dest = get_hermes_home_path(
+        name, category="backups", home=profile_home_for_store(db_path)
+    )
     dest.parent.mkdir(parents=True, exist_ok=True)
     return dest
 

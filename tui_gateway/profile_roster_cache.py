@@ -68,13 +68,22 @@ def _file_parts(path: Path, *, with_inode: bool = False) -> Optional[tuple]:
 
 def _cached(cache: dict, key: str, signature: Optional[tuple], compute: Callable[[], dict],
             copier: Callable[[dict], dict]) -> dict[str, Any]:
-    """``compute()``'s fields, reused while *signature* holds. No signature means no cache."""
+    """``compute()``'s fields, reused while *signature* holds. No signature means no cache.
+
+    ``compute()`` returning ``None`` means "no cacheable answer" — the read was degraded, not
+    empty. Nothing is stored and any previous memo is dropped, because a degraded result must
+    not outlive its cause: its signature describes a store that is NOT moving, so memoising the
+    failure pins the blank result until some unrelated write happens to bump the file.
+    """
     if signature is None:
         return compute()
     hit = cache.get(key)
     if hit is not None and hit[0] == signature:
         return copier(hit[1])
     fields = compute()
+    if fields is None:
+        cache.pop(key, None)
+        return None
     if len(cache) >= _MAX_ENTRIES:
         cache.clear()
     cache[key] = (signature, copier(fields))
@@ -102,8 +111,12 @@ def profile_yaml_signature(profile_dir: str | Path) -> Optional[tuple]:
     return _file_parts(Path(profile_dir) / "profile.yaml", with_inode=True)
 
 
-def cached_session_fields(profile_path: str | Path, compute: Callable[[], dict]) -> dict[str, Any]:
-    """``compute()``'s fields, reused while the profile's session store has not moved."""
+def cached_session_fields(profile_path: "str | Path", compute: Callable[[], dict]) -> Optional[dict]:
+    """``compute()``'s fields, reused while the profile's session store has not moved.
+
+    ``None`` when ``compute()`` reports a degraded read (see :func:`_cached`), so the caller
+    substitutes the empty fields instead of memoising a store that would not open.
+    """
     return _cached(_SESSION_CACHE, str(profile_path), store_signature(profile_path), compute, dict)
 
 
