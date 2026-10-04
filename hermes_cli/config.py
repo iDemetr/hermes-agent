@@ -586,12 +586,34 @@ _HERMES_HOME_SUBDIRS = hermes_home_layout.skeleton_dirs(hermes_home_layout.PROFI
 )
 
 
+# Paths this guard has already refused, so the diagnosis is logged once rather than on every
+# ``load_config()``. The guard sits above the ensure memo (it must: reaching the memo would
+# scaffold the bad path), which otherwise puts an ERROR line on the hottest read path there is.
+_REFUSED_HOMES: set[str] = set()
+
+
 def ensure_hermes_home():
     """Ensure the ~/.hermes directory skeleton exists with secure permissions.
     Memoized per home path: this runs on EVERY ``load_config()`` and the ~14 mkdir/chmod syscalls
     made repeated loads the dominant cost of hot read paths."""
     home = get_hermes_home()
     key = str(home)
+
+    # A profile home is ``<root>/profiles/<name>``; the contract's categories sit beneath it and
+    # are never named as a profile. Arriving here with a category name means a caller read a home
+    # off a store's PATH (``<profile>/state``) instead of off the profile, and scaffolding it
+    # materialises a second, default-shaped home INSIDE the migrated one — the skeleton, a
+    # SOUL.md and a cache row, all a level too deep. Refuse instead: the memo below is per-path,
+    # so the bad path would be scaffolded exactly once and then read as healthy forever.
+    if home.name in hermes_home_layout.category_names(hermes_home_layout.PROFILE):
+        if key not in _REFUSED_HOMES:
+            _REFUSED_HOMES.add(key)
+            logger.error(
+                "Refusing to scaffold a profile home at %s: %r is a declared %s-category "
+                "directory, so this is a category path mistaken for a profile home.",
+                home, home.name, hermes_home_layout.PROFILE,
+            )
+        return
 
     # Named profiles must be created explicitly. Check tombstones BEFORE the memo so a stale
     # empty shell cannot skip the deleted-profile guard.
