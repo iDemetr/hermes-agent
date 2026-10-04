@@ -48,6 +48,25 @@ def get_hermes_home_override() -> str | None:
     return str(override) if override is not _UNSET and override else None
 
 
+def profile_home_for_store(store: Path) -> Path:
+    """The profile home a relocated store belongs to.
+
+    A profile home is ``<root>/profiles/<name>/``; the contract puts ``state.db``/``auth.json``
+    in the ``state`` category beneath it. So when a store's own directory is a declared
+    ``PROFILE`` category, the profile is one level ABOVE it — and reading the home off the
+    directory without stripping that level lands every path resolved against it a directory too
+    deep, in a place no table declares.
+
+    A store that belongs to no profile — a repair run against another install,
+    ``hermes sessions --db <other>`` — has no category above it and stays its own root, which
+    is what keeps an external copy beside its database.
+    """
+    parent = store.parent
+    if parent.name in home_layout.category_names(home_layout.PROFILE):
+        return parent.parent
+    return parent
+
+
 def _expand_hermes_home(path: str) -> Path:
     """Expand environment and user-home syntax in a Hermes home path."""
     return Path(os.path.expanduser(os.path.expandvars(path)))
