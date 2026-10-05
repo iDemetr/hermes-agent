@@ -351,7 +351,22 @@ def _sidebar_profile_cache_drop(key) -> None:
 
 
 def _profile_state_db(home) -> Path:
-    return Path(home) / "state.db"
+    """The profile's session store, through the SAME ladder ``_read_profile_db`` opens.
+
+    Not ``home / "state.db"``: the contract places the store in the ``state`` category
+    (``hermes_home_layout.PROFILE_ROOT_ENTRIES``), and the row itself names the ladder every
+    reader is supposed to have grown (``hermes_state._STATE_DB_CANDIDATES``). This helper had
+    not, so on a home the migration already moved the root spelling did not exist, the sidebar's
+    ``if not db_path.exists(): continue`` skipped EVERY profile, and the route answered 200 with
+    empty slices, ``errors: []`` and no failed-load marker — a successful read of nothing, which
+    is why the desktop painted an empty sidebar instead of offering Retry.
+
+    One ladder, not two: this path is also the per-profile cache key and the heal-exhaustion key,
+    both of which must name the store ``_read_profile_db`` actually opened.
+    """
+    from hermes_state import default_db_path_for
+
+    return default_db_path_for(home)
 
 
 def _profile_heal_exhausted(home) -> bool:
