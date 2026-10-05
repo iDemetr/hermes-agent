@@ -212,6 +212,38 @@ PROFILE_CATEGORIES: tuple[Category, ...] = (
 DATA_ROOT_CATEGORIES: tuple[Category, ...] = (    Category("profiles", "Every profile home, including the default.", False),
     Category("kanban", "Kanban boards, workspaces and the kanban database.", False),
     Category("platforms", "Cross-profile platform state and relay queues.", False),
+    # NOT disposable, and this is the sharpest version of the argument the profile-side
+    # ``lsp`` row makes in the other direction. ``lsp`` IS disposable precisely because a NAMED
+    # COMMAND rebuilds it (``agent.lsp.install.try_install`` -> ``_install_npm``), so a delete
+    # costs a 36 MB re-install and nothing else. Nothing here rebuilds this: a desktop plugin is
+    # third-party code the user installed through the app, and the one writer that would recreate
+    # the directory after a wipe -- ``apps/desktop/electron/fs-ipc.ts``'s
+    # ``desktopPluginsRoot()`` calling ``ensureDir`` -- recreates the EMPTY ROOT and nothing
+    # inside it. So a delete does not degrade, it ERODES: the app comes back up showing an empty
+    # plugin list, which is indistinguishable from never having installed anything, and the
+    # reinstall path is a human remembering a name and finding its source again.
+    #
+    # "Everything in it is re-fetched by the installer" is the sentence ``runtimes`` and
+    # ``models`` get to say and this cannot, because the installer has never heard of a desktop
+    # plugin. The profile side's ``plugins`` row is ``False`` for the same content reason.
+    #
+    # It is declared at the DATA root rather than under a profile, and that placement is the
+    # point rather than an accident of where the code happened to put it. ``fs-ipc.ts:116-120``
+    # states the rule outright: a desktop plugin extends THIS APP, not an agent, so it must stay
+    # installed and loaded whichever profile / gateway / machine the window is pointed at. And
+    # profile-scoped copies are the LEGACY spelling being migrated away from, not an alternative
+    # that was never ruled out -- ``desktop-plugins-root.ts``'s
+    # ``migrateProfileScopedDesktopPlugins`` renames every ``profiles/<name>/desktop-plugins/<x>``
+    # up here and deletes the emptied profile roots. So the root spelling is where the migration
+    # is going, which is the same argument the profile-side ``pending_messages`` row makes about
+    # why a rename is reportable and an identity row is not.
+    Category(
+        "desktop-plugins",
+        "App-level desktop plugin root: one directory per installed desktop plugin, each with its "
+        "materialized desktop half and .hermes-package.json. App-wide by construction — never "
+        "profile-scoped. Installed third-party code; not regenerable.",
+        False,
+    ),
     # ``shared`` is cross-profile state, and that is the whole of what the name means: the
     # credential stores the user manages beside the cross-profile databases the profiles share.
     # It does NOT mean "never moved" — the stores themselves are held at the root by
@@ -285,17 +317,30 @@ INSTALL_CATEGORIES: tuple[Category, ...] = (
     # Below this line everything is re-fetched or rebuilt, so the flag can be cheap.
     Category("tools", "Managed language runtimes (Python, Node) downloaded per install.", True),
     Category("installs", "Staged install payloads, one per resolved commit.", True),
-    # ``scratch`` is named here rather than as a placement row on purpose, and the naming is
-    # the whole declaration: it is the directory ``TMPDIR``/``TMP``/``TEMP`` point at for
-    # EVERY process and child this install runs (``hermes_constants.get_scratch_dir``, exported
-    # at import by ``hermes_bootstrap`` and re-run after ``-p`` re-homes the process), so it is
-    # machine scratch space and cannot be a profile's. A placement row would have to be a
-    # RELOCATION into this category — the install side declares no relocation anywhere, on the
-    # argument recorded above :data:`INSTALL_ROOT_ENTRIES` — and this category's purpose string
-    # is where the profile side names ``scratch`` too. It is a directory under a declared
-    # category, which the validator never inspects (it reads the home ROOT and nothing below it),
-    # so a row would buy no coverage and cost that claim.
-    Category("cache", "Install-side cache: partial downloads, uv cache, build stamps, and cache/scratch — the TMPDIR target every process and child inherits.", True),
+    # NOT ``scratch``, and this row used to claim it was. The old purpose string said "and
+    # cache/scratch — the TMPDIR target every process and child inherits", and the comment
+    # argued that scratch "cannot be a profile's". Both halves were wrong about where the
+    # directory lives: ``hermes_constants.get_scratch_dir()`` resolves from
+    # ``get_hermes_home()`` -- PER-HOME -- and ``apply_scratch_tmp_env`` deliberately
+    # RE-DERIVES ``TMPDIR``/``TMP``/``TEMP`` for each child off that child's own ``HERMES_HOME``,
+    # keyed by the ``HERMES_SCRATCH_DIR`` marker env so it can recognise its own earlier export.
+    # So ``scratch/`` is a PROFILE-side name (``:64`` above), and on this machine the live
+    # directory holding the ``.last_prune`` stamp ``hermes_constants._prune_scratch_dir_once``
+    # touches is ``profiles/default/cache/scratch``; the install-side ``cache/scratch`` was empty.
+    #
+    # Per-home is the correct design, and the four costs of moving it here are the argument:
+    #   * five profiles sharing one temp dir collide for any tool writing a fixed filename;
+    #   * one profile's idle-pruner (``prune_scratch_dir``, 24h) reaps another profile's LIVE
+    #     output, because the pruner walks whatever root it is handed;
+    #   * ``apply_scratch_tmp_env``'s entire re-home mechanism becomes dead code -- which is the
+    #     tell that a "simplification" is aimed at the wrong directory;
+    #   * in-flight tool output would sit inside a category this table marks disposable, so a
+    #     wipe of regenerable cache could pull the rug out from under a running process.
+    #
+    # The empty install-side ``cache/scratch`` this left behind was deleted rather than declared:
+    # a row would buy no coverage (the validator reads the home ROOT and nothing below it) and
+    # would re-assert the false claim that scratch is machine-wide. Nothing creates it any more.
+    Category("cache", "Install-side cache: partial downloads, uv cache and build stamps. Per-home scratch lives under each profile's cache/, not here.", True),
     # The machine's diagnostics, deliberately NOT per-profile: these name the machine and the
     # install, and a log that belongs to no single profile has no profile home to live in.
     Category("logs", "Machine diagnostics that belong to no single profile: desktop.log.", True),
@@ -778,6 +823,15 @@ DATA_ROOT_ENTRIES: dict[str, str] = {
     "kanban": "kanban",
     "shared": "shared",
     "platforms": "platforms",
+    # The ``name -> name`` CATEGORY row, for the reason every other category row on this side is
+    # one: ``desktop-plugins`` is a declared category, so it is exempt from the misplaced bucket by
+    # its own name, and listing it means a reader sees it as declared rather than as an
+    # ``undeclared`` regression. Every reader resolves it as a bare literal off the data root
+    # (``DESKTOP_PLUGINS_DIR`` joined onto ``hermesHome`` in ``fs-ipc.ts``'s
+    # ``desktopPluginsRoot()``, and the same constant joined by the install, remove and reconcile
+    # paths), so a destination spelled here would be a claim about code this table cannot see --
+    # what it buys is the declaration, not the placement.
+    "desktop-plugins": "desktop-plugins",
     "cache": "cache",
     "state": "state",
     "runtimes": "runtimes",
@@ -1505,6 +1559,15 @@ _LAZY_CATEGORIES: dict[str, dict[str, str]] = {
         # ``mkdir`` it on first use), so scaffolding an empty recovery directory in every fresh
         # data root would teach an operator to look in a place with nothing in it.
         "backups": "the first full archive or quick snapshot writes it",
+        # The desktop app's own root resolution, and it happens BEFORE any plugin is installed:
+        # ``apps/desktop/electron/fs-ipc.ts``'s ``desktopPluginsRoot()`` calls ``ensureDir`` on
+        # every launch and on every ``hermes:fs:desktopPluginsRoot`` /
+        # ``hermes:fs:reconcileDesktopPlugins`` IPC, which is why the directory exists on a data
+        # root with no plugins in it at all. Lazy rather than scaffolded for the same reason as
+        # the profile side's ``desktop`` row above: a CLI-only install never launches the app, so
+        # scaffolding an empty plugin root in every fresh data root would create a directory that
+        # most homes' one app-visible subsystem creates for itself anyway.
+        "desktop-plugins": "the desktop app resolving its app-level plugin root on launch (fs-ipc.ts desktopPluginsRoot)",
     },
     # Empty on purpose; see the ``INSTALL`` row of :data:`_SKELETON_DIRS` for why the install
     # root is outside the scaffolded/lazy partition altogether. Its categories have a first

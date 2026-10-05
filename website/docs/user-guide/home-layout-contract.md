@@ -69,6 +69,7 @@ Every top-level directory a home can hold, and what may be deleted from it. The 
 | `profiles` | Every profile home, including the default. | No | Scaffolded |
 | `kanban` | Kanban boards, workspaces and the kanban database. | No | Scaffolded |
 | `platforms` | Cross-profile platform state and relay queues. | No | Scaffolded |
+| `desktop-plugins` | App-level desktop plugin root: one directory per installed desktop plugin, each with its materialized desktop half and .hermes-package.json. App-wide by construction — never profile-scoped. Installed third-party code; not regenerable. | No | Created on first write |
 | `shared` | Cross-profile state the user manages: the shared credential stores and the shared state database. | No | Scaffolded |
 | `backups` | Operator-recoverable copies at the data root: full pre-update and pre-migration archives, and quick snapshots of cross-profile state. Each is the only copy; nothing regenerates them. | No | Created on first write |
 | `cache` | Regenerable cross-profile data. Safe to delete. | Yes | Scaffolded |
@@ -85,7 +86,7 @@ Every top-level directory a home can hold, and what may be deleted from it. The 
 | `bin` | Installed launcher shims on PATH. Recreated by re-running the installer, not by deleting. | No | Created by the installer |
 | `tools` | Managed language runtimes (Python, Node) downloaded per install. | Yes | Created by the installer |
 | `installs` | Staged install payloads, one per resolved commit. | Yes | Created by the installer |
-| `cache` | Install-side cache: partial downloads, uv cache, build stamps, and cache/scratch — the TMPDIR target every process and child inherits. | Yes | Created by the installer |
+| `cache` | Install-side cache: partial downloads, uv cache and build stamps. Per-home scratch lives under each profile's cache/, not here. | Yes | Created by the installer |
 | `logs` | Machine diagnostics that belong to no single profile: desktop.log. | Yes | Created by the installer |
 
 ## Categories that may be a shared link
@@ -250,7 +251,7 @@ Entries that once sat at a home root and now live inside a category. Rows are or
 
 ### Data side
 
-8 further root entries map a name to itself and are left out of the table: they are the categories of this side, and the category table above is where they live, saying which 6 of them a fresh home scaffolds and which 3 appear on first write.
+9 further root entries map a name to itself and are left out of the table: they are the categories of this side, and the category table above is where they live, saying which 6 of them a fresh home scaffolds and which 4 appear on first write.
 
 | At the home root | Canonical path | What it is |
 | --- | --- | --- |
