@@ -319,20 +319,22 @@ def test_a_plain_install_root_file_is_not_a_relocation_into_state(tmp_path):
     """The regression this side exists to fix, and the whole reason for it.
 
     Pointed at a real install root, the validator had no INSTALL tables to read, so it read the
-    name through the DATA side's: ``install_id`` and ``spawn-ledger.json`` resolve to
-    ``state/install_id`` and ``state/spawn-ledger.json`` there, so on the install root — where
-    both are the correct answer — it reported them ``misplaced, belongs at state/…`` and told
-    the operator to move the identity file of a live install into a directory it does not have.
+    name through the DATA side's: ``install_id`` resolves to ``state/install_id`` there, so on the
+    install root — where the root spelling is the correct answer — it reported it
+    ``misplaced, belongs at state/…`` and told the operator to move the identity file of a live
+    install into a directory it does not have.
 
     So the claim is about the two verdicts, and it is asserted from the table so it keeps
     holding if the install side grows entries: a plain root file on this side classifies to
     itself, which means neither bucket can fire. If a future row genuinely relocates one, the
-    ``misplaced`` verdict below becomes the correct answer and this test is what says so.
+    ``misplaced`` verdict below becomes the correct answer and this test is what says so — which
+    is why the probe is every IN-PLACE row rather than every non-category row, so a name the
+    install side deliberately places inside ``cache/`` cannot be counted as a plain root file.
     """
     plain = [
         name
-        for name in layout.root_entries(layout.INSTALL)
-        if name not in layout.category_names(layout.INSTALL)
+        for name, target in layout.root_entries(layout.INSTALL).items()
+        if target == name and name not in layout.category_names(layout.INSTALL)
     ]
     assert plain, "the install side declares no plain root file, so this proves nothing"
 

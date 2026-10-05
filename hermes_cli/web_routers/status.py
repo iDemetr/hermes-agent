@@ -469,8 +469,12 @@ async def _advisory_pressure(status: dict[str, Any], home: Path) -> None:
 
     try:
         from hermes_state import SessionDB as _SDB
+        from hermes_state import default_db_path_for as _default_db_path_for
         from hermes_constants import get_hermes_home as _ghh
-        _db_path = _ghh() / "state.db"
+        # The ladder, not ``_ghh() / "state.db"``: the contract puts the store in the ``state``
+        # category, so on a home the migration already moved the root spelling is absent and the
+        # ``.exists()`` guard below quietly dropped ``fts_rebuild`` from /api/status entirely.
+        _db_path = _default_db_path_for(_ghh())
         if _db_path.exists():
             _sdb = _SDB(db_path=_db_path, read_only=True)
             try:

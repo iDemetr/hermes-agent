@@ -25,9 +25,25 @@
 param(
     [string]$Branch = "main",
     [string]$Commit = "",
-    [string]$Channel = $(if ($env:HERMES_INSTALL_CHANNEL) { $env:HERMES_INSTALL_CHANNEL } else { "" }),
+    # The DATA root: config, .env, logs. $env:HERMES_HOME, else the platform
+    # default. Never the install root.
     [string]$HermesHome = $(if ($env:HERMES_HOME) { $env:HERMES_HOME } else { "$env:LOCALAPPDATA\hermes" }),
-    [string]$InstallDir = $(if ($env:HERMES_HOME) { "$env:HERMES_HOME\hermes-agent" } else { "$env:LOCALAPPDATA\hermes\hermes-agent" }),
+    # The checkout. $env:HERMES_INSTALL_DIR names the INSTALL root and the
+    # checkout is <install root>\hermes-agent -- NOT <HERMES_HOME>\hermes-agent.
+    # A re-homed HERMES_HOME is user data; deriving the machine payload from it
+    # wrote launcher shims and the pm tool store into that data tree. Unset
+    # HERMES_INSTALL_DIR keeps the classic single-tree layout (data root ==
+    # install root), which on a fresh machine is %LOCALAPPDATA%\hermes exactly
+    # as before. install.sh has long spelled HERMES_INSTALL_DIR as the checkout
+    # itself, so accept that shape too (hermes_constants.get_install_root_dir
+    # does the same) instead of resolving the payload to <checkout>\hermes-agent.
+    [string]$InstallDir = $(
+        if ($env:HERMES_INSTALL_DIR) {
+            if ((Split-Path -Leaf $env:HERMES_INSTALL_DIR.TrimEnd('\', '/')) -eq 'hermes-agent') { $env:HERMES_INSTALL_DIR }
+            else { "$env:HERMES_INSTALL_DIR\hermes-agent" }
+        } elseif ($env:HERMES_HOME) { "$env:HERMES_HOME\hermes-agent" }
+        else { "$env:LOCALAPPDATA\hermes\hermes-agent" }
+    ),
     [switch]$Manifest,
     [string]$Stage,
     [switch]$ProtocolVersion,
@@ -331,10 +347,23 @@ function Initialize-ResolvedPaths {
             if ($env:HERMES_HOME) { $env:HERMES_HOME } else { "$env:LOCALAPPDATA\hermes" }
         )
     }
+    # The INSTALL root is machine payload, not user data: $env:HERMES_INSTALL_DIR
+    # when it is set, else the data root -- which on a single-tree install IS the
+    # install root (and on a fresh machine, with neither variable set, is
+    # %LOCALAPPDATA%\hermes, i.e. unchanged behavior). The checkout is
+    # <install root>\hermes-agent. Same checkout-shaped HERMES_INSTALL_DIR
+    # tolerance as the param() default.
+    $installRoot = ConvertTo-LongPath $(
+        if ($env:HERMES_INSTALL_DIR) {
+            if ((Split-Path -Leaf $env:HERMES_INSTALL_DIR.TrimEnd('\', '/')) -eq 'hermes-agent') {
+                Split-Path -Parent $env:HERMES_INSTALL_DIR.TrimEnd('\', '/')
+            } else { $env:HERMES_INSTALL_DIR }
+        } else { $resolvedHome }
+    )
     $resolvedDir = if ($script:BoundParams.ContainsKey('InstallDir')) {
         ConvertTo-LongPath $InstallDir
     } else {
-        Join-Path $resolvedHome 'hermes-agent'
+        Join-Path $installRoot 'hermes-agent'
     }
     # A HermesHome equal to or inside InstallDir puts the pm tool store
     # (<home>\tools) inside the checkout: the repository stage's
@@ -361,6 +390,11 @@ function Initialize-ResolvedPaths {
     # (-File, scriptblock, dot-source).
     Set-Variable -Scope 1 -Name HermesHome -Value $resolvedHome
     Set-Variable -Scope 1 -Name InstallDir -Value $resolvedDir
+    # $InstallRoot is what $InstallDir's parent is: launcher shims and the pm
+    # tool store are machine payload and must not follow a re-homed
+    # HERMES_HOME. Bound at scope 1 alongside the two params for the same
+    # reason (-File / scriptblock / dot-source all see it as a bare name).
+    Set-Variable -Scope 1 -Name InstallRoot -Value (Split-Path -Parent $resolvedDir)
     $env:HERMES_HOME = $resolvedHome
 
     # Captured here, where the values are final. The report goes to STDOUT as
@@ -375,13 +409,19 @@ function Initialize-ResolvedPaths {
         temp              = $env:TEMP
         hermes_home       = $resolvedHome
         install_dir       = $resolvedDir
+        install_root      = (Split-Path -Parent $resolvedDir)
     }
 }
 
 # Resolve the pm store root (same resolution as pm's store_root()):
-# $env:HERMES_RUNTIME_DIR wins, else <HermesHome>\tools.
+# $env:HERMES_RUNTIME_DIR wins, else <install root>\tools -- pm resolves that as
+# get_install_root_dir()/tools (pm/paths.py), so it follows the INSTALL root,
+# never a re-homed HERMES_HOME.
 function Get-PmStoreRoot {
     if ($env:HERMES_RUNTIME_DIR) { return $env:HERMES_RUNTIME_DIR }
+    # $InstallRoot is bound by Initialize-ResolvedPaths on every real entry; the
+    # data root covers a dot-sourced host that calls this before it.
+    if ($InstallRoot) { return (Join-Path $InstallRoot "tools") }
     return (Join-Path $HermesHome "tools")
 }
 
@@ -1321,10 +1361,15 @@ function Invoke-SourceCompletion([bool]$Desktop) {
 }
 
 function Publish-UserCommand {
-    # Stage the user-facing commands into $HermesHome\bin and put that folder on
-    # the User PATH. Updates repair this entry through expose_cli(), which edits
-    # the User PATH only for the home that new consoles use.
-    $binDir = Join-Path $HermesHome "bin"
+    # PATH exposure stays installer-owned on Windows: expose_cli() answers
+    # "windows-installer-owned" rather than creating the user-facing command,
+    # so the install-scoped launchers the completion publishes are not the ones
+    # the user's PATH points at.
+    # The launcher dir is machine payload on the INSTALL root (<install
+    # root>\bin), not <HERMES_HOME>\bin: on a re-homed install the latter does
+    # not exist, so the shims landed in a directory nothing else looks in and
+    # the PATH entry pointed at an empty dir.
+    $binDir = Join-Path $InstallRoot "bin"
     $bootPy = Get-BootstrapPython
     Push-Location $InstallDir
     try {

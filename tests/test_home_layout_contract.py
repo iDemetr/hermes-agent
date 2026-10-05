@@ -74,9 +74,9 @@ def test_every_entry_target_is_a_declared_category_of_its_own_side():
     A ``name -> name`` row is exempt, and that exemption is a finding rather than a loophole:
     on the two home roots every identity row happens to be a declared category, which hid the
     fact that the rule does not apply to one. The install side has plain root FILES among its
-    identity rows (``install_id``, ``spawn-ledger.json``, the installer, the Electron main
-    process), and a row that maps a name to itself declares no destination at all -- it says
-    "this name is correct where it is", so there is no category for it to name wrongly.
+    identity rows (``install_id``, the installer, the Electron main process, the installer's
+    script cache), and a row that maps a name to itself declares no destination at all -- it
+    says "this name is correct where it is", so there is no category for it to name wrongly.
     """
     for side in _SIDES:
         declared = set(layout.category_names(side))
@@ -205,6 +205,67 @@ def test_classify_resolves_identity_category_mapped_and_unknown():
     assert layout.classify(layout.PROFILE, category) == (category, category)
     assert layout.classify(layout.PROFILE, mapped) == (head, target)
     assert layout.classify(layout.PROFILE, "no-such-root-entry") is None
+
+
+def test_desktop_plugins_is_declared_on_the_data_side_only_and_is_created_lazily():
+    """The app-level desktop plugin root is DATA state, and DATA is the only side it names.
+
+    ``apps/desktop/electron/fs-ipc.ts``'s ``desktopPluginsRoot()`` ``ensureDir``s
+    ``<data root>/desktop-plugins`` on every launch, so an undeclared name here is not a tidiness
+    finding -- it is the validator exiting 1 on a correct home every time the desktop starts.
+    What is asserted is the RELATIONSHIP, through the accessors, on three points:
+
+    * it classifies as a category of the DATA side and of no other, so the same string cannot be
+      two roots' answer. The profile side's ``plugins`` and the install side's ``hermes-agent``
+      are different names for different things, and ``desktop-plugins`` deliberately joins the
+      data root because a desktop plugin extends the APP rather than an agent -- which is also
+      why ``migrateProfileScopedDesktopPlugins`` renames any profile-scoped copy UP here rather
+      than the root spelling being one candidate among several.
+    * it is LAZY and not scaffolded. The first writer is the desktop app's own root resolution,
+      which a CLI-only install never performs, so scaffolding an empty plugin root in every fresh
+      data root would create a directory most homes' one app-visible subsystem makes for itself.
+    * it is NOT disposable. ``ensureDir`` rebuilds the empty root, not its contents, so a wipe
+      costs the user every installed desktop plugin and leaves behind a plausible empty directory
+      that reads as "none installed" rather than as a deletion.
+    """
+    name = "desktop-plugins"
+
+    assert layout.is_category(layout.DATA, name), (
+        f"{name!r} is created on every desktop launch under the data root and must be declared "
+        f"there, or the validator reports a correct home as undeclared"
+    )
+    assert layout.classify(layout.DATA, name) == (name, name)
+    assert layout.undeclared_entries(layout.DATA, [name]) == ()
+
+    # Exactly one side. This is the half that would be missed by asserting the data side alone.
+    for side in _others(layout.DATA):
+        assert not layout.is_category(side, name), (
+            f"{name!r} is also declared on the {side} side, so the same name answers for two roots"
+        )
+        assert layout.classify(side, name) is None, (
+            f"{name!r} must not classify on the {side} side"
+        )
+        assert layout.undeclared_entries(side, [name]) == (name,), (
+            f"{name!r} is declared on the data side only, so it stays an unknown name on {side}"
+        )
+
+    # Declared in place: the row is a ``name -> name`` identity row, which is what makes the
+    # category exempt from the misplaced bucket by its own name.
+    assert _tables(layout.DATA).get(name) == name, (
+        "every declared data-root category carries an identity row so the validator sees it as a "
+        "declared directory rather than an undeclared name"
+    )
+
+    assert name in layout.lazy_categories(layout.DATA), (
+        "the desktop app's own root resolution is its first writer; a CLI-only install never makes it"
+    )
+    assert name not in _skeleton_heads(layout.DATA), "a category cannot be both scaffolded and lazy"
+
+    category = next(c for c in layout.DATA_ROOT_CATEGORIES if c.name == name)
+    assert category.disposable is False, (
+        "installed third-party plugins are not rebuilt by ensureDir -- only the empty root is, so "
+        "marking this disposable publishes that deleting it costs nothing"
+    )
 
 
 def test_undeclared_entries_preserves_input_order_without_duplicates():

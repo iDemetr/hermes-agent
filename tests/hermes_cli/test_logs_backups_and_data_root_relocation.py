@@ -63,6 +63,7 @@ from hermes_constants import get_data_root_path, get_hermes_home_path
 LOGS = "logs"
 BACKUPS = "backups"
 LOCK = ".backup.lock"
+_LEDGER = "spawn-ledger.json"
 MOVED_PROFILE_CATEGORIES = (LOGS, BACKUPS)
 
 # The part the contract's ``*`` stands for in a derived pattern: a timestamp, a pid, a
@@ -166,6 +167,14 @@ _DATA_READERS = {
     "shared-state.db": lambda root: importlib.import_module("gateway.hosted_rooms").default_db_path(),
     "bot_relay": lambda root: importlib.import_module("tools.bot_relay").relay_root(root),
     LOCK: lambda root: _data_backup_lock(root),
+    # The ledger's own resolver, called with the data root passed explicitly. Production resolves
+    # ``get_default_hermes_root()`` and joins ``state/`` by hand rather than going through
+    # ``get_data_root_path``, which would hand back the root spelling while a stray copy is still
+    # there — so this entry asserts the destination WITHOUT claiming the ladder, and the two tests
+    # below pin the difference between the two spellings.
+    "spawn-ledger.json": lambda root: importlib.import_module(
+        "hermes_cli.process_identity"
+    )._ledger_path(),
 }
 
 # Contract rows this pass relocates that have NO reader in Python, so none was repointed and
@@ -347,21 +356,60 @@ def test_every_data_reader_covers_every_data_root_entry():
     )
 
 
-def test_the_install_root_payload_is_not_the_data_roots_to_relocate():
-    """``install_id`` and ``spawn-ledger.json`` carry a ``state/`` destination and must not move.
+def test_install_id_is_machine_payload_while_the_spawn_ledger_is_data_root_state():
+    """The two names that used to be asserted together, and are NOT the same case.
 
-    They are read on the INSTALL side — ``hermes_cli.install_identity`` resolves
-    ``install_id`` through ``get_install_root_dir()`` and the Desktop reads
-    ``spawn-ledger.json`` raw off the install root without consulting any Python table — and
-    ``MACHINE_PAYLOAD`` already moves them there. A data-root pass that moved them a second
-    time would give one name two homes: an install would mint a NEW identity rather than find
-    the old one, and the Desktop's attach ladder would stop seeing the backends it spawned.
+    ``install_id`` is read on the INSTALL side — ``hermes_cli.install_identity`` resolves it
+    through ``get_install_root_dir()`` — and ``MACHINE_PAYLOAD`` already moves it there, so the
+    data-root pass must not relocate it a second time: an install that minted a NEW identity
+    rather than finding the old one is the failure this exclusion prevents.
+
+    ``spawn-ledger.json`` is the mirror image: nothing reads it on the INSTALL side (the Electron
+    resolver normalises a profile home UP to the DATA root), so carrying it in ``MACHINE_PAYLOAD``
+    would leave a second writer producing a machine-root copy beside the data-root one — the
+    two-spellings state ``hermes_home_layout`` documents at ``active_profile``. Its home is
+    ``state/spawn-ledger.json`` on the DATA root, which the ordinary data-root category pass
+    moves like every other ``state/`` entry, and no install-side row may remain.
+
+    The negative half is the install side: an install-root copy must be an ``undeclared`` name,
+    which is what makes the leftover reportable rather than something the contract blesses.
     """
-    for name in ("install_id", "spawn-ledger.json"):
-        assert name in INSTALL_ROOT_OWNED_ENTRIES
-        assert layout.classify(layout.DATA, name) is not None, "the row is still declared"
-        assert name not in _DATA_RELOCATED
-        assert name not in {entry.relpath for entry in category_relocations(layout.DATA, None)}
+    assert "install_id" in INSTALL_ROOT_OWNED_ENTRIES
+    assert layout.classify(layout.DATA, "install_id") is not None, "the row is still declared"
+    assert "install_id" not in _DATA_RELOCATED
+    assert "install_id" not in {entry.relpath for entry in category_relocations(layout.DATA, None)}
+
+    ledger = "spawn-ledger.json"
+    assert ledger not in INSTALL_ROOT_OWNED_ENTRIES, "it is not machine payload"
+    assert ledger not in {entry.relpath for entry in MACHINE_PAYLOAD}
+    assert layout.classify(layout.INSTALL, ledger) is None, "no install-side row may remain"
+    assert layout.classify(layout.PROFILE, ledger) is None, "the ledger is not per-profile state"
+    assert layout.classify(layout.DATA, ledger) == ("state", "state/spawn-ledger.json")
+    assert ledger in _DATA_RELOCATED
+    assert ledger in {entry.relpath for entry in category_relocations(layout.DATA, "state")}
+
+
+def test_a_ledger_at_the_data_root_is_misplaced_and_the_install_root_copy_is_undeclared(install_root, data_root):
+    """Why the row placement is the honest verdict rather than a silent no-op.
+
+    The validator judges home-ROOT entries, so the root spelling is the one position the contract
+    can speak about at all — and with the row declared on the DATA side a copy at that root is
+    exactly what it reports: ``misplaced``, with the data-root category pass relocating it. A
+    migration that quietly left it alone would be the worse outcome: two ledgers, one writer each,
+    and no report. On the INSTALL side nothing declares the name, so a copy there is
+    ``undeclared`` and no relocation list may claim it.
+    """
+    (data_root / _LEDGER).write_text("[]", encoding="utf-8")
+    report = check_home(layout.DATA, data_root)
+    assert _LEDGER in {entry.name for entry in report.misplaced}, sorted(report.misplaced)
+    assert _LEDGER not in report.undeclared, sorted(report.undeclared)
+    assert _LEDGER in {entry.relpath for entry in category_relocations(layout.DATA, None)}
+
+    (install_root / _LEDGER).write_text("[]", encoding="utf-8")
+    report = check_home(layout.INSTALL, install_root)
+    assert _LEDGER in report.undeclared, sorted(report.undeclared)
+    assert report.misplaced == (), sorted(report.misplaced)
+    assert _LEDGER not in {entry.relpath for entry in category_relocations(layout.INSTALL, None)}
 
 
 # ---------------------------------------------------------------------------
@@ -399,25 +447,41 @@ def test_the_build_receipts_are_machine_payload_not_data_root_rows(data_root):
 def test_the_desktop_build_receipt_resolves_under_the_install_root(install_root, data_root):
     """The one repointed reader whose anchor changed ROOTS, which is the whole risk in it.
 
-    ``source_built_gui_artifacts`` is handed the data root and has to answer with a path
-    underneath a different tree: a receipt that resolved back under its argument would look
-    right on every single-tree install, which is the layout that has never had a bug here.
-    Asserted by finding the entry by NAME (the callable returns a removal list, so position
-    proves nothing) and by showing the two anchors genuinely differ on this machine.
+    ``source_built_gui_artifacts`` used to be HANDED a home and answered with paths under it, so
+    a receipt that resolved back under its argument looked right on every single-tree install —
+    which is the layout that has never had a bug here — while missing entirely on a re-homed one.
+    It now takes no home at all and anchors on ``get_install_root_dir()``, so the assertion is by
+    NAME (the callable returns a removal list, so position proves nothing), and the two anchors
+    are shown to differ on this machine.
+
+    The four sibling build paths are asserted too, and the point of doing them in the same test is
+    that they moved for the SAME reason: ``apps/desktop/{dist,release,node_modules}`` and the
+    workspace-root ``node_modules`` live inside the checkout, and a profile home has no
+    ``hermes-agent/`` under it at all.
     """
     from hermes_cli.gui_uninstall import source_built_gui_artifacts
 
-    resolved = _artifact(source_built_gui_artifacts(data_root), "desktop-build-stamp.json")
-
-    assert resolved == install_root / _machine_relpath("desktop-build-stamp.json")
+    install_root, data_root = Path(install_root), Path(data_root)
     assert install_root != data_root, "the fixture did not split the roots; the anchor proves nothing"
-    assert resolved.is_relative_to(install_root)
-    assert not resolved.is_relative_to(data_root)
+
+    artifacts = source_built_gui_artifacts()
+    checkout = install_root / "hermes-agent"
+    desktop = checkout / "apps" / "desktop"
+    assert artifacts == [
+        desktop / "dist", desktop / "release", desktop / "node_modules",
+        checkout / "node_modules",
+        install_root / _machine_relpath("desktop-build-stamp.json"),
+    ]
+    assert _artifact(artifacts, "desktop-build-stamp.json") == install_root / _machine_relpath(
+        "desktop-build-stamp.json")
+    for path in artifacts:
+        assert path.is_relative_to(install_root), path
+        assert not path.is_relative_to(data_root), path
     # The two data-side entries a reader CAN reach resolve under the data root instead.
-    assert not resolved.is_relative_to(
+    assert not artifacts[-1].is_relative_to(
         _category_destination(data_root, layout.DATA, "shared-state.db")
     )
-    assert not resolved.is_relative_to(
+    assert not artifacts[-1].is_relative_to(
         _category_destination(data_root, layout.DATA, "tui-theme-boot.json")
     )
 
@@ -503,10 +567,20 @@ def test_a_data_reader_resolves_the_contract_path(data_root, name):
 
 
 # The pre-relocation root spelling of a relocated name IS its own name, so the fallback is
-# exercised by seeding ``<root>/<name>``. The one exclusion is the backup slot: a lock is not
-# data to be served from a legacy copy, it is a mutual-exclusion point, and asserting it
-# separately below is more honest than pretending the two cases are the same.
-_LEGACY_SERVABLE = tuple(sorted(set(_DATA_READERS) - {LOCK}))
+# exercised by seeding ``<root>/<name>``. The exclusions are both cases where serving the root
+# copy would be the wrong answer rather than a missing feature:
+#
+# * the backup slot: a lock is not data to be served from a legacy copy, it is a mutual-exclusion
+#   point, and asserting it separately below is more honest than pretending the two are the same.
+# * the spawn ledger: its writer joins ``state/`` onto the data root rather than going through
+#   ``get_data_root_path``, so a populated root copy is NOT served. A roster of live
+#   ``(pid, create_time)`` pairs is what a reaper proves an orphan from and what Desktop's attach
+#   ladder reads; keeping it alive in two files indefinitely lets one drift from the other, which
+#   is the two-spellings failure the whole placement argument exists to prevent. The row still
+#   RELOCATES the stray copy — ``test_a_ledger_at_the_data_root_is_misplaced...`` and
+#   ``test_the_spawn_ledger_resolves_to_the_data_root_state_path`` both assert it — so the file is
+#   reported and moved, never silently served.
+_LEGACY_SERVABLE = tuple(sorted(set(_DATA_READERS) - {LOCK, _LEDGER}))
 
 
 @pytest.mark.parametrize("name", _LEGACY_SERVABLE)
