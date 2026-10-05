@@ -10,7 +10,7 @@ The same tables fix a second failure that the prose could not even see. The dire
 
 ## The three sides
 
-There are three roots, and they hold different things. A name means nothing without the side it was found on — which is not a formality: `install_id` and `spawn-ledger.json` sit at the root of two different roots and belong in `state/` on only one of them.
+There are three roots, and they hold different things. A name means nothing without the side it was found on — which is not a formality: `install_id` sits at the root of two different roots and belongs in `state/` on only one of them.
 
 | Side | What it holds | Resolved by |
 | --- | --- | --- |
@@ -38,7 +38,7 @@ Every top-level directory a home can hold, and what may be deleted from it. The 
 | --- | --- | --- | --- |
 | `cache` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. | Yes | Created on first write |
 | `state` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. | No | Created on first write |
-| `runtime` | Ephemeral process state: active sessions, sandboxes, spawn trees, install locks. | Yes | Created on first write |
+| `runtime` | Ephemeral process state: active sessions, sandboxes, spawn trees, the spawn ledger, install locks. | Yes | Created on first write |
 | `logs` | Append-only diagnostics: agent.log, errors.log, gateway.log, curator/. | Yes | Scaffolded |
 | `backups` | Operator-recoverable copies, kept so a previous state can be restored: pre-update full archives, pre-update quick snapshots, config backups and the pre-update db .bak files. | No | Created on first write |
 | `platforms` | Per-platform adapter state: pairing stores, sessions, tokens, sidecars. | No | Created on first write |
@@ -72,7 +72,7 @@ Every top-level directory a home can hold, and what may be deleted from it. The 
 | `shared` | Cross-profile state the user manages: the shared credential stores and the shared state database. | No | Scaffolded |
 | `backups` | Operator-recoverable copies at the data root: full pre-update and pre-migration archives, and quick snapshots of cross-profile state. Each is the only copy; nothing regenerates them. | No | Created on first write |
 | `cache` | Regenerable cross-profile data. Safe to delete. | Yes | Scaffolded |
-| `state` | Cross-profile runtime state: the backup slot, spawn ledger, install id and the TUI's boot hint. | Yes | Scaffolded |
+| `state` | Cross-profile runtime state: the backup slot, install id and the TUI's boot hint. | Yes | Scaffolded |
 | `runtimes` | Downloaded local runtimes (llama.cpp and friends). | Yes | Created on first write |
 | `models` | Downloaded model weights. | Yes | Created on first write |
 
@@ -85,7 +85,7 @@ Every top-level directory a home can hold, and what may be deleted from it. The 
 | `bin` | Installed launcher shims on PATH. Recreated by re-running the installer, not by deleting. | No | Created by the installer |
 | `tools` | Managed language runtimes (Python, Node) downloaded per install. | Yes | Created by the installer |
 | `installs` | Staged install payloads, one per resolved commit. | Yes | Created by the installer |
-| `cache` | Install-side cache: partial downloads, uv cache, build stamps. | Yes | Created by the installer |
+| `cache` | Install-side cache: partial downloads, uv cache, build stamps, and cache/scratch — the TMPDIR target every process and child inherits. | Yes | Created by the installer |
 | `logs` | Machine diagnostics that belong to no single profile: desktop.log. | Yes | Created by the installer |
 
 ## Categories that may be a shared link
@@ -142,8 +142,6 @@ These names must stay at their side's home root. They are not all pinned for the
 | `SOUL.md` | Identity detection (`_PROFILE_IDENTITY_MARKERS`). |
 | `profile.yaml` | Identity detection (`_PROFILE_IDENTITY_MARKERS`). |
 | `.no-bundled-skills` | A marker file whose **meaning is its location**. Written by `hermes_cli.profiles` (`profile create --no-skills`) and `hermes_cli.skills_hub.set_bundled_skills_opt_out` (`hermes skills opt-out`); read on every sync by `tools/skills_sync.py` and by `hermes_cli.profiles.profile_skips_bundled`. It is pinned rather than relocated because its readers resolve a bare `<home>/.no-bundled-skills` literal, and because the failure of moving it is not an orphaned receipt: it is a profile that silently regains the whole bundled skill set the operator opted out of. Its three lines of prose are also why it is a file and never a category. It is **not** a `DATA_ROOT_MARKERS`-style marker: those are declared-but-inert, and four call sites read this one. |
-| `.hermes-update-in-progress` | Read at the home root by four owners that are **not Python** and none of which reads this table: the Electron desktop (`apps/desktop/electron/update-marker.ts`, `remote-lifecycle.ts`, `managed-ssh-update.ts`), the Tauri updater (`apps/bootstrap-installer/src-tauri/src/paths.rs` plus twelve sites in `update.rs`), `scripts/desktop-update/posix.sh` and `scripts/desktop-update/windows.ps1`. Relocating it put the update guard in two files, and two updaters — one Python, one not — would each have held "the" lock at once. |
-| `.hermes-update-in-progress.mutex` | The desktop's sidecar mutex (the same `remote-lifecycle.ts` sites as the marker it guards). It travels with the marker and is pinned for the same reason. |
 | `gateway.sock` | **Its location is part of what it is.** `gateway/control_socket.resolve_server_socket_path` keeps the socket at the home root only while the whole path fits `_MAX_UNIX_PATH` (100 bytes, a margin under the `sun_path` cap); a deeper home gets the socket in the temp dir plus the pointer below. Inserting `state/` makes every path six bytes longer, which does not move that boundary — it pushes *more* homes over it. It is also a live bind address: the migration renames, and a renamed socket is an address every already-connected client is still holding. |
 | `gateway.sock.path` | The only durable record of where a fallback socket was bound, written by the server and read by every client, and written exactly when `gateway.sock` is **absent**. Move one without the other and the pointer names a socket nothing binds. |
 | `.gateway-planned-stop.json` | A **60-second handshake between two live processes**, only one of which is this commit. `hermes gateway stop` writes it and waits; the gateway it is stopping consumes it, and a home is routinely upgraded while its gateway keeps serving. If the running target cannot see the marker, a deliberate stop reads as an unexpected signal death and the target exits 1, so the supervisor revives the gateway the operator just stopped. The TTL bounds how long a *stale* marker hurts; it does nothing about a marker the target cannot see at all. |
@@ -156,10 +154,12 @@ These names must stay at their side's home root. They are not all pinned for the
 | `MIGRATED_TO_PROFILES_DEFAULT.md` | An artefact of the default-profile move, and that move is not on this branch, so nothing here creates or reads it. Pinned so the reader that move brings finds it at the root, and so a home already carrying it is recognised rather than reported as a regression. |
 | `active_profile` | The sticky profile pointer, read at the **root** by `_warn_profile_fallback_once` and `hermes_cli.profiles._get_active_profile_marker` — which is why it must not also carry a `state/` placement row: two spellings cannot both be true. |
 | `auth.json` | The machine-wide credential store (`hermes_cli.auth._global_auth_file_path`), held at the root by the pinned table rather than by the `shared` category, because the category's own rows are relocation rows and this name is the one its `auth.lock` is derived from. |
+| `.hermes-update-in-progress` | A **cross-language concurrency guard, and it lives at the DATA root because that is the root every owner already resolves.** Nine owners that are **not Python** read it as a bare literal off `$HERMES_HOME` and none of them reads this page: the Electron desktop (`apps/desktop/electron/update-marker.ts`, `remote-lifecycle.ts`, `managed-ssh-update.ts`, `windows-remote-lifecycle.ts` — reached through `resolveDesktopHermesHome`, which normalises a `profiles/<name>` spelling back **up** to the root holding it), the Tauri updater (`apps/bootstrap-installer/src-tauri/src/paths.rs`, whose `hermes_home()` returns `$HERMES_HOME` verbatim, plus twelve sites in `update.rs`), and the two desktop-update shims (`scripts/desktop-update/posix.sh`, `windows.ps1`), which read `$HERMES_HOME` and nothing else. The two Python sites resolve the data root too (`hermes_cli.update_lock.update_marker_path`), which is what makes this a contract rather than a coincidence: they used to resolve the *profile* home and were the only owners that did, so `hermes update` and the desktop updater each held "the" lock in a different file. Relocating it under `state/` puts the update guard in two files again, and no relocation applied from Python alone would be followed by nine unconsulted owners. |
+| `.hermes-update-in-progress.mutex` | The desktop's sidecar mutex (the same `remote-lifecycle.ts` and `windows-remote-lifecycle.ts` sites as the marker it guards), created at the same data root for the same reason. It travels with the marker and is pinned with it. |
 
 ### Install side
 
-This side pins nothing. Pinning is for a name whose reader this page's table cannot repoint in the same commit, and the install root's one candidate — the spawn ledger the Electron desktop reads raw — has its reader in TypeScript that no Python table consulted. It is declared in place instead, which is enough to stop this page inventing a destination for it.
+This side pins nothing. Pinning is for a name whose reader this page's table cannot repoint in the same commit, and the install root's candidates are the three application-shaped names the INSTALLER places there — `hermes-setup.exe`, `electron-main.mjs` and `bootstrap-cache` — whose readers are a TypeScript process resolver, a Rust one and a Python one, none of which this page consulted. They are declared in place instead, which is enough to stop this page inventing a destination for them.
 
 ## Relocated entries
 
@@ -214,15 +214,15 @@ Entries that once sat at a home root and now live inside a category. Rows are or
 | `google_chat_user_tokens` | `platforms/google_chat/user_tokens` | Per-platform adapter state: pairing stores, sessions, tokens, sidecars. |
 | `bot_relay` | `platforms/relay` | Per-platform adapter state: pairing stores, sessions, tokens, sidecars. |
 | `slack_tokens.json` | `platforms/slack/tokens.json` | Per-platform adapter state: pairing stores, sessions, tokens, sidecars. |
-| `.backup.lock` | `runtime/backup.lock` | Ephemeral process state: active sessions, sandboxes, spawn trees, install locks. |
-| `bot-desktop` | `runtime/bot-desktop` | Ephemeral process state: active sessions, sandboxes, spawn trees, install locks. |
-| `gateway.lock` | `runtime/gateway.lock` | Ephemeral process state: active sessions, sandboxes, spawn trees, install locks. |
-| `gateway.pid` | `runtime/gateway.pid` | Ephemeral process state: active sessions, sandboxes, spawn trees, install locks. |
-| `.mcp-discovery.lock` | `runtime/mcp-discovery.lock` | Ephemeral process state: active sessions, sandboxes, spawn trees, install locks. |
-| `sandboxes` | `runtime/sandboxes` | Ephemeral process state: active sessions, sandboxes, spawn trees, install locks. |
-| `spawn-trees` | `runtime/spawn-trees` | Ephemeral process state: active sessions, sandboxes, spawn trees, install locks. |
-| `.sync.lock` | `runtime/sync.lock` | Ephemeral process state: active sessions, sandboxes, spawn trees, install locks. |
-| `terminal-sessions` | `runtime/terminal-sessions` | Ephemeral process state: active sessions, sandboxes, spawn trees, install locks. |
+| `.backup.lock` | `runtime/backup.lock` | Ephemeral process state: active sessions, sandboxes, spawn trees, the spawn ledger, install locks. |
+| `bot-desktop` | `runtime/bot-desktop` | Ephemeral process state: active sessions, sandboxes, spawn trees, the spawn ledger, install locks. |
+| `gateway.lock` | `runtime/gateway.lock` | Ephemeral process state: active sessions, sandboxes, spawn trees, the spawn ledger, install locks. |
+| `gateway.pid` | `runtime/gateway.pid` | Ephemeral process state: active sessions, sandboxes, spawn trees, the spawn ledger, install locks. |
+| `.mcp-discovery.lock` | `runtime/mcp-discovery.lock` | Ephemeral process state: active sessions, sandboxes, spawn trees, the spawn ledger, install locks. |
+| `sandboxes` | `runtime/sandboxes` | Ephemeral process state: active sessions, sandboxes, spawn trees, the spawn ledger, install locks. |
+| `spawn-trees` | `runtime/spawn-trees` | Ephemeral process state: active sessions, sandboxes, spawn trees, the spawn ledger, install locks. |
+| `.sync.lock` | `runtime/sync.lock` | Ephemeral process state: active sessions, sandboxes, spawn trees, the spawn ledger, install locks. |
+| `terminal-sessions` | `runtime/terminal-sessions` | Ephemeral process state: active sessions, sandboxes, spawn trees, the spawn ledger, install locks. |
 | `.env` | `state/.env` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. |
 | `.gateway-launchd-unsupported` | `state/.gateway-launchd-unsupported` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. |
 | `auth.json` | `state/auth.json` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. |
@@ -257,16 +257,16 @@ Entries that once sat at a home root and now live inside a category. Rows are or
 | `kanban.db` | `kanban/kanban.db` | Kanban boards, workspaces and the kanban database. |
 | `bot_relay` | `platforms/relay` | Cross-profile platform state and relay queues. |
 | `shared-state.db` | `shared/shared-state.db` | Cross-profile state the user manages: the shared credential stores and the shared state database. |
-| `.backup.lock` | `state/.backup.lock` | Cross-profile runtime state: the backup slot, spawn ledger, install id and the TUI's boot hint. |
-| `install_id` | `state/install_id` | Cross-profile runtime state: the backup slot, spawn ledger, install id and the TUI's boot hint. |
-| `spawn-ledger.json` | `state/spawn-ledger.json` | Cross-profile runtime state: the backup slot, spawn ledger, install id and the TUI's boot hint. |
-| `tui-theme-boot.json` | `state/tui-theme-boot.json` | Cross-profile runtime state: the backup slot, spawn ledger, install id and the TUI's boot hint. |
+| `.backup.lock` | `state/.backup.lock` | Cross-profile runtime state: the backup slot, install id and the TUI's boot hint. |
+| `install_id` | `state/install_id` | Cross-profile runtime state: the backup slot, install id and the TUI's boot hint. |
+| `spawn-ledger.json` | `state/spawn-ledger.json` | Cross-profile runtime state: the backup slot, install id and the TUI's boot hint. |
+| `tui-theme-boot.json` | `state/tui-theme-boot.json` | Cross-profile runtime state: the backup slot, install id and the TUI's boot hint. |
 
 ### Install side
 
 Nothing here relocates: this root is machine-owned and every name in it lives where the installer put it. See the install-root note above for why.
 
-11 further root entries map a name to itself and are left out of the table: 7 of them are this side's categories, which the category table above is where they live (every one of them created by the installer, so this side has no skeleton and no lazy table), and the other 4 are plain files that correctly live at the root (`electron-main.mjs`, `hermes-setup.exe`, `install_id`, `spawn-ledger.json`).
+11 further root entries map a name to itself and are left out of the table: 7 of them are this side's categories, which the category table above is where they live (every one of them created by the installer, so this side has no skeleton and no lazy table), and the other 4 are plain files that correctly live at the root (`bootstrap-cache`, `electron-main.mjs`, `hermes-setup.exe`, `install_id`).
 
 ## Derived names
 

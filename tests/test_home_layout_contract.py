@@ -74,9 +74,9 @@ def test_every_entry_target_is_a_declared_category_of_its_own_side():
     A ``name -> name`` row is exempt, and that exemption is a finding rather than a loophole:
     on the two home roots every identity row happens to be a declared category, which hid the
     fact that the rule does not apply to one. The install side has plain root FILES among its
-    identity rows (``install_id``, ``spawn-ledger.json``, the installer, the Electron main
-    process), and a row that maps a name to itself declares no destination at all -- it says
-    "this name is correct where it is", so there is no category for it to name wrongly.
+    identity rows (``install_id``, the installer, the Electron main process, the installer's
+    script cache), and a row that maps a name to itself declares no destination at all -- it
+    says "this name is correct where it is", so there is no category for it to name wrongly.
     """
     for side in _SIDES:
         declared = set(layout.category_names(side))

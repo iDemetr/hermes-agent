@@ -153,6 +153,9 @@ def test_cli_entrypoint_registers_and_warns_once_for_live_shared_home(homes, tmp
 @pytest.mark.parametrize("corrupt", [b"{broken", b"\xff"])
 def test_cli_startup_quarantines_corrupt_ledger(homes, tmp_path, corrupt):
     ledger = process_identity._ledger_path()
+    # The writer creates this directory itself (``mkdir_under_hermes_home`` in ``_append_entry``);
+    # seeding a corrupt file ahead of the first write means creating it here.
+    ledger.parent.mkdir(parents=True, exist_ok=True)
     ledger.write_bytes(corrupt)
     install = tmp_path / "cli-install"
     with running_cli(homes, install) as (child, _):

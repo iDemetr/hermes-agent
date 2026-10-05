@@ -3764,8 +3764,13 @@ let quitConfirmedWithActiveWork = false
 // running. macOS/Linux stage the same binary but deliberately do not use it;
 // see resolveStagedUpdaterBinary for the policy and for #74836. Returns null
 // whenever no hand-off applies; callers degrade gracefully.
+//
+// INSTALL_ROOT, not HERMES_HOME: the staged installer is machine payload the
+// layout contract declares on the install side, and HERMES_HOME is the data
+// root (or a profile), so joining 'hermes-setup.exe' onto it looks in a
+// directory the installer never writes to on a split install.
 function resolveUpdaterBinary() {
-  return resolveStagedUpdaterBinary(HERMES_HOME, { fileExists, isWindows: IS_WINDOWS })
+  return resolveStagedUpdaterBinary(INSTALL_ROOT, { fileExists, isWindows: IS_WINDOWS })
 }
 
 function repairMacUpdaterHelper(updater) {
@@ -5224,6 +5229,7 @@ async function ensureRuntime(
       activeRoot: backend.activeRoot,
       sourceRepoRoot: SOURCE_REPO_ROOT,
       hermesHome: HERMES_HOME,
+      installRoot: INSTALL_ROOT,
       logRoot: path.join(HERMES_HOME, 'logs'),
       abortSignal: bootstrapAbortController.signal,
       onEvent: ev => {

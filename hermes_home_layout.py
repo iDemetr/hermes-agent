@@ -84,7 +84,7 @@ PROFILE_CATEGORIES: tuple[Category, ...] = (
         "memory_store.db and response_store.db are this profile's only copies.",
         False,
     ),
-    Category("runtime", "Ephemeral process state: active sessions, sandboxes, spawn trees, install locks.", True),
+    Category("runtime", "Ephemeral process state: active sessions, sandboxes, spawn trees, the spawn ledger, install locks.", True),
     Category("logs", "Append-only diagnostics: agent.log, errors.log, gateway.log, curator/.", True),
     Category("backups", "Operator-recoverable copies, kept so a previous state can be restored: pre-update full archives, pre-update quick snapshots, config backups and the pre-update db .bak files.", False),
     Category("platforms", "Per-platform adapter state: pairing stores, sessions, tokens, sidecars.", False),
@@ -247,7 +247,7 @@ DATA_ROOT_CATEGORIES: tuple[Category, ...] = (    Category("profiles", "Every pr
         False,
     ),
     Category("cache", "Regenerable cross-profile data. Safe to delete.", True),
-    Category("state", "Cross-profile runtime state: the backup slot, spawn ledger, install id and the TUI's boot hint.", True),
+    Category("state", "Cross-profile runtime state: the backup slot, install id and the TUI's boot hint.", True),
     Category("runtimes", "Downloaded local runtimes (llama.cpp and friends).", True),
     Category("models", "Downloaded model weights.", True),
 )
@@ -285,7 +285,17 @@ INSTALL_CATEGORIES: tuple[Category, ...] = (
     # Below this line everything is re-fetched or rebuilt, so the flag can be cheap.
     Category("tools", "Managed language runtimes (Python, Node) downloaded per install.", True),
     Category("installs", "Staged install payloads, one per resolved commit.", True),
-    Category("cache", "Install-side cache: partial downloads, uv cache, build stamps.", True),
+    # ``scratch`` is named here rather than as a placement row on purpose, and the naming is
+    # the whole declaration: it is the directory ``TMPDIR``/``TMP``/``TEMP`` point at for
+    # EVERY process and child this install runs (``hermes_constants.get_scratch_dir``, exported
+    # at import by ``hermes_bootstrap`` and re-run after ``-p`` re-homes the process), so it is
+    # machine scratch space and cannot be a profile's. A placement row would have to be a
+    # RELOCATION into this category — the install side declares no relocation anywhere, on the
+    # argument recorded above :data:`INSTALL_ROOT_ENTRIES` — and this category's purpose string
+    # is where the profile side names ``scratch`` too. It is a directory under a declared
+    # category, which the validator never inspects (it reads the home ROOT and nothing below it),
+    # so a row would buy no coverage and cost that claim.
+    Category("cache", "Install-side cache: partial downloads, uv cache, build stamps, and cache/scratch — the TMPDIR target every process and child inherits.", True),
     # The machine's diagnostics, deliberately NOT per-profile: these name the machine and the
     # install, and a log that belongs to no single profile has no profile home to live in.
     Category("logs", "Machine diagnostics that belong to no single profile: desktop.log.", True),
@@ -487,6 +497,12 @@ PROFILE_ROOT_ENTRIES: dict[str, str] = {
     "gateway.heartbeat": "state/gateway.heartbeat",
     "gateway.lifecycle.json": "state/gateway.lifecycle.json",
     "gateway.start-attestation.json": "state/gateway.start-attestation.json",
+    # NOT here: ``spawn-ledger.json``. It is a DATA-root artifact, declared below at
+    # ``state/spawn-ledger.json``, because the two readers of it -- Desktop's attach-first
+    # discovery and the updater's orphan-proof -- both resolve ONE file off the data root and
+    # the Electron resolver normalises a ``profiles/<name>`` home back UP to the root holding it
+    # (``apps/desktop/electron/data-paths.mjs``). Per-profile copies would need a reader that
+    # enumerates them, and neither reader has one. See the ``DATA_ROOT_ENTRIES`` row.
     "gateway.pid": "runtime/gateway.pid",
     "gateway.lock": "runtime/gateway.lock",
     # NOT here: ``auth.lock``. It is ``auth_path.with_suffix(".lock")`` from
@@ -563,9 +579,10 @@ PROFILE_ROOT_ENTRIES: dict[str, str] = {
     "feishu_seen_message_ids.json": "platforms/feishu/seen_message_ids.json",
     "honcho.json": "state/memory/honcho.json",
     "mem0.json": "state/memory/mem0.json",
-    # NOT here: ``.hermes-update-in-progress`` (and its ``.mutex`` sidecar). It is pinned
-    # in ``PROFILE_IDENTITY_FILES`` below, because FOUR non-Python owners read it at the home
-    # root and this table has no authority over where they look.
+    # NOT here, and not on this side at all any more: ``.hermes-update-in-progress`` (and its
+    # ``.mutex`` sidecar) are declared on the DATA side, pinned at the data root. They were
+    # pinned HERE for a reason that has since turned out to be the wrong half of the truth —
+    # see ``DATA_ROOT_IDENTITY_FILES`` for why the data root is where every owner already looks.
     ".update_check": "state/update_check",
     ".hermes_history": "state/history",
     "moa-traces": "cache/moa-traces",
@@ -694,6 +711,32 @@ DATA_ROOT_ENTRIES: dict[str, str] = {
     # the same name in two tables answering for two different roots — the contradiction
     # ``DATA_ROOT_IDENTITY_FILES`` already documents at ``active_profile``.
     "shared-state.db": "shared/shared-state.db",
+    # The spawn ledger, and it is HERE because its readers are here. Two of them exist and
+    # neither can enumerate profiles: Desktop's attach-first discovery reads the ledger RAW,
+    # off its own resolved home, in ``apps/desktop/electron/host-backend-attach.ts``
+    # (``spawnLedgerPath``, called from ``main.ts``) with the filename exported by
+    # ``backend-discovery.ts`` -- and that resolver normalises a profile home UP to the root
+    # holding it, so it already looks in the DATA root; and the updater's orphan-proof rung
+    # (``hermes_cli.update_cmd`` -> ``process_identity.ledger_entries`` ->
+    # ``_ledger_reapable_backend_pids``) proves a survivor from ``(pid, create_time)`` and needs
+    # every install-wide backend in one answer. A per-profile copy would need a reader that
+    # enumerates ``profiles/``, and neither reader has one; that is the whole argument, and it
+    # is a statement about readers rather than about which root feels tidier.
+    #
+    # Each entry names the profile that SPAWNED the process (``LedgerEntry.profile`` /
+    # ``hermes_home``), so one file holding many profiles' rows loses nothing a per-profile file
+    # would have kept -- ``ledger_entries`` filters on ``install`` and callers filter on profile.
+    #
+    # ``state/`` and not the data-root bare spelling: it is declared, so the validator reports a
+    # copy still at the root as ``misplaced`` and the data-root category pass moves it, rather
+    # than the file being invisible to the contract at the one position the contract can speak
+    # about. It is deliberately NOT pinned at the root the way ``.hermes-update-in-progress``
+    # is, and the difference is the reader set: the update marker has nine owners in Rust,
+    # TypeScript, PowerShell and bash that this table cannot repoint, while every reader of the
+    # ledger resolves the DATA root already -- so a row here is a declaration, not a split.
+    # ``hermes_cli.process_identity._ledger_path`` resolves it by explicit join rather than
+    # through ``get_data_root_path``, so no reader adopts the root-while-populated legacy
+    # spelling; the row is the migration and validation surface, not a second writer.
     "spawn-ledger.json": "state/spawn-ledger.json",
     "bot_relay": "platforms/relay",
     "install_id": "state/install_id",
@@ -751,27 +794,31 @@ DATA_ROOT_ENTRIES: dict[str, str] = {
 # rows give at ``active_profile``: a name that no table accounts for is one the validator
 # reports as an ``undeclared`` regression. Before this side existed, pointing the validator at
 # the install root produced exactly that -- it read the root through the PROFILE and DATA
-# tables, so ``install_id`` and ``spawn-ledger.json`` were told they belonged at
-# ``state/install_id`` and ``state/spawn-ledger.json``. That verdict was not wrong about the
-# DATA root, which really does place both under ``state/``; it was wrong about this one, where
-# both are the correct answer. Two roots, one name, two spellings, and a validator with no way
-# to tell which root it had been handed.
+# tables, so ``install_id`` was told it belonged at ``state/install_id``. That verdict was not
+# wrong about the DATA root, which really does place it under ``state/``; it was wrong about
+# this one, where the root spelling is the correct answer. Two roots, one name, two spellings,
+# and a validator with no way to tell which root it had been handed.
 #
 # They are NOT :data:`_IDENTITY_FILES` members, which is a decision rather than an oversight.
 # Pinning is for a name this commit cannot repoint, and here every owner is in this tree:
 # ``hermes_cli.install_identity`` resolves ``install_id`` through ``get_install_root_dir()``,
-# and the desktop reads ``spawn-ledger.json`` raw (``apps/desktop/electron/
-# backend-discovery.ts``) -- which is the SAME reason ``layout_migration.INSTALL_ROOT_OWNED_
-# ENTRIES`` already declines to relocate them from the data side. So they are declared in place
-# and the placement is recorded, which is enough to keep the validator honest without claiming
-# a reader nobody consulted.
+# and the three application-shaped names below are placed by the INSTALLER rather than by code
+# in this tree at all -- which is the SAME reason ``layout_migration.INSTALL_ROOT_OWNED_ENTRIES``
+# declines to relocate ``install_id`` from the data side. So they are declared in place and the
+# placement is recorded, which is enough to keep the validator honest without claiming a reader
+# nobody consulted.
+#
+# ``spawn-ledger.json`` was one of these rows and is NOT any more. It is DATA-root state, declared
+# at ``state/spawn-ledger.json``: every reader of it (``hermes_cli.process_identity._ledger_path``,
+# the updater's orphan-proof rung, and the Electron attach ladder, whose resolver normalises a
+# profile home UP to this root) already resolves the data root, so a row on this side would claim
+# a placement no reader has and pin a name to a root the file is not on. A copy at the install
+# root is therefore an ``undeclared`` name -- the honest verdict for a file nothing writes there.
 INSTALL_ROOT_ENTRIES: dict[str, str] = {
     # The opaque per-physical-install identity, minted once and read by every profile in the
     # install (``hermes_cli.install_identity``). Its lock is the ADJACENT row in
     # ``_DERIVED_ENTRIES[INSTALL]``.
     "install_id": "install_id",
-    # The spawn ledger the desktop reads raw to decide which backend process it launched.
-    "spawn-ledger.json": "spawn-ledger.json",
     # The installer that produced this tree. Not runtime state and not a receipt: it is the
     # thing that REBUILDS the root, so it belongs beside the tree it owns rather than in a
     # category of it.
@@ -780,6 +827,21 @@ INSTALL_ROOT_ENTRIES: dict[str, str] = {
     # into Program Files. Same reasoning as the installer above: it is part of the application
     # the installer laid down, not something the install root has accumulated.
     "electron-main.mjs": "electron-main.mjs",
+    # The installer's cache of downloaded install scripts (``install-<ref>.ps1`` /
+    # ``install-<ref>.sh``), refreshed from the fresh checkout by
+    # ``hermes_cli.update_cmd_windows._refresh_bootstrap_cache_scripts``. It is machine payload
+    # for the same reason the installer binary above is: it exists so THIS installation can
+    # re-run itself, and its whole population is keyed to the checkout it was fetched for.
+    #
+    # It sits at the install ROOT rather than under ``cache/`` because that is where the two
+    # non-Python owners already put it and where a re-run of the installer expects to find it:
+    # ``apps/bootstrap-installer/src-tauri/src/paths.rs`` (``bootstrap_cache_dir``) and
+    # ``apps/desktop/electron/bootstrap-runner.ts`` (``bootstrapCacheDir``) both join the bare
+    # name onto their install root. They currently join it onto ``$HERMES_HOME``, which on a
+    # split install is the DATA root, so the Python refresher and the two owners that produce
+    # the cache have been reading and writing two different directories; all three must resolve
+    # ``<install root>/bootstrap-cache``.
+    "bootstrap-cache": "bootstrap-cache",
     # The ``name -> name`` CATEGORY rows, for the reason the profile and data sides carry
     # theirs: a declared category is exempt from the misplaced bucket by its own name, so
     # listing them means every reader of this side's tables sees all seven without assembling
@@ -876,30 +938,21 @@ PROFILE_IDENTITY_FILES: tuple[str, ...] = (
     # So do not re-add them on the strength of the name or of the folder they once sat in. If
     # one of them is ever wanted back, the argument to make is about the reader that would
     # follow it, and ``_PROFILE_IDENTITY_MARKERS`` is the list to put it on.
-    # ``.hermes-update-in-progress`` is the update concurrency guard, and it is a
-    # CROSS-LANGUAGE constant: these four owners read it at the home root and none of them
-    # reads this table --
-    #   * the Electron desktop: ``apps/desktop/electron/update-marker.ts``,
-    #     ``remote-lifecycle.ts`` (which also uses the ``.mutex`` sidecar), and
-    #     ``managed-ssh-update.ts``;
-    #   * the Tauri updater: ``apps/bootstrap-installer/src-tauri/src/paths.rs``
-    #     (``update_in_progress_marker``) plus twelve sites in ``update.rs``;
-    #   * ``scripts/desktop-update/posix.sh``;
-    #   * ``scripts/desktop-update/windows.ps1``.
-    # ``hermes_cli.update_lock.update_marker_path`` resolves against the PROCESS home for
-    # exactly this reason and ``hermes_cli/update_lock.py`` documents the marker as a
-    # designed cross-language contract. Placing it under ``state/`` from Python alone put
-    # the guard in two files, and two updaters -- one Python, one not -- would each have
-    # held "the" lock at the same time, which is the one thing this marker exists to stop.
-    # So: do not re-propose the move. Adding a relocation row here cannot fix it; there
-    # is no relocation that four unconsulted owners would follow.
     #
-    # ``.hermes-update-in-progress.mutex`` is the desktop's sidecar mutex (same
-    # ``remote-lifecycle.ts`` sites). It was declared nowhere at all, so a home carrying one
-    # -- every home a desktop update has ever touched -- was reported as an ``undeclared``
-    # regression by the validator. It travels with the marker it guards and is pinned for
-    # the same reason.
-    ".hermes-update-in-progress", ".hermes-update-in-progress.mutex",
+    # NOT here any more: ``.hermes-update-in-progress`` and its ``.mutex`` sidecar. They were
+    # pinned on THIS side, and the reason they were pinned is the reason they moved: the
+    # argument was that four non-Python owners read them at the home root, and this table
+    # cannot repoint those four. True, and it was also true that every one of those four
+    # resolves the root they read to be the DATA root -- ``$HERMES_HOME`` verbatim in the Tauri
+    # updater and in both shims, and ``resolveDesktopHermesHome`` in the Electron desktop,
+    # which normalises a profile home UP to the root holding it. Pinning them to the PROFILE
+    # root therefore did not protect the cross-language contract; it broke it, because the two
+    # Python sites were the only owners reading a PROFILE root while the other nine read the
+    # data root, so ``hermes update`` and the desktop updater each held "the" lock in a
+    # different file. They are declared at the data root now, in ``DATA_ROOT_IDENTITY_FILES``,
+    # and the reason they are still PINNED there rather than relocated is the original one:
+    # nine owners outside Python resolve them as a bare literal off that root and none of them
+    # reads this table.
 
     # The gateway's POSIX control socket, and the pointer that records where a fallback copy
     # of it was bound. Both were undeclared, so a POSIX home carrying either was reported as
@@ -939,9 +992,9 @@ PROFILE_IDENTITY_FILES: tuple[str, ...] = (
     # target's pid plus its process start time (a PID-reuse guard, because the window is long
     # enough to recycle one).
     #
-    # Declared ROOT-PINNED, like ``.hermes-update-in-progress`` above, and not relocated, for
-    # the reason that marker is pinned scaled down: the writer and the reader are two different
-    # live processes and only one of them is this commit. ``hermes gateway stop`` writes
+    # Declared ROOT-PINNED, for the same reason as the planned-stop handshake above: the writer
+    # and the reader are two different live processes and only one of them is this commit.
+    # ``hermes gateway stop`` writes
     # ``.gateway-planned-stop.json`` and then WAITS for the target to exit; the target is a
     # gateway process whose own code resolves the marker path independently. There is no
     # version of "repoint both readers in the same commit" -- the reader is a binary that may
@@ -965,11 +1018,12 @@ PROFILE_IDENTITY_FILES: tuple[str, ...] = (
     ".gateway-planned-stop.json", ".gateway-takeover.json",
 )
 
-# The data root's pinned names. All three earn the place by reason 1 above
-# (identity detection reads them to decide a root is a Hermes root and which profile is
-# sticky-active); none has reached reasons 3 or 4, and the profile side is where those are
-# argued. A data root is far more often the operator's own version-control repository, so a
-# fourth reason here would need a much stronger argument than on a profile home.
+# The data root's pinned names. The first three earn the place by reason 1 above (identity
+# detection reads them to decide a root is a Hermes root and which profile is sticky-active);
+# the update marker and its mutex earn it by reason 2 (an owner outside Python reads them at
+# the root). None has reached reasons 3 or 4, and the profile side is where those are argued. A
+# data root is far more often the operator's own version-control repository, so a fourth reason
+# here would need a much stronger argument than on a profile home.
 DATA_ROOT_IDENTITY_FILES: tuple[str, ...] = (
     # ``MIGRATED_TO_PROFILES_DEFAULT.md`` is the pointer the default-profile move
     # writes at a root, and that move is not on this branch: nothing here creates or
@@ -988,6 +1042,37 @@ DATA_ROOT_IDENTITY_FILES: tuple[str, ...] = (
     # as an ``undeclared`` regression — and, worse, left the ADJACENT ``auth.lock`` row below
     # with a base no table claimed.
     "auth.json",
+    # The update concurrency guard and the desktop's sidecar mutex, PINNED AT THE DATA ROOT --
+    # which is the correction, not a fresh decision. They sat in ``PROFILE_IDENTITY_FILES``
+    # because nine owners outside Python read them at a home root, and that argument was never
+    # about the profile: every one of those owners resolves the root it reads to be the DATA
+    # root, so pinning them to a profile root did not protect the cross-language contract, it
+    # broke it. On this machine, with ``HERMES_HOME=C:\\Users\\iDemetr\\.hermes\\current``, all
+    # nine resolve ``C:\\Users\\iDemetr\\.hermes\\current``:
+    #
+    #   * the Tauri updater -- ``paths.rs::hermes_home`` returns ``$HERMES_HOME`` VERBATIM (no
+    #     profiles redirect), so ``paths.rs::update_in_progress_marker`` and its twelve call
+    #     sites in ``update.rs`` land on the data root;
+    #   * both desktop-update shims -- ``scripts/desktop-update/posix.sh:79`` and
+    #     ``windows.ps1:131`` both read ``$HERMES_HOME`` / ``$env:HERMES_HOME`` and nothing
+    #     else;
+    #   * the Electron desktop -- ``resolveDesktopHermesHome``
+    #     (``apps/desktop/electron/data-paths.mjs``) normalises a ``profiles/<name>`` spelling
+    #     back UP to the root holding it, so ``HERMES_HOME`` for ``update-marker.ts``,
+    #     ``main.ts``, ``remote-lifecycle.ts``, ``managed-ssh-update.ts`` and
+    #     ``windows-remote-lifecycle.ts`` is the data root;
+    #   * the two Python sites -- ``update_lock.update_marker_path`` and
+    #     ``update_stage._process_home`` -- resolve ``get_default_hermes_root()`` here, which is
+    #     what closed the gap. They used to resolve ``get_process_hermes_home()`` and were the
+    #     ONLY owners reading a profile root, so ``hermes update`` and the desktop updater each
+    #     held "the" lock in a different file: precisely the outcome the marker exists to
+    #     prevent.
+    #
+    # Still PINNED, not relocated under ``state/``, for the reason the argument above gives:
+    # a relocation row cannot repoint nine owners in Rust, TypeScript, PowerShell and bash, and
+    # a second file holding "the" update lock is the failure this name is pinned to prevent.
+    # Do not re-propose the move from Python alone.
+    ".hermes-update-in-progress", ".hermes-update-in-progress.mutex",
 )
 
 _IDENTITY_FILES: dict[str, tuple[str, ...]] = {
@@ -996,14 +1081,14 @@ _IDENTITY_FILES: dict[str, tuple[str, ...]] = {
     # The install root pins nothing, and that is a claim rather than an empty table. Every
     # reason that earns a place in :data:`PROFILE_IDENTITY_FILES` is about a reader this commit
     # cannot repoint in the same breath as the row: an identity detector, an owner outside
-    # Python, a live handshake, or a path that is part of what it is. The install root has one
-    # candidate of the second kind -- ``spawn-ledger.json``, read raw by the Electron desktop's
-    # ``backend-discovery.ts`` -- and it is declined here for the same reason
-    # ``layout_migration.INSTALL_ROOT_OWNED_ENTRIES`` declines to relocate it: pinning would
-    # assert a decision about a TypeScript reader that no Python table has consulted, and a
-    # pinned name is a promise about a reader. Declared in place in
-    # :data:`INSTALL_ROOT_ENTRIES` instead, which is enough to stop the validator inventing a
-    # ``state/`` destination nobody asked for.
+    # Python, a live handshake, or a path that is part of what it is. The install root's
+    # candidates of the second kind are the three application-shaped names the INSTALLER places
+    # there -- ``hermes-setup.exe``, ``electron-main.mjs`` and ``bootstrap-cache`` -- and they
+    # are declined for the reason the spawn ledger used to be: pinning would assert a decision
+    # about readers no Python table has consulted (the desktop's ``updater-process.ts``, the Rust
+    # ``paths.rs``, the Python bootstrap-cache refresher), and a pinned name is a promise about
+    # a reader. Declared in place in :data:`INSTALL_ROOT_ENTRIES` instead, which is enough to
+    # stop the validator inventing a ``cache/`` destination nobody asked for.
     INSTALL: (),
 }
 

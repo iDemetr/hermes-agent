@@ -316,7 +316,7 @@ def get_default_hermes_root(*, home: str | Path | None = None) -> Path:
     return result
 
 
-def get_install_root_dir() -> Path:
+def get_install_root_dir(*, home: str | Path | None = None) -> Path:
     """INSTALL root: the tree holding this installation and its machine-wide payload.
 
     Launchers, the PM tool store and per-install dependency state belong to the
@@ -331,11 +331,18 @@ def get_install_root_dir() -> Path:
     desktop's runtime resolver and ``scripts/install.sh`` read); the checkout
     lives at ``<install root>/hermes-agent``. An unset variable keeps the
     classic single-tree layout, so installs that never split are unchanged.
+
+    *home* is the same escape hatch :func:`get_default_hermes_root` takes, and it exists
+    for the one caller that must resolve against an env MAPPING rather than ``os.environ``:
+    :func:`apply_scratch_tmp_env` builds a child's temp vars from the mapping it is handed,
+    and deriving the install root from that mapping is what keeps ``TMPDIR`` pointing at the
+    same tree the child would have got. It feeds only the no-``HERMES_INSTALL_DIR`` fallback —
+    an explicit install location is the machine's, whichever home is being resolved.
     """
     global _install_root_memo
     raw = os.environ.get("HERMES_INSTALL_DIR", "").strip()
     expanded = str(_expand_hermes_home(raw)) if raw else ""
-    data_root = get_default_hermes_root()
+    data_root = get_default_hermes_root(home=home)
     memo_key = (raw, expanded, str(data_root))
     memo = _install_root_memo
     if memo is not None and memo[:3] == memo_key:
@@ -1186,17 +1193,30 @@ def apply_secure_dir_policy(path, *, home: str | Path | None = None) -> None:
 
 
 def get_scratch_dir(home: str | Path | None = None, *, prune: bool = True) -> Path:
-    """``<home>/cache/scratch`` (created, owner-only); *home* defaults to the active Hermes home.
+    """``<install root>/cache/scratch`` (created, owner-only); *home* overrides the base tree.
 
-    Every Hermes process and child gets ``TMPDIR``/``TMP``/``TEMP`` pointed here at boot (see
-    :func:`export_scratch_tmp_env`), so ``tempfile`` defaults land here without call sites
-    knowing. Entries idle for ``SCRATCH_MAX_IDLE_HOURS`` are pruned at most once per process
+    The default base is :func:`get_install_root_dir`, not the profile home, and that is a
+    relocation rather than a preference. ``TMPDIR``/``TMP``/``TEMP`` are exported
+    process-wide at boot (:func:`export_scratch_tmp_env`), so a per-profile scratch dir meant
+    every profile of one install re-derived a different temp root for the same machine: five
+    temp trees to prune, and a child that inherited whichever profile's value its parent
+    happened to hold. One tree per install is what the export actually means, and every
+    PRODUCTION caller now gets it — ``prompt_builder`` and ``prune_scratch_dir`` pass nothing,
+    and ``apply_scratch_tmp_env`` passes the install root it resolved from the env mapping it
+    was handed.
+
+    *home* keeps its original meaning, the tree to resolve under, so the callers that name one
+    still get a scratch dir inside it (and a permission policy from that same tree). It is what
+    ``apply_scratch_tmp_env`` uses to hand the mapping-derived install root down; it is NOT a
+    way to move the machine's scratch dir back under a profile.
+
+    Entries idle for ``SCRATCH_MAX_IDLE_HOURS`` are pruned at most once per process
     and once per hour across processes (stamp file), so a fan-out of children stays cheap.
 
     Permissions follow :func:`apply_secure_dir_policy`, so an explicit ``HERMES_HOME_MODE`` or
     a managed/shared home is honored instead of a blanket ``0700`` (#117347).
     """
-    base = Path(home) if home is not None else get_hermes_home()
+    base = Path(home) if home is not None else get_install_root_dir()
     scratch = base / "cache" / "scratch"
     try:
         scratch.mkdir(parents=True, exist_ok=True)
@@ -1253,13 +1273,17 @@ def scratch_dir_usage_bytes(scratch: Path | None = None) -> int:
 
 
 def apply_scratch_tmp_env(env: MutableMapping[str, str]) -> bool:
-    """Point ``TMPDIR``/``TMP``/``TEMP`` in *env* at the scratch dir of ``env["HERMES_HOME"]``.
+    """Point ``TMPDIR``/``TMP``/``TEMP`` in *env* at this install's scratch dir.
 
     A temp var the user (or the OS: macOS ``/var/folders``, Windows ``%TEMP%``) set is
     respected and nothing changes. A value Hermes itself exported earlier — recognisable
-    because it equals ``HERMES_SCRATCH_DIR`` — is re-derived, so a child running under another
-    profile's home gets that home's scratch dir rather than its parent's. Returns True when
-    the vars were (re)written.
+    because it equals ``HERMES_SCRATCH_DIR`` — is re-derived, so a child whose env names a
+    different home still gets the scratch dir of the install that home belongs to rather
+    than its parent's. Returns True when the vars were (re)written.
+
+    The install root is resolved from *env* rather than from ``os.environ``, because this runs
+    on a mapping that is about to become a child's environment: reading the parent's would
+    hand the child a temp root belonging to a tree it is not running from.
     """
     ours = env.get(SCRATCH_DIR_MARKER_ENV, "")
     for key in SCRATCH_TMP_ENV_VARS:
@@ -1268,10 +1292,11 @@ def apply_scratch_tmp_env(env: MutableMapping[str, str]) -> bool:
             return False
     home = env.get("HERMES_HOME", "").strip()
     try:
-        scratch = str(get_scratch_dir(_expand_hermes_home(home) if home else get_process_hermes_home()))
+        install_root = get_install_root_dir(home=_expand_hermes_home(home) if home else None)
+        scratch = str(get_scratch_dir(install_root))
     except (RuntimeError, OSError):
-        # No HERMES_HOME and no resolvable user home (a child env built from nothing on
-        # Windows): there is no scratch dir to point at; the child keeps the OS default.
+        # No resolvable user home (a child env built from nothing on Windows): there is no
+        # scratch dir to point at; the child keeps the OS default.
         return False
     for key in SCRATCH_TMP_ENV_VARS:
         env[key] = scratch

@@ -112,7 +112,6 @@ MACHINE_PAYLOAD: tuple[PayloadEntry, ...] = (
     PayloadEntry("cache/partials"),
     PayloadEntry("cache/uv"),
     PayloadEntry("install_id", merge="date"),
-    PayloadEntry("spawn-ledger.json", merge="date"),
     # The two BUILD RECEIPTS. They are here rather than in ``DATA_ROOT_ENTRIES`` because they are
     # statements about the INSTALLATION: a receipt records what a build produced, the next build
     # overwrites it, and what it produced is ``apps/desktop/`` and the web bundle inside the
@@ -123,7 +122,7 @@ MACHINE_PAYLOAD: tuple[PayloadEntry, ...] = (
     # ``cache/<name>`` is the same shape as ``cache/partials`` above: the file moves from a data-root
     # source onto the install root, landing beside the install's other caches. ``merge="date"``
     # because a receipt is a loose file and the newer one is the build that actually happened —
-    # the same rule ``install_id`` and ``spawn-ledger.json`` below get.
+    # the same rule ``install_id`` gets.
     #
     # No writer has to be repointed: both are written into the product's out directory by the
     # builders (``scripts/build/freshness.mjs`` publishes ``hermes-build.json``), and the only
@@ -133,6 +132,15 @@ MACHINE_PAYLOAD: tuple[PayloadEntry, ...] = (
     # declaration rather than a repoint.
     PayloadEntry("cache/desktop-build-stamp.json", merge="date"),
     PayloadEntry("cache/web-ui-build-stamp.json", merge="date"),
+    # NOT here: ``spawn-ledger.json``. It was, with ``merge="date"``, on the strength of the
+    # desktop reading it raw off the install root -- a premise that is false: the Electron
+    # resolver (``apps/desktop/electron/data-paths.mjs``) normalises a profile home UP to the
+    # DATA root holding it, so the desktop has always looked in the data root, never here. The
+    # ledger is install-wide live-process state (``(pid, create_time)`` keyed, meaningless once
+    # the holder is gone) and belongs to the data root's ``state/`` category, which relocates it
+    # like every other ``state/`` entry. Carrying it here would have kept a second writer
+    # producing a machine-root copy beside the data-root one: the exact two-spellings state
+    # ``hermes_home_layout`` documents at ``active_profile``.
 )
 
 # The pre-split layout kept the machine payload at <data root>/../tools, because
@@ -145,16 +153,21 @@ LEGACY_SPLIT_PAYLOAD: tuple[PayloadEntry, ...] = (
 
 # The names this module already moves ONTO THE INSTALL SIDE. They are read there and only
 # there — `hermes_cli.install_identity.read_or_create_install_id` resolves `install_id`
-# through `get_install_root_dir()`, and the Desktop reads `spawn-ledger.json` RAW off the
-# install root (`apps/desktop/electron/backend-discovery.ts`) without consulting any Python
-# table — so they are not the data root's to relocate even though `DATA_ROOT_ENTRIES` also
-# gives them a `state/` destination. The two build receipts are here for a sharper reason:
-# they have no data-root destination at all, because this contract describes the two HOME
-# roots only and the install root is deliberately out of its scope. Two tables claiming one
+# through `get_install_root_dir()` — so it is not the data root's to relocate even though
+# `DATA_ROOT_ENTRIES` also gives it a `state/` destination. The two build receipts are here for a
+# sharper reason: they have no data-root destination at all, because this contract describes the two
+# HOME roots only and the install root is deliberately out of its scope. Two tables claiming one
 # name is exactly the contradiction `DATA_ROOT_ENTRIES` documents at `active_profile`, and
 # the machine pass is the one with a home for them. Derived from `MACHINE_PAYLOAD` rather
 # than written out, so a payload entry added there is excluded here automatically instead of
 # by a second list that could forget.
+#
+# `spawn-ledger.json` is deliberately NOT a member, where it used to be by derivation from the
+# payload entry of the same name. It is not machine payload: it is install-wide live-process
+# state, so its home is `state/spawn-ledger.json` on the DATA root (where every reader of it
+# already resolves), and the data-root category pass moves it there. Nothing on the install side
+# is left claiming it, and a copy at the install root is reported `undeclared` rather than
+# preserved.
 INSTALL_ROOT_OWNED_ENTRIES: frozenset[str] = frozenset(
     entry.relpath for entry in MACHINE_PAYLOAD
 )
