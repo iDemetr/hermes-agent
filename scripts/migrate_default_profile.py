@@ -77,11 +77,26 @@ MOVE_FILES = frozenset({
     "desktop.json", "profile.yaml", "distribution.yaml", "auth.json",
     # ``auth.lock`` is ADJACENT to the pinned ``auth.json`` (``hermes_home_layout``'s derived
     # table), so it still lives at the profile root and still travels with the profile.
-    # ``.hermes-update-in-progress`` is PINNED to the profile root for a different reason --
-    # the Electron desktop, the Tauri updater and the desktop-update shims read it there
-    # (``hermes_home_layout.PROFILE_IDENTITY_FILES``) -- so it travels at the root too, and is
-    # deliberately absent from the relocated names below.
-    "auth.lock", ".hermes-update-in-progress",
+    #
+    # ``.hermes-update-in-progress`` (and its ``.mutex`` sidecar) are DELIBERATELY ABSENT from this
+    # table, and their placement is the DATA root: ``hermes_home_layout.DATA_ROOT_IDENTITY_FILES``
+    # pins them there, which is the correction to the ``PROFILE_IDENTITY_FILES`` entry they used
+    # to carry. All ten of their owners -- ``hermes_cli.update_lock.update_marker_path``,
+    # ``hermes_cli.update_stage._process_home``, the Tauri installer
+    # (``apps/bootstrap-installer/src-tauri/src/paths.rs`` plus twelve sites in ``update.rs``),
+    # both desktop-update shims (``scripts/desktop-update/{posix.sh,windows.ps1}``), Electron's
+    # ``update-marker.ts`` / ``main.ts`` / ``remote-lifecycle.ts``, and the three SSH paths
+    # (``managed-ssh-update.ts``, ``windows-remote-lifecycle.ts`` x2) -- resolve the DATA root,
+    # because ``$HERMES_HOME`` is read verbatim by every non-Python owner and
+    # ``resolveDesktopHermesHome`` normalises a ``profiles/<name>`` home back UP to it. Listing
+    # the marker here would therefore RELOCATE a data-root lock into the new profile home: the
+    # Python owners would follow the move, the other nine would not, and ``hermes update`` and
+    # the desktop updater would each hold "the" update lock in a different file -- exactly the
+    # outcome the marker exists to prevent, and invisible in every test because the file is only
+    # ever read, never written, in this script. Moving the DATA root's concurrency guard into a
+    # profile home is the one entry in this script that must not be listed, whatever a stale
+    # comment says about ``PROFILE_IDENTITY_FILES``.
+    "auth.lock",
     "gateway_state.json", "gateway.pid", "gateway.lock",
     "cron.pid", "processes.json", "gateway-starts.log", "honcho.json",
     "channel_directory.json", "channel_aliases.json",
