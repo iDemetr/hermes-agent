@@ -999,26 +999,21 @@ const HERMES_HOME: string = resolveDesktopHermesHome({
   }
 }
 
-// ACTIVE_HERMES_ROOT — the canonical mutable Hermes install. Same path
-// install.ps1 / install.sh use, so a desktop-only user and a CLI-only user end
-// up with identical layouts and can share one install.
+// ACTIVE_HERMES_ROOT — the LEGACY install location: the checkout at
+// `<HERMES_HOME>/hermes-agent`, which is what install.ps1 / install.sh use when
+// HERMES_HOME has not been redirected. It is NOT the canonical install on a
+// split install — `resolveRuntimeRoot()` below finds the real one, and this
+// constant is only its rung 2 and its final fallback.
+//
+// It is derived from HERMES_HOME rather than from the install location, and that
+// is exactly why it can point at a directory that does not exist: with
+// HERMES_HOME=~/.hermes/current and the checkout under %LOCALAPPDATA%\hermes, it
+// resolves to `~/.hermes/current/hermes-agent` and nothing is there. So anything
+// that has to read a real file in the install derives its path from
+// `RUNTIME_ROOT` instead — see BOOTSTRAP_COMPLETE_MARKER below for the one that
+// used to get this wrong.
 const ACTIVE_HERMES_ROOT = path.join(HERMES_HOME, 'hermes-agent')
 setNoConsoleGitRoots([!IS_PACKAGED ? SOURCE_REPO_ROOT : null, ACTIVE_HERMES_ROOT])
-// VENV_ROOT — venv lives inside the repo, exactly like install.ps1 does it.
-const VENV_ROOT = path.join(ACTIVE_HERMES_ROOT, 'venv')
-// BOOTSTRAP_COMPLETE_MARKER — written by the first-launch bootstrap runner
-// (Phase 1D) after install.ps1 has completed all stages and the user has
-// finished initial configuration. Presence of this marker means the install
-// is in a known-good state and we can skip the bootstrap flow on subsequent
-// boots, going straight to `resolveHermesBackend()`. Missing or stale marker
-// means we re-run the bootstrap; install.ps1's stages are idempotent so a
-// re-run on an already-good install just discovers everything in place.
-//
-// We deliberately put the marker INSIDE ACTIVE_HERMES_ROOT (not alongside)
-// so that deleting the checkout to start fresh also deletes the marker --
-// avoids the confusing "marker exists but checkout is gone" state.
-const BOOTSTRAP_COMPLETE_MARKER = path.join(ACTIVE_HERMES_ROOT, '.hermes-bootstrap-complete')
-const BOOTSTRAP_MARKER_SCHEMA_VERSION = 1
 
 // resolveRuntimeRoot — find the actual hermes-agent installation. ACTIVE_HERMES_ROOT
 // is derived from HERMES_HOME, but HERMES_HOME may be redirected to keep user data
@@ -1054,6 +1049,38 @@ function resolveRuntimeRoot() {
 }
 
 const RUNTIME_ROOT = resolveRuntimeRoot()
+
+// BOOTSTRAP_COMPLETE_MARKER — written by the first-launch bootstrap runner
+// (Phase 1D) after install.ps1 has completed all stages and the user has
+// finished initial configuration. Presence of this marker means the install
+// is in a known-good state and we can skip the bootstrap flow on subsequent
+// boots, going straight to `resolveHermesBackend()`. Missing or stale marker
+// means we re-run the bootstrap; install.ps1's stages are idempotent so a
+// re-run on an already-good install just discovers everything in place.
+//
+// Anchored on RUNTIME_ROOT, not on ACTIVE_HERMES_ROOT. It used to be the latter,
+// which resolved to `<HERMES_HOME>/hermes-agent` — a directory that does not
+// exist on a split install — so the marker pointed at a nonexistent path and the
+// app read "bootstrap never ran" against an install that had run it and left a
+// VALID receipt behind. The other three owners of this file already anchor on
+// the install root and write it there: `paths.rs::likely_bootstrap_marker` joins
+// it onto its install root, `hermes_cli.source_stamp.refresh_bootstrap_receipt`
+// joins it onto the checkout `root` it stamps, and `isInstallerCreatedCheckout()`
+// below already joins only `path.basename(...)` onto its own `root` parameter.
+// This constant was the one owner resolving the prefix itself.
+//
+// Declared BELOW RUNTIME_ROOT because it derives from it, and RUNTIME_ROOT is
+// what decides which prefix is real — it is the rung-validated answer through
+// HERMES_INSTALL_DIR, then ACTIVE_HERMES_ROOT, then the LOCALAPPDATA default.
+// The three other consumers of this constant are function bodies evaluated long
+// after module init, so declaration order is the only constraint; there is
+// deliberately no second install-root resolver here.
+//
+// Still INSIDE the checkout (not alongside it), which is deliberate: deleting
+// the checkout to start fresh also deletes the marker, so the confusing
+// "marker exists but checkout is gone" state cannot arise.
+const BOOTSTRAP_COMPLETE_MARKER = path.join(RUNTIME_ROOT, '.hermes-bootstrap-complete')
+const BOOTSTRAP_MARKER_SCHEMA_VERSION = 1
 
 const DESKTOP_CONNECTION_CONFIG_PATH = path.join(app.getPath('userData'), 'connection.json')
 // v2 multi-connection registry (named agent sources). Lives BESIDE
