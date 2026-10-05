@@ -3463,7 +3463,12 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         db = await self._ensure_session_db_async()
         if db is None:
             return None
-        home = Path(db.db_path).parent
+        # ``profile_home_for_store``, not ``.parent``: a migrated store is ``<profile>/state/state.db``,
+        # so the parent is the declared ``state`` CATEGORY and the owner lookup / mailbox writes that
+        # take a profile home would resolve one level too deep.
+        from hermes_constants import profile_home_for_store
+
+        home = profile_home_for_store(Path(db.db_path))
         from tools.bot_live_delivery import deliver_to_live_owner, find_canonical_live_owner
 
         def _admit() -> Optional[Dict[str, Any]]:
