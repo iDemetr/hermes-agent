@@ -6,7 +6,7 @@
 // backend: refusing it is what produced a second process per profile.
 //
 // Nothing new has to be published for this. The backend already writes a
-// machine-root `spawn-ledger.json` entry AFTER its socket binds
+// data-root `state/spawn-ledger.json` entry AFTER its socket binds
 // (`hermes_cli/process_identity.py::register_self`, called from
 // `web_server.py` with `detail={host, port, profile}`), and an ungated
 // loopback backend serves its session token at `GET /`
@@ -29,8 +29,14 @@ export interface HostBackendRecord {
   registeredAt: number
 }
 
-/** Filename the CLI writes under the machine Hermes root. */
+export type SpawnOrAttachDecision =
+  { action: 'attach'; record: HostBackendRecord } | { action: 'spawn'; reason: 'isolated' | 'no-running-backend' }
+
+/** Filename the CLI writes under the data root's `state/` directory. */
 export const SPAWN_LEDGER_FILENAME = 'spawn-ledger.json'
+
+/** Directory under the data root that holds the ledger: `state/spawn-ledger.json`. */
+export const SPAWN_LEDGER_DIR = 'state'
 
 /** Ledger purposes that denote a JSON-RPC/WebSocket backend we can attach to. */
 const ATTACHABLE_PURPOSES = new Set(['dashboard', 'serve'])
@@ -43,7 +49,7 @@ function asInteger(value: unknown): number | null {
 }
 
 /**
- * Attachable backend records from the raw `spawn-ledger.json` text.
+ * Attachable backend records from the raw `state/spawn-ledger.json` text.
  *
  * A record without a bound port predates the structured detail (or belongs to
  * a purpose that never binds) and is skipped: a port is the whole point.
