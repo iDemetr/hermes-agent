@@ -31,8 +31,22 @@ def plan_data_removal(home: Path, project: Path, userdata: Path | None = None) -
         project.resolve(), base_venv(project).resolve(), store_root(project).resolve(),
         installs_root().resolve(), machine / "tools", machine / "bin", machine / "cache",
         install / "tools", install / "bin", install / "installs", install / "cache",
-        install / "install_id", install / "spawn-ledger.json",
-        machine / "spawn-ledger.json",
+        install / "install_id",
+        # The spawn ledger, at the ONLY place it lives: the data root's ``state`` category
+        # (``hermes_home_layout.DATA_ROOT_ENTRIES`` ->
+        # ``state/spawn-ledger.json``), the same path
+        # ``hermes_cli.process_identity._ledger_path`` resolves. Joined off the resolved data root
+        # rather than through ``get_data_root_path``, because that helper honours the
+        # root-while-populated legacy spelling and a guard is a KEEP set: listing a path this
+        # module never deletes is a guard that never fires, which is the failure the old
+        # install-root and bare-data-root entries had (neither name is written anywhere).
+        #
+        # What it protects is the same class of thing as the three locks below it: live
+        # cross-process state. The ledger is the updater's evidence for which backends are still
+        # alive (``ledger_entries`` -> ``_ledger_reapable_backend_pids``) and the desktop's
+        # attach-first discovery, so deleting it under a running serve leaves ``hermes update``
+        # unable to PROVE an orphan and lets a stale backend survive a sweep.
+        machine / "state" / "spawn-ledger.json",
         get_hermes_home_path("gateway.lock", category="runtime", home=home),
         get_hermes_home_path(".backup.lock", category="runtime", home=home),
         home / "runtime" / "active_sessions.lock", home / "cron" / ".tick.lock",

@@ -181,6 +181,17 @@ def _reader_set() -> dict[str, object]:
 # writer is harmless to move.
 _READERLESS = frozenset({".update_check"})
 
+# ``spawn-ledger.json`` was a member of the coverage set above while it was a PROFILE ``runtime/``
+# row. It is not any more: it is declared on the DATA side at ``state/spawn-ledger.json``
+# (``hermes_home_layout.DATA_ROOT_ENTRIES``), because every reader of it -- the updater's
+# orphan-proof rung and the Electron attach ladder, whose resolver normalises a profile home UP to
+# the root holding it -- resolves the DATA root, and neither can enumerate ``profiles/``. Its
+# relocation and its reader are asserted in
+# ``test_logs_backups_and_data_root_relocation.py`` (``_DATA_READERS`` / ``_DATA_RELOCATED``);
+# ``test_the_spawn_ledger_resolves_to_the_data_root_state_path`` below is this file's half, the
+# resolver itself, because the placement is what every other test in the ledger's own file stubs
+# out.
+
 _READERS = _reader_set()
 # The three ladder readers above: new->legacy ladders that resolve the legacy root spelling
 # on a fresh home BY DESIGN, so the generic fresh-home canonical-resolution test excludes
@@ -493,50 +504,88 @@ def test_auth_lock_is_adjacent_to_its_relocated_store(home):
 
 
 # ---------------------------------------------------------------------------
-# .hermes-update-in-progress: a cross-language constant this table may not move
+# .hermes-update-in-progress: a cross-language constant pinned at the DATA root
 # ---------------------------------------------------------------------------
 
 _UPDATE_MARKER = ".hermes-update-in-progress"
 
 
-def test_the_update_marker_is_pinned_at_the_root_and_the_migration_refuses_it(home):
+def test_the_update_marker_is_pinned_at_the_DATA_root_and_the_migration_refuses_it(home):
     """The one entry in this pass that had to be UN-relocated, for a reason no table row can carry.
 
-    The marker is the single concurrency guard for every update entrypoint, and four
-    non-Python owners read it at the home root and never consult this contract: the Electron
-    desktop (``update-marker.ts``, ``remote-lifecycle.ts``, ``managed-ssh-update.ts``), the
-    Tauri updater (``paths.rs::update_in_progress_marker`` plus twelve sites in
-    ``update.rs``), and ``scripts/desktop-update/{posix.sh,windows.ps1}``. Placing it under
-    ``state/`` from Python alone therefore did not move the guard — it split it in two, and a
-    Python updater and a desktop updater would each have held "the" lock at once.
+    The marker is the single concurrency guard for every update entrypoint, and nine non-Python
+    owners read it at a home root and never consult this contract: the Electron desktop
+    (``update-marker.ts``, ``remote-lifecycle.ts``, ``managed-ssh-update.ts``,
+    ``windows-remote-lifecycle.ts``), the Tauri updater (``paths.rs::update_in_progress_marker``
+    plus twelve sites in ``update.rs``), and ``scripts/desktop-update/{posix.sh,windows.ps1}``.
 
-    Asserted in the same three directions as the ``auth.lock`` case above, so a future
-    relocation proposal fails here on the contract rather than in a race nobody would
-    reproduce: the names are pinned (and not placed), the relocation lists cannot name them,
-    and the one Python reader still resolves to the home root.
+    It is pinned on the DATA side (``DATA_ROOT_IDENTITY_FILES``), and that is the correction
+    rather than a fresh decision: it used to be pinned on the PROFILE side, on the argument that
+    those owners read "the home root" — but every one of them resolves the root it reads to be the
+    DATA root (``$HERMES_HOME`` verbatim in the Rust updater and both shims;
+    ``resolveDesktopHermesHome`` normalises a ``profiles/<name>`` spelling back up). Pinning it to a
+    profile root therefore did not protect the cross-language contract, it broke it: the two Python
+    sites were the only owners reading a profile root, so ``hermes update`` and the desktop updater
+    each held "the" lock in a different file.
+
+    Asserted in the same directions as the ``auth.lock`` case above, so a future relocation
+    proposal fails here on the contract rather than in a race nobody would reproduce: the names
+    are pinned on the DATA side (and not placed on either side), no relocation list can name them,
+    and the Python reader still resolves to the data root.
     """
     names = (_UPDATE_MARKER, f"{_UPDATE_MARKER}.mutex")
-    relocated = {entry.relpath for entry in category_relocations(layout.PROFILE, None)}
+    relocated = {
+        side: {entry.relpath for entry in category_relocations(side, None)}
+        for side in (layout.PROFILE, layout.DATA)
+    }
 
     for name in names:
-        assert name in layout.identity_files(layout.PROFILE), (
-            f"{name!r} is read at the home root by owners outside Python, so it is pinned"
+        assert name in layout.identity_files(layout.DATA), (
+            f"{name!r} is read at the data root by owners outside Python, so it is pinned"
         )
-        assert name not in layout.root_entries(layout.PROFILE), (
-            f"{name!r} cannot be both pinned and placed; the placement row is the contradiction"
+        assert name not in layout.identity_files(layout.PROFILE), (
+            f"{name!r} is not a PROFILE identity file: every owner resolves the data root"
         )
-        assert layout.classify(layout.PROFILE, name) == ("identity", name)
-        assert name not in relocated
+        for side in (layout.PROFILE, layout.DATA, layout.INSTALL):
+            assert name not in layout.root_entries(side), (
+                f"{name!r} cannot be both pinned and placed on {side}; the placement row is the contradiction"
+            )
+        assert layout.classify(layout.DATA, name) == ("identity", name)
+        assert name not in relocated[layout.PROFILE]
+        assert name not in relocated[layout.DATA]
         with pytest.raises(KeyError):
             get_hermes_home_path(name, category=STATE)
 
+    # ``home`` IS the data root under this fixture (``HERMES_HOME=<root>`` verbatim), which is the
+    # placement the assertion above is about: the reader must land here, not under a profile home.
     assert importlib.import_module("hermes_cli.update_lock").update_marker_path() == home / _UPDATE_MARKER
 
     # And on the filesystem: a marker sitting at the root is left exactly there.
     (home / _UPDATE_MARKER).write_text("4242\n0\n", encoding="utf-8")
     report = migrate_category_root(home, category=STATE)
-    assert (home / _UPDATE_MARKER).is_file(), "the update lock was relocated out from under four owners"
+    assert (home / _UPDATE_MARKER).is_file(), "the update lock was relocated out from under nine owners"
     assert str(home / _UPDATE_MARKER) not in set(report.moved) | set(report.merged) | set(report.identical)
+
+
+def test_the_spawn_ledger_resolves_to_the_data_root_state_path(home):
+    """This file's half of the ledger's move off the PROFILE ``runtime/`` table.
+
+    Every test in ``test_process_identity.py`` stubs ``_ledger_path``, and the two relocation
+    files each assert the contract from their own side, so the resolver itself is asserted here —
+    against a home that is the DATA root under this fixture — plus the fact that it is not under
+    any profile. Without the second half the first passes by accident on a home where the profile
+    home and the data root are the same directory, which is exactly what ``home`` is.
+    """
+    from hermes_cli import process_identity
+
+    profile = home / "profiles" / "research"
+    profile.mkdir(parents=True, exist_ok=True)
+
+    resolved = process_identity._ledger_path()
+    assert resolved == home / STATE / "spawn-ledger.json"
+    assert not resolved.is_relative_to(profile)
+    assert layout.classify(layout.PROFILE, "spawn-ledger.json") is None
+    assert layout.classify(layout.DATA, "spawn-ledger.json") == (STATE, f"{STATE}/spawn-ledger.json")
 
 
 # ---------------------------------------------------------------------------

@@ -121,18 +121,27 @@ _PIN_REASONS: dict[tuple[str, str], str] = {
     ),
     (layout.PROFILE, "SOUL.md"): "Identity detection (`_PROFILE_IDENTITY_MARKERS`).",
     (layout.PROFILE, "profile.yaml"): "Identity detection (`_PROFILE_IDENTITY_MARKERS`).",
-    (layout.PROFILE, ".hermes-update-in-progress"): (
-        "Read at the home root by four owners that are **not Python** and none of which "
-        "reads this table: the Electron desktop (`apps/desktop/electron/update-marker.ts`, "
-        "`remote-lifecycle.ts`, `managed-ssh-update.ts`), the Tauri updater "
-        "(`apps/bootstrap-installer/src-tauri/src/paths.rs` plus twelve sites in `update.rs`), "
-        "`scripts/desktop-update/posix.sh` and `scripts/desktop-update/windows.ps1`. "
-        "Relocating it put the update guard in two files, and two updaters — one Python, one "
-        "not — would each have held \"the\" lock at once."
+    (layout.DATA, ".hermes-update-in-progress"): (
+        "A **cross-language concurrency guard, and it lives at the DATA root because that is the "
+        "root every owner already resolves.** Nine owners that are **not Python** read it as a bare "
+        "literal off `$HERMES_HOME` and none of them reads this page: the Electron desktop "
+        "(`apps/desktop/electron/update-marker.ts`, `remote-lifecycle.ts`, `managed-ssh-update.ts`, "
+        "`windows-remote-lifecycle.ts` — reached through `resolveDesktopHermesHome`, which "
+        "normalises a `profiles/<name>` spelling back **up** to the root holding it), the Tauri "
+        "updater (`apps/bootstrap-installer/src-tauri/src/paths.rs`, whose `hermes_home()` returns "
+        "`$HERMES_HOME` verbatim, plus twelve sites in `update.rs`), and the two desktop-update "
+        "shims (`scripts/desktop-update/posix.sh`, `windows.ps1`), which read `$HERMES_HOME` and "
+        "nothing else. The two Python sites resolve the data root too "
+        "(`hermes_cli.update_lock.update_marker_path`), which is what makes this a contract rather "
+        "than a coincidence: they used to resolve the *profile* home and were the only owners that "
+        "did, so `hermes update` and the desktop updater each held \"the\" lock in a different file. "
+        "Relocating it under `state/` puts the update guard in two files again, and no relocation "
+        "applied from Python alone would be followed by nine unconsulted owners."
     ),
-    (layout.PROFILE, ".hermes-update-in-progress.mutex"): (
-        "The desktop's sidecar mutex (the same `remote-lifecycle.ts` sites as the marker it "
-        "guards). It travels with the marker and is pinned for the same reason."
+    (layout.DATA, ".hermes-update-in-progress.mutex"): (
+        "The desktop's sidecar mutex (the same `remote-lifecycle.ts` and "
+        "`windows-remote-lifecycle.ts` sites as the marker it guards), created at the same data root "
+        "for the same reason. It travels with the marker and is pinned with it."
     ),
     (layout.PROFILE, "gateway.sock"): (
         "**Its location is part of what it is.** `gateway/control_socket."
@@ -475,10 +484,12 @@ def _identity_section() -> str:
             blocks.append(f"### {_SIDE_LABELS[side]}")
             blocks.append(
                 "This side pins nothing. Pinning is for a name whose reader this page's table "
-                "cannot repoint in the same commit, and the install root's one candidate — the "
-                "spawn ledger the Electron desktop reads raw — has its reader in TypeScript "
-                "that no Python table consulted. It is declared in place instead, which is "
-                "enough to stop this page inventing a destination for it."
+                "cannot repoint in the same commit, and the install root's candidates are the "
+                "three application-shaped names the INSTALLER places there — `hermes-setup.exe`, "
+                "`electron-main.mjs` and `bootstrap-cache` — whose readers are a TypeScript "
+                "process resolver, a Rust one and a Python one, none of which this page consulted. "
+                "They are declared in place instead, which is enough to stop this page inventing "
+                "a destination for them."
             )
             continue
         blocks.append(f"### {_SIDE_LABELS[side]}")
@@ -531,8 +542,8 @@ def _identity_rows_sentence(side: str, skipped: Sequence[str]) -> str:
     """The sentence about the ``name -> name`` rows a side's placement table also carries.
 
     Split out because a side that relocates nothing still needs to be told about them — they
-    are the reason ``install_id`` and ``spawn-ledger.json`` are not reported as misplaced, and
-    on the install side they are the ONLY rows there are.
+    are the reason ``install_id`` is not reported as misplaced, and on the install side they
+    are the ONLY rows there are.
     """
     categories = set(layout.category_names(side))
     plain = [name for name in skipped if name not in categories]
@@ -721,9 +732,8 @@ def render_contract() -> str:
                 _why(),
                 "## The three sides",
                 "There are three roots, and they hold different things. A name means nothing "
-                "without the side it was found on — which is not a formality: `install_id` and "
-                "`spawn-ledger.json` sit at the root of two different roots and belong in "
-                "`state/` on only one of them.",
+                "without the side it was found on — which is not a formality: `install_id` sits at "
+                "the root of two different roots and belongs in `state/` on only one of them.",
                 _side_table(),
                 _INSTALL_ROOT_NOTE,
                 _categories_section(),
