@@ -319,10 +319,15 @@ def test_a_plain_install_root_file_is_not_a_relocation_into_state(tmp_path):
     """The regression this side exists to fix, and the whole reason for it.
 
     Pointed at a real install root, the validator had no INSTALL tables to read, so it read the
-    name through the DATA side's: ``install_id`` resolves to ``state/install_id`` there, so on the
-    install root — where the root spelling is the correct answer — it reported it
+    name through the DATA side's, where ``install_id`` was declared at ``state/install_id`` — so on
+    the install root, where the root spelling is the correct answer, it reported it
     ``misplaced, belongs at state/…`` and told the operator to move the identity file of a live
     install into a directory it does not have.
+
+    Both halves of that answer had to go, because the wrong verdict was reachable only while the
+    other root still claimed the name: the data side declares no ``state/`` destination for it at
+    all, and the install side owns it where it lives. So a name one root declares cannot be handed
+    a verdict the other root contradicts.
 
     So the claim is about the two verdicts, and it is asserted from the table so it keeps
     holding if the install side grows entries: a plain root file on this side classifies to
