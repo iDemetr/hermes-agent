@@ -159,6 +159,15 @@ _PROFILE_READERS = {
     "state-snapshots": lambda home: importlib.import_module(
         "hermes_cli.backup"
     )._quick_snapshot_root(home),
+    # The /rollback shadow store. Its accessor is a real production callable rather than the
+    # bare resolver: ``tools.checkpoint_manager._resolve_checkpoint_base`` exists precisely
+    # because the import-time ``CHECKPOINT_BASE`` freezes to the LAUNCH profile under the
+    # multiplexed gateway, so the resolver is the seam that makes the answer per-call. Asserting
+    # the resolver itself would be the vacuous half of the pair; this asserts the thing that
+    # reads it.
+    "checkpoints": lambda home: importlib.import_module(
+        "tools.checkpoint_manager"
+    )._resolve_checkpoint_base(),
 }
 
 # Every reader this change repointed on the DATA side.

@@ -115,7 +115,7 @@ def test_retry_after_partial_rekey_keeps_checkpoints_taken_under_new_name(profil
         manager.record_agent_write(str(new_note))
         before = [entry["hash"] for entry in manager.list_checkpoints(str(new_workdir))]
         assert len(before) == 2
-        store = cm._store_path(new_dir / "checkpoints")
+        store = cm._store_path(new_dir / "backups" / "checkpoints")
         ledger_before = cm._load_ledger(store, cm._project_hash(str(new_workdir)))
 
         assert migrate_profile_identity("oldname", "newname") is True

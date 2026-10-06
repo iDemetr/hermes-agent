@@ -86,7 +86,7 @@ PROFILE_CATEGORIES: tuple[Category, ...] = (
     ),
     Category("runtime", "Ephemeral process state: active sessions, sandboxes, spawn trees, the spawn ledger, install locks.", True),
     Category("logs", "Append-only diagnostics: agent.log, errors.log, gateway.log, curator/.", True),
-    Category("backups", "Operator-recoverable copies, kept so a previous state can be restored: pre-update full archives, pre-update quick snapshots, config backups and the pre-update db .bak files.", False),
+    Category("backups", "Operator-recoverable copies, kept so a previous state can be restored: pre-update full archives, pre-update quick snapshots, config backups, the pre-update db .bak files, and the /rollback shadow store at checkpoints/ (git objects deduplicated across every working directory this profile has snapshotted).", False),
     Category("platforms", "Per-platform adapter state: pairing stores, sessions, tokens, sidecars.", False),
     Category("sessions", "Gateway session records and exports.", False),
     Category("memories", "Long-lived agent memory: MEMORY.md, USER.md.", False),
@@ -94,7 +94,20 @@ PROFILE_CATEGORIES: tuple[Category, ...] = (
     Category("plugins", "Installed plugins and their install metadata.", False),
     Category("cron", "Scheduled jobs, job locks, execution ledger.", False),
     Category("hooks", "User hooks.", False),
-    Category("checkpoints", "Turn checkpoints and rollback state.", False),
+    # ``checkpoints`` used to be a category of its own. It is not any more, and the reason is
+    # the same one that dissolved ``state-snapshots`` above: a /rollback shadow store is a copy
+    # kept so a previous state can be recovered, which is the whole of what ``backups`` is, and
+    # nothing about the copy distinguished it. Two categories holding the same idea is two
+    # directories the operator has to learn, and here the split cost something measurable -- the
+    # checkpoint store is by far the largest tree on a real profile, so it was the one a full
+    # ``hermes backup`` most wanted to prune, and ``backups`` is the prune root. A store
+    # outside it inherited the wrong retention story.
+    #
+    # NOT a rename of a FILE either: it is a directory of git internals, moved as a unit.
+    # ``hermes_home_layout.Subcategory`` carries the declaration for ``backups/checkpoints`` so
+    # the destination is named by the contract rather than inferred, and the row in
+    # :data:`PROFILE_ROOT_ENTRIES` keeps the home-root spelling reportable as ``misplaced`` on a
+    # home the migration has not reached -- the ``pending_messages`` argument, one level down.
     # ``state-snapshots`` used to be a category of its own, one level up from here. It is not
     # any more, and the reason is that it was not a different KIND of thing: a pre-update quick
     # snapshot is a copy kept so a previous state can be recovered, which is the whole of what
@@ -413,6 +426,28 @@ _SUBCATEGORIES: dict[str, tuple[Subcategory, ...]] = {
                 "router_catalog.json",
             ),
         ),
+        # ``checkpoints`` was a top-level category until it merged into ``backups``. Unlike
+        # ``cache/models`` there was never a loose-in-the-parent shape to gather -- the whole
+        # store arrived as one directory at the home root and moved as a unit -- so nothing
+        # here is a second-pass relocation and no entry in :data:`PROFILE_ROOT_ENTRIES' sibling
+        # subcategory pass has any work to do. It is declared anyway, and that is the point: the
+        # destination is a git object store inside a directory of recoverable copies, and an
+        # operator who lists ``backups/`` has to be able to learn which entry is the live
+        # shadow store they are being asked to delete rather than a pre-update archive they
+        # could restore. Naming it also makes it visible to the contract page and to the
+        # validator, which a literal ``"backups/checkpoints"`` inside a placement row would not
+        # be -- the grouping would be real on disk and absent from the contract.
+        Subcategory(
+            "backups/checkpoints",
+            "backups",
+            "The /rollback shadow store: one git object database deduplicated across every "
+            "working directory this profile has snapshotted (refs/hermes/<hash16> per project, "
+            "store/ the shared git internals, .last_prune the auto-prune marker). A checkpoint "
+            "is a copy kept so an earlier turn can be recovered, which is what backups/ is for; "
+            "it is the LARGEST tree in a real profile, and the one whose size is why "
+            "'hermes checkpoints prune' exists.",
+            ("checkpoints",),
+        ),
     ),
     # The data root's ``models/`` is the DOWNLOADED WEIGHTS, which is a different thing from
     # the profile side's catalog cache and is why the two roots do not share this name. Nothing
@@ -661,7 +696,24 @@ PROFILE_ROOT_ENTRIES: dict[str, str] = {
     # see the comment on that row. These carry no placement decision, but listing them means the
     # validator sees every declared category as a declared root entry and cannot report one as
     # undeclared.
-    "checkpoints": "checkpoints",
+    # ``checkpoints`` is NOT one of the ``name -> name`` category identity rows and cannot be:
+    # it is a category no longer, and a row that places an entry INTO a category
+    # (``pending_messages`` -> ``pending-messages``, above) must keep a DIFFERENT destination
+    # spelling to stay a relocation -- a declared category is exempt from the ``misplaced``
+    # bucket by its own name, so the identity spelling would exempt the home-root copy from the
+    # check entirely. Declaring the destination exempt would buy that silence with a row that
+    # was already right, and pay for it with the bucket that catches a genuinely scattered
+    # store: an unmigrated home would report clean while its checkpoints sat in a directory the
+    # contract no longer describes.
+    #
+    # Two segments, not one, and the two-segment destination is what makes this a RELOCATION
+    # rather than a category-root move: ``category_relocations`` reads the merge mode off the
+    # NAME (``checkpoints`` has no extension, so ``mode="unit"``) and the whole git object store
+    # moves as one unit. A snapshot present in both places is the same store already unpacked in
+    # both, and interleaving two copies by timestamp would leave a store that looks complete and
+    # is not -- so the destination's copy wins and the source's is drained, the same rule
+    # ``state-snapshots`` below documents for the pre-merge root spelling.
+    "checkpoints": "backups/checkpoints",
     "memories": "memories",
     # The bundled-skills opt-out marker, in the category its content is about. Its readers are
     # ``tools/skills_sync.sync_skills`` (the seeding gate) and ``is_bundled_skills_opt_out``, plus
@@ -1530,8 +1582,7 @@ _LAZY_CATEGORIES: dict[str, dict[str, str]] = {
         # written by ``tools/write_approval.stage_write`` the first time a gated subsystem
         # (memory or skills) proposes a write for review, and nothing else creates it.
         "pending": "a staged memory or skills write exists only once one has been proposed",
-        "checkpoints": "written per turn, so a home with none has had no turn",
-        "backups": "the first backup, pre-update archive or quick snapshot writes it",
+        "backups": "the first backup, pre-update archive, quick snapshot or /rollback turn writes it",
         "desktop": "the desktop app creates its own on launch, not the CLI",
         "gateway-service": "generated when a service is installed, not before",
         "lsp": "the first language-server install writes it",

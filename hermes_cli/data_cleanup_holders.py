@@ -138,7 +138,7 @@ def quiescent_home(home: Path):
     _refuse_multiplexer(home)
     _drain_manual_gateway(home)
     with ExitStack() as stack:
-        stack.enter_context(store_lock(home / "checkpoints"))
+        stack.enter_context(store_lock(get_hermes_home_path("checkpoints", category="backups", home=home)))
         gateway_lock = stack.enter_context(
             get_hermes_home_path("gateway.lock", category="runtime", home=home).open("a+", encoding="utf-8")
         )

@@ -25,6 +25,7 @@ from hermes_cli.layout_migration import (
     all_profile_homes,
     marker_path,
     migrate_all_profiles,
+    migrate_category_root,
     migrate_data_root,
     migrate_machine_root,
     migrate_profile_home,
@@ -467,6 +468,127 @@ def test_the_snapshot_tree_converges_into_backups_and_the_root_spelling_is_absen
         ("state-snapshots", "relocated", "backups")
     ], report_2.misplaced
 
+
+
+def test_the_checkpoint_store_converges_into_backups_and_is_idempotent(tmp_path):
+    """``checkpoints/`` is no longer a category; the shadow store has to actually move.
+
+    The sibling of the ``state-snapshots`` case above, and pinned the same four ways, because the
+    two moves differ in exactly the way that decides whether a table row is reachable:
+
+    * a POPULATED store lands under ``backups/checkpoints/``, and the store keeps its internal
+      shape -- ``store/`` is one git object database, so it has to arrive as a whole, not as a
+      scatter of loose files;
+    * the root spelling is GONE, because "drained" is this series' convergence marker: a leftover
+      root ``checkpoints/`` is what the validator calls ``misplaced`` for ever after;
+    * it is IDEMPOTENT, so a second run finds a drained source and says nothing;
+    * an EMPTY root ``checkpoints/`` does not SHADOW the migrated store. That is the half that
+      is easy to leave out: the stub is what an install or a hand-made directory leaves behind,
+      and if the reader resolved to it the store under ``backups/`` would be invisible while the
+      home still reported clean.
+    """
+    from hermes_home_layout import PROFILE
+    from hermes_constants import get_hermes_home_path
+    from hermes_home_layout_check import check_home
+
+    home = tmp_path / "home"
+    source = home / "checkpoints"
+    for rel, body in (
+        ("store/HEAD", "ref: refs/hermes/abc\n"),
+        ("store/refs/hermes/abc", "0" * 40),
+        ("store/objects/aa/bb", "blob"),
+        (".last_prune", "1700000000"),
+        ("legacy-20200101-000000/blob", "x" * 32),
+    ):
+        (source / rel).parent.mkdir(parents=True, exist_ok=True)
+        (source / rel).write_text(body, encoding="utf-8")
+
+    report = migrate_profile_home(home, categories=("backups",))
+
+    destination = home / "backups" / "checkpoints"
+    assert (destination / "store" / "HEAD").read_text(encoding="utf-8") == "ref: refs/hermes/abc\n"
+    assert (destination / "store" / "objects" / "aa" / "bb").is_file(), (
+        "the object store has to travel as one unit; a file-by-file move loses the tree"
+    )
+    assert (destination / ".last_prune").is_file()
+    assert (destination / "legacy-20200101-000000" / "blob").is_file()
+    assert not source.exists(), "the root spelling must be drained, not left as a stub"
+    assert not report.conflicts, report.conflicts
+
+    second = migrate_profile_home(home, categories=("backups",))
+    assert second.changed is False and second.conflicts == [], second.as_dict()
+    assert (destination / "store" / "HEAD").is_file(), "a drained source is never re-touched"
+
+    # The empty stub, beside a store that is already where the contract says it is.
+    stub_home = tmp_path / "stub-home"
+    (stub_home / "checkpoints").mkdir(parents=True)
+    migrated = stub_home / "backups" / "checkpoints" / "store"
+    migrated.mkdir(parents=True)
+    (migrated / "HEAD").write_text("ref: refs/hermes/def\n", encoding="utf-8")
+
+    migrate_profile_home(stub_home, categories=("backups",))
+
+    assert (migrated / "HEAD").is_file(), "an empty root stub must not shadow the real store"
+    assert get_hermes_home_path("checkpoints", category="backups", home=stub_home) == (
+        stub_home / "backups" / "checkpoints"
+    ), "the reader followed the empty stub instead of the contract path"
+
+    # And the root spelling is still what the validator calls out on a home that has not run
+    # this yet, which is the reason the row keeps a different destination spelling.
+    unmigrated = tmp_path / "not-migrated"
+    _stamp(unmigrated / "checkpoints" / "store" / "HEAD", 0)
+    misplaced = check_home(PROFILE, unmigrated).misplaced
+    assert [(m.name, m.reason, m.belongs, m.grouping) for m in misplaced] == [
+        ("checkpoints", "relocated", "backups/checkpoints", "backups/checkpoints")
+    ], misplaced
+
+
+def test_a_subcategory_whose_source_equals_its_target_does_not_delete_the_tree(tmp_path):
+    """The destruction guard for ``backups/checkpoints``, and the reason the list builder skips it.
+
+    ``subcategory_relocations`` builds each source as ``<parent>/<name>`` because that pass exists
+    to gather an entry LOOSE in its parent category. ``backups/checkpoints`` declares a home-root
+    entry it places at the grouping's own path, so the source it computed and the target the
+    contract gave are the same directory -- and there is nothing loose to gather, because the
+    whole store arrived at the home root as one unit and moves through ``category_relocations``.
+
+    Handed to ``merge_tree`` anyway, one path arrives as both arguments, ``target`` is each
+    ``child`` of itself, the unit merge takes the "destination's copy wins" branch for every
+    entry, and ``src.rmdir()`` deletes what is left. That happens on EVERY CLI startup, on a
+    converged home, with no error anywhere -- so the assertion is survival of a store that has
+    nothing to be migrated, which is the only state in which the pass should be a no-op.
+    """
+    home = tmp_path / "home"
+    store = home / "backups" / "checkpoints"
+    for rel, body in (
+        ("store/HEAD", "ref: refs/hermes/abc\n"),
+        ("store/refs/hermes/abc", "0" * 40),
+        ("store/objects/aa/bb", "blob"),
+        (".last_prune", "1700000000"),
+    ):
+        (store / rel).parent.mkdir(parents=True, exist_ok=True)
+        (store / rel).write_text(body, encoding="utf-8")
+
+    # Every category, not just ``backups``: the subcategory pass runs on all of them.
+    for category in ("cache", "state", "runtime", "logs", "backups", "pending-messages"):
+        migrate_category_root(home, category=category)
+
+    assert (store / "store" / "HEAD").is_file(), "the migration deleted a converged store"
+    assert (store / "store" / "objects" / "aa" / "bb").is_file()
+    assert (store / ".last_prune").is_file()
+    assert store.is_dir(), "the checkpoint base itself was removed"
+
+    # The builder is where the answer lives: an entry it does not emit cannot be handed to the
+    # merge, so the invariant is pinned on the LIST and not only on the effect.
+    from hermes_home_layout import PROFILE
+    from hermes_cli.layout_migration import subcategory_relocations
+
+    for group in subcategory_relocations(PROFILE):
+        for entry in group:
+            assert entry.source != entry.target, (
+                f"{entry.name!r} would be merged into itself and discarded: "
+                f"source={entry.source!r} target={entry.target!r} merge={entry.merge!r}"
+            )
 
 
 def _profiles_root(tmp_path):

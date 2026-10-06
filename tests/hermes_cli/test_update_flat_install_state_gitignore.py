@@ -70,7 +70,7 @@ FLAT_INSTALL_RUNTIME_STATE = (
     "hook_outputs/2026-09-14_06-00-00/tool.json",
     "hooks/on_session_end.sh",
     "cache/banner_snapshot.json",
-    "checkpoints/abcd123d/0001.json",
+    "backups/checkpoints/store/refs/hermes/abcd123d",
     "pending_messages/telegram.json",
     "plugin-data/example/state.json",
     "kanban/boards/x",
