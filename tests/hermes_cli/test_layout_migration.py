@@ -31,6 +31,9 @@ from hermes_cli.layout_migration import (
     migrate_profile_home,
     read_marker,
 )
+from hermes_constants import get_hermes_home_path
+
+PLATFORMS = "platforms"
 
 
 def _stamp(path: Path, age_seconds: float) -> Path:
@@ -1087,11 +1090,15 @@ def test_every_slash_free_legacy_alias_head_is_reachable_by_some_pass():
     candidates for one alias table.
 
     The exemption tuple is deliberately NOT in the walked set here, unlike the placement-row arm,
-    and that is the disagreement this test pins rather than smooths over: ``platforms`` is a
-    DECLARED non-goal of the profile pass while the DATA pass walks it. Judging aliases by the
-    profile's exemptions would let an alias into a category the profile deliberately never touches
-    read as reachable; judged by what is walked, an alias has to be reachable by a pass that
-    actually runs.
+    and that disagreement is what this test pins rather than smooths over. The two arms ask
+    different questions on purpose: the placement-row arm accepts a category as reachable when it
+    is walked OR when a deferral names it, so a deliberate gap stays visible in exactly one place;
+    this arm accepts only what a pass actually runs, because an alias judged by the exemption would
+    read as reachable on the strength of a decision to do nothing. With the tuple empty the two
+    coincide today -- ``platforms`` is walked, so ``pairing`` -> ``platforms/pairing`` converges
+    like every other alias (see ``test_a_populated_legacy_alias_converges_while_an_empty_stub_is_
+    retired``) -- and they are kept apart anyway so that the NEXT deferral, declared into that
+    tuple, fails here and passes there instead of being invisible in both.
 
     Alias heads containing a slash are excluded for the same reason ADJACENT derived rows are: a
     nested head is not a home-root name, ``_legacy_dirs`` filters them out by construction, and the
@@ -1125,7 +1132,7 @@ def test_every_slash_free_legacy_alias_head_is_reachable_by_some_pass():
     )
 
 
-def test_a_populated_legacy_alias_converges_while_an_empty_one_is_only_retired(tmp_path):
+def test_a_populated_legacy_alias_converges_while_an_empty_stub_is_retired(tmp_path):
     """``LEGACY_ALIASES`` was reachable for the EMPTY case only, and that is a half-answer.
 
     ``get_hermes_dir`` hands a reader the root spelling while it holds anything, so a POPULATED
@@ -1134,13 +1141,21 @@ def test_a_populated_legacy_alias_converges_while_an_empty_one_is_only_retired(t
     ``kept`` forever, so a real screenshot sat at a profile root indefinitely while the report
     said the home had converged.
 
-    The three cases are pinned together because they are one table and three questions about it:
-    populated moves, empty-in-a-relocated-category is retired as the existing rule says, and
-    empty-in-a-category-this-pass-does-not-relocate (``pairing`` -> ``platforms/pairing``,
-    because ``platforms`` is not in ``RELOCATED_PROFILE_CATEGORIES``) is left exactly as found.
-    The last is the one that must not "helpfully" start deleting stubs: ``pairing/`` is empty on
-    every real profile here, ``get_hermes_dir`` ignores an empty one, and retiring it is not
-    this pass's call.
+    Two questions about one table, pinned together because they are decided by the same branch:
+    a POPULATED alias moves into its canonical path, and an EMPTY stub is RETIRED -- removed, with
+    no canonical path created for it.
+
+    ``pairing`` -> ``platforms/pairing`` was the third case this used to hold, and its premise is
+    what changed. ``platforms`` was a declared non-goal of the profile pass, so the question "what
+    does this pass do with an empty alias in a category it does not walk" had the answer "nothing",
+    and the empty ``pairing/`` every real profile here carries sat there indefinitely. The category
+    is walked now, and an empty stub there is a stub like any other: retired, reported ``moved``,
+    with no ``platforms/pairing/`` conjured up to receive a directory that held nothing. Nothing is
+    lost by retiring it -- ``get_hermes_dir``'s emptiness rule already ignored it, so no reader was
+    being served from it -- and what is gained is that the home stops accumulating stubs the pass
+    cannot speak for. It is asserted on the ABSENCE of both spellings, because an empty stub that
+    was retired and an empty stub that was relocated are the same disk state and only one of them
+    is what happened.
     """
     home = tmp_path / "profiles" / "creator"
     shot = home / "browser_screenshots" / "browser_screenshot_6462049a.png"
@@ -1154,4 +1169,166 @@ def test_a_populated_legacy_alias_converges_while_an_empty_one_is_only_retired(t
     assert not (home / "browser_screenshots").exists()
     assert not (home / "audio_cache").exists(), "an empty stub in a relocated category is retired"
     assert not (home / "cache" / "audio").exists(), "retiring a stub must not create its canonical"
-    assert (home / "pairing").is_dir(), "an alias whose category this pass does not relocate stays"
+    assert not (home / "pairing").exists(), (
+        "an empty stub is retired in every WALKED category, and platforms is walked now"
+    )
+    assert not (home / "platforms" / "pairing").exists(), (
+        "retiring the stub must not create its canonical either"
+    )
+
+
+# ---------------------------------------------------------------------------
+# The ``platforms`` pass: the ten stores that moved out of the home root
+# ---------------------------------------------------------------------------
+
+
+def _platforms_home(name: str) -> str:
+    """The home-relative destination the contract gives the ``platforms`` row called *name*.
+
+    Read off the placement table rather than written out, for the reason the rest of this file
+    never spells a destination: a literal here would keep passing after the row moved again, which
+    is the drift these tests exist to catch. Asserting the row is a PLACED ``platforms`` entry is
+    what makes the answer below a relocation at all -- a row whose destination equals its name
+    would satisfy the lookup and prove nothing.
+    """
+    from hermes_home_layout import PROFILE, classify
+
+    resolved = classify(PROFILE, name)
+    assert resolved is not None and resolved[1] != name, f"{name!r} carries no placement row"
+    assert resolved[0] == PLATFORMS, f"{name!r} is placed under {resolved[0]!r}, not {PLATFORMS!r}"
+    return resolved[1]
+
+
+def _profile_holding(tmp_path, stores: dict[str, str]) -> Path:
+    """A profile home seeded with *stores*: home-relative path -> the bytes it holds.
+
+    Keys are paths, not names joined to contents by a separator, because two of the rows are
+    DIRECTORIES and a spelling that cannot say so would seed a loose file where the contract has a
+    tree -- a pass that moved nothing would then look like a pass that moved the wrong thing. Every
+    store is POPULATED for the same reason: a row this pass moves has to have something to move,
+    and a store seeded empty would let a pass that only ``rmdir``\\ ed it pass for one that
+    relocated it.
+    """
+    home = tmp_path / "data" / "profiles" / "creator"
+    home.mkdir(parents=True)
+    for relative, contents in stores.items():
+        path = home / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(contents, encoding="utf-8")
+    return home
+
+
+def test_the_platforms_pass_moves_a_populated_root_store_and_drains_the_root(tmp_path):
+    """What the ``platforms`` tuple entry bought, and the only thing it could have bought.
+
+    A placement row with no pass behind it is the ``check_home`` verdict ``misplaced`` that never
+    changes, and a pass that moves it under a reader that still spells the root produces an adapter
+    that silently stops finding its own tokens -- no error, an auth prompt. So this asserts the
+    move itself: the store lands at the destination the table gives, its bytes intact, and the root
+    spelling is GONE rather than copied, which is what stops the two spellings from drifting apart
+    the way ``spawn-ledger.json`` did.
+    """
+    payload = '{"T1": {"token": "xoxb-root"}}'
+    home = _profile_holding(tmp_path, {"slack_tokens.json": payload})
+    root_store = home / "slack_tokens.json"
+    destination = home / _platforms_home("slack_tokens.json")
+
+    report = migrate_profile_home(home)
+
+    assert not report.conflicts, report.conflicts
+    assert destination.is_file(), f"slack_tokens.json did not reach {destination}"
+    assert destination.read_text(encoding="utf-8") == payload, "the store was rewritten in transit"
+    assert not root_store.exists(), "the store was copied, not moved"
+    assert str(root_store) in report.moved, sorted(report.moved)
+
+
+def test_the_platforms_pass_moves_a_root_directory_store_and_is_idempotent(tmp_path):
+    """The DIRECTORY rows, whose merge mode is ``unit`` because they hold no filename extension.
+
+    ``google_chat_user_tokens/`` is per-user refresh tokens, one file per address, so the home-root
+    copy is a whole directory rather than a loose file and the move has to carry a tree. The second
+    run is part of the claim rather than a formality: a pass that reported the same directory on
+    every CLI startup would be one nobody could turn on, and the marker it would otherwise use is a
+    home-root entry this series' own validator reports as undeclared.
+    """
+    payload = '{"refresh_token": "root"}'
+    home = _profile_holding(tmp_path, {"google_chat_user_tokens/ada@example.com.json": payload})
+    root_store = home / "google_chat_user_tokens"
+    destination = home / _platforms_home("google_chat_user_tokens")
+
+    first = migrate_profile_home(home)
+
+    assert not first.conflicts, first.conflicts
+    moved = destination / "ada@example.com.json"
+    assert moved.is_file(), f"the token did not reach {destination}"
+    assert moved.read_text(encoding="utf-8") == payload
+    assert not root_store.exists(), "the directory was copied, not moved"
+
+    second = migrate_profile_home(home)
+    assert not second.changed
+    assert not second.moved and not second.merged and not second.identical
+
+
+def test_a_platforms_reader_is_served_the_root_copy_until_the_pass_has_moved_it(tmp_path):
+    """The ladder property the whole relocation rests on, on the side that is easy to break.
+
+    ``get_hermes_home_path`` hands back the ROOT spelling while the root copy still has content,
+    because an install whose migration has not run yet must go on serving the state it has. Remove
+    that fallback and every reader of these ten names stops working on the first upgrade until the
+    pass completes; keep it after the pass and the root spelling never goes away, because the reader
+    is what decides. So both ends are asserted on the same home, one migration apart: the root copy
+    wins before, the destination wins after, and the answer in between is the one file that exists.
+    """
+    payload = '{"T1": {"token": "xoxb-root"}}'
+    home = _profile_holding(tmp_path, {"slack_tokens.json": payload})
+    root_store = home / "slack_tokens.json"
+    destination = home / _platforms_home("slack_tokens.json")
+
+    assert get_hermes_home_path("slack_tokens.json", category=PLATFORMS, home=home) == root_store, (
+        "an un-migrated home is no longer served the root copy it holds"
+    )
+
+    migrate_profile_home(home)
+
+    resolved = get_hermes_home_path("slack_tokens.json", category=PLATFORMS, home=home)
+    assert resolved == destination, (
+        "the reader kept the root spelling after the pass drained it: the fallback has no exit"
+    )
+    assert resolved.is_file()
+    assert resolved.read_text(encoding="utf-8") == payload
+
+
+def test_a_populated_root_store_meets_its_destination_and_the_destination_survives(tmp_path):
+    """The ``unit`` merge rule, asserted on CONTENT because "no conflicts" would not test it.
+
+    ``google_chat_user_tokens`` is a directory row, so it merges as a unit: a same-named entry on
+    both sides is one artifact already unpacked in both, the DESTINATION's copy is the
+    authoritative one, and the source's goes. A report free of conflicts is therefore the wrong
+    assertion twice over -- a pass that called every same-named entry a conflict would satisfy it,
+    and a pass that let the source win would satisfy it too. What the destination holds afterwards
+    is the only claim: the held file is still the destination's, and the source's UNIQUE file was
+    carried over rather than thrown away with the rest of the unit.
+    """
+    home = _profile_holding(
+        tmp_path,
+        {
+            "google_chat_user_tokens/ada@example.com.json": '{"owner": "root"}',
+            "google_chat_user_tokens/grace@example.com.json": '{"owner": "root"}',
+        },
+    )
+    destination = home / _platforms_home("google_chat_user_tokens")
+    destination.mkdir(parents=True)
+    held = destination / "ada@example.com.json"
+    held.write_text('{"owner": "destination"}', encoding="utf-8")
+    root_store = home / "google_chat_user_tokens"
+
+    migrate_profile_home(home)
+
+    assert held.read_text(encoding="utf-8") == '{"owner": "destination"}', (
+        "the source's copy of a same-named entry displaced the destination's own"
+    )
+    carried = destination / "grace@example.com.json"
+    assert carried.is_file() and carried.read_text(encoding="utf-8") == '{"owner": "root"}', (
+        "the unit merge discarded a file the destination did not have"
+    )
+    assert not root_store.exists(), "the source was left behind after the unit merge"
