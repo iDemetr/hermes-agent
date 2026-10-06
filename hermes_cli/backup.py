@@ -94,7 +94,12 @@ _EXCLUDED_DIRS = {
     # ROOT spelling, kept until every home has run the merge migration: a full backup must not
     # ship a second copy of the state.db it has already archived, however the home spells it.
     _QUICK_SNAPSHOTS_LEGACY_ROOT_DIR,
-    "checkpoints",      # session-hash-keyed trajectory caches — regenerated, don't port
+    # The /rollback shadow store now lives under ``backups/``, which the entry above already
+    # covers, but this name is kept for the same reason as the ROOT snapshot spelling: matching
+    # is against path components, so it also excludes a home the merge migration has not
+    # reached. A full backup must not ship a second copy of the store it is archiving, and the
+    # store is regenerable from the projects that still exist.
+    "checkpoints",
     # Live CDP browser profiles: Chromium holds their SQLite DBs exclusively locked while running
     # and sqlite3.backup() retries SQLITE_BUSY forever, hanging the backup. Regenerable anyway.
     "browser-profiles",

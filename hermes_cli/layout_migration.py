@@ -887,6 +887,13 @@ def subcategory_relocations(
     entries ``browser-use`` and ``terminal`` are NOT among them, and the grouping holds no
     directory entries, so ``mode`` is decided from the name exactly as it is there rather
     than from a hand-written per-entry rule.
+
+    An entry whose SOURCE already equals its TARGET is skipped, and it has to be: this pass
+    exists to gather an entry loose in its parent category, and a grouping that declares a
+    home-root entry it placed at the grouping's own path (``backups/checkpoints``) has nothing
+    loose to gather. Handed to :func:`merge_tree` it would be handed one path twice, and
+    ``target == child`` then makes the unit merge discard every entry and ``src.rmdir()``
+    delete the tree -- on every CLI startup, silently.
     """
     groups: list[tuple[SubcategoryRelocation, ...]] = []
     for subcategory in layout.subcategories(side):
@@ -895,13 +902,16 @@ def subcategory_relocations(
         entries: list[SubcategoryRelocation] = []
         for name in subcategory.entries:
             resolved = layout.classify(side, name)
+            source = f"{subcategory.parent}/{name}"
             if resolved is None or resolved[1] == name:
                 continue  # nothing to gather: the entry never had a loose copy to move
+            if resolved[1] == source:
+                continue  # source IS the target: merge_tree would discard the tree against itself
             entries.append(
                 SubcategoryRelocation(
                     subcategory=subcategory.name,
                     name=name,
-                    source=f"{subcategory.parent}/{name}",
+                    source=source,
                     target=resolved[1],
                     merge="date" if PurePosixPath(name).suffix else "unit",
                 )

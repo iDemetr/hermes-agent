@@ -10,6 +10,7 @@ import copy
 import json
 import logging
 import os
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from hermes_cli.auth_constants import _decode_jwt_claims
@@ -800,8 +801,13 @@ def _heal_forked_single_use_oauth_grants(provider_id: str) -> Optional[dict[str,
     with _auth_store_lock():
         profile_store = (
             _load_auth_store(profile_path) if profile_path.exists() else {"providers": {}})
-        with _auth_store_lock(target_path=root_path):
-            root_store = _load_auth_store(root_path) if root_path.exists() else {"providers": {}}
+        # ``_file_lock`` CREATES ``<root>/auth.lock`` as a side effect of taking the lock, so a
+        # root store that is not there must not be locked: the profile would leave a lock file
+        # guarding a nonexistent store. Root's singleton grant can still be live without a root
+        # auth.json, so the pass runs either way — unlocked there.
+        root_exists = root_path.exists()
+        with (_auth_store_lock(target_path=root_path) if root_exists else nullcontext()):
+            root_store = _load_auth_store(root_path) if root_exists else {"providers": {}}
             run = _HealPass(profile_store, root_store, provider_id, root_singleton)
             run.heal_pool_rows()
             run.heal_provider_block()

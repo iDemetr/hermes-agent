@@ -50,7 +50,7 @@ def plan_data_removal(home: Path, project: Path, userdata: Path | None = None) -
         get_hermes_home_path("gateway.lock", category="runtime", home=home),
         get_hermes_home_path(".backup.lock", category="runtime", home=home),
         home / "runtime" / "active_sessions.lock", home / "cron" / ".tick.lock",
-        store_lock_path(home / "checkpoints"),
+        store_lock_path(get_hermes_home_path("checkpoints", category="backups", home=home)),
     }
     if home == machine:
         protected.add(machine / "profiles")
