@@ -153,8 +153,9 @@ before they bite.
   (`WECOM_*`, `SMS_*`/`TWILIO_*`, `QQ_*`, `HASS_*`, `EMAIL_*`);
 - gateway-wide channel policy `GATEWAY_ALLOW_ALL_USERS` / `GATEWAY_ALLOWED_USERS` and the
   relay enrollment identity `GATEWAY_RELAY_ID` / `GATEWAY_RELAY_SECRET` / `GATEWAY_RELAY_DELIVERY_KEY`;
-- for `--clone-all`, per-bot state files **and directories** (`platforms/`, pairing ledgers,
-  `google_chat_user_tokens/`, `<platform>_*`).
+- for `--clone-all`, the whole per-bot state category and any straggler state files still sitting at
+  the home root (the `platforms/` tree — per-platform tokens, pairing ledgers, dedup and rule
+  stores — plus any legacy `<platform>_*` files an un-migrated home still has at the root).
 
 Credentials that a messaging adapter shares with a non-channel capability — `HASS_TOKEN`/`HASS_URL`
 (also the Home Assistant plugin's tools; plugin adapters declare these as `shared_env_prefixes`), `TWILIO_*` (also the telephony skill), `EMAIL_*` (also

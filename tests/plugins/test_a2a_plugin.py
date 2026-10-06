@@ -275,9 +275,15 @@ class TestOutboundRedaction:
 
 class TestAudit:
     def test_audit_writes_jsonl(self, monkeypatch, tmp_path):
+        from hermes_constants import get_hermes_home_path
+
         monkeypatch.setenv("HERMES_HOME", str(tmp_path))
         security.audit("inbound", "peer-y", "task-1", "hello world")
-        audit_file = tmp_path / "a2a_audit.jsonl"
+        # Where it lands is the contract's business; that it lands INSIDE the home and appends a
+        # well-formed record is the invariant. ``platforms`` is never scaffolded, so the writer
+        # owning its parent is part of that.
+        audit_file = get_hermes_home_path("a2a_audit.jsonl", category="platforms")
+        assert audit_file.is_relative_to(tmp_path)
         assert audit_file.exists()
         rec = json.loads(audit_file.read_text().strip().splitlines()[-1])
         assert rec["direction"] == "inbound"

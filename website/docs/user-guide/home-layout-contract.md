@@ -219,7 +219,6 @@ Entries that once sat at a home root and now live inside a category. Rows are or
 | `google_token.json` | `platforms/google_chat/token.json` | Per-platform adapter state: pairing stores, sessions, tokens, sidecars. |
 | `google_chat_user_oauth_pending` | `platforms/google_chat/user_oauth_pending` | Per-platform adapter state: pairing stores, sessions, tokens, sidecars. |
 | `google_chat_user_tokens` | `platforms/google_chat/user_tokens` | Per-platform adapter state: pairing stores, sessions, tokens, sidecars. |
-| `bot_relay` | `platforms/relay` | Per-platform adapter state: pairing stores, sessions, tokens, sidecars. |
 | `slack_tokens.json` | `platforms/slack/tokens.json` | Per-platform adapter state: pairing stores, sessions, tokens, sidecars. |
 | `.backup.lock` | `runtime/backup.lock` | Ephemeral process state: active sessions, sandboxes, spawn trees, the spawn ledger, install locks. |
 | `bot-desktop` | `runtime/bot-desktop` | Ephemeral process state: active sessions, sandboxes, spawn trees, the spawn ledger, install locks. |
