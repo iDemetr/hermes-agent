@@ -23,11 +23,14 @@ def install_key(project_root: Path) -> str:
 
 
 def dependency_home_root() -> Path:
-    """Scope dependency state like a process launched in the active home.
+    """The DATA-root home whose profile-scoped state is managed: a named profile's
+    context lands on that profile's root, not on the profile dir itself.
 
-    An explicit override still resolves through the data root so a named
-    profile's context lands on that profile's root, not on the profile dir
-    itself; only the un-overridden case follows the install side.
+    Machine payload must NOT ride this resolver. A bound profile scope (multiplex
+    gateway, tui_gateway, cron ticker) redirects it to the data root, so anything
+    derived from here lands in user data for exactly those processes. ``installs``
+    is declared install-side in the layout contract and anchors on the install
+    root instead -- see :func:`installs_root`.
     """
     from hermes_constants import get_default_hermes_root, get_hermes_home_override
 
@@ -36,7 +39,19 @@ def dependency_home_root() -> Path:
 
 
 def installs_root() -> Path:
-    return dependency_home_root() / "installs"
+    """Per-install dependency payload, on the INSTALL root.
+
+    ``installs`` is machine payload: declared install-side in the layout contract
+    (``INSTALL_CATEGORIES``/``INSTALL_ROOT_ENTRIES``, absent from the data side),
+    and ``hermes_cli.layout_migration`` lists it in MACHINE_PAYLOAD, so the
+    migrator already moves it here. Deriving it from :func:`dependency_home_root`
+    instead sent it to the DATA root whenever a profile scope was bound, and the
+    process that ran under that scope staged a fresh install there -- an
+    undeclared residue beside a complete copy already on the install root.
+    Anchoring on the install root gives every process one location regardless of
+    which profile scope it is serving.
+    """
+    return get_install_root_dir() / "installs"
 
 
 def install_state_dir(project_root: Path) -> Path:
