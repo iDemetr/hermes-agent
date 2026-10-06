@@ -1466,6 +1466,12 @@ DEFAULT_CONFIG = {
         # land here AND agent-facing instructions name this path; expanded (~, ${VAR}), relative to
         # HERMES_HOME, scanned alongside the local dir.
         "create_dir": "",
+        # Where sync_skills drops bundled (built-in) skills instead of the profile-local
+        # ~/.hermes/skills/ (empty = current behaviour); expanded (~, ${VAR}), relative to
+        # HERMES_HOME. NOTE: setting it INVERTS the read-only contract above — sync then
+        # writes into this root, so it must be one of external_dirs or the profile never
+        # reads back what sync wrote.
+        "bundled_dest": "",
         # In a git checkout, <root>/.hermes/skills/ and <root>/.agents/skills/ load as the
         # highest-precedence tier — ONLY if the root is in trusted_project_dirs. false = no scan, no
         # untrusted-skills notice.
