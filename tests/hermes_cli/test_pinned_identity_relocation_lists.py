@@ -210,23 +210,25 @@ def test_a_relocated_name_on_the_data_side_is_still_excluded_at_both_spellings()
     destination named here too.
 
     ``DEFAULT_EXPORT_EXCLUDE_ROOT`` spelled ``source-checks`` as a bare literal while the contract
-    placed it at ``cache/source-checks`` — so the only spelling a real home has was the one the
-    list did not name, and the export packaged a runtime memo instead of skipping it. Derived
-    through ``contract_relpaths(..., side=DATA)`` it now carries both stages, and the live spelling
-    is asserted to be the one present rather than the one assumed.
+    placed it at ``cache/source-checks`` — so the list named one of the two spellings of a
+    relocated name, and an exclude list that skips a stage is wrong whether or not anything
+    currently reaches that stage (today the export callback drops the whole top-level ``cache``
+    entry via PM_RUNTIME_ROOT_DIRS, so the missing row was not the thing keeping the live
+    spelling out of an archive). Derived through ``contract_relpaths(..., side=DATA)`` it now
+    carries both stages, and both are derived from the contract rather than assumed.
     """
+    from hermes_cli.home_data_layout import contract_relpaths
     from hermes_cli.profiles import DEFAULT_EXPORT_EXCLUDE_ROOT
 
     resolved = layout.classify(layout.DATA, "source-checks")
     assert resolved is not None, "the memo must be declared on the side that owns it"
-    destination, root_spelling = resolved[1], "source-checks"
-    assert destination != root_spelling
-    assert destination in DEFAULT_EXPORT_EXCLUDE_ROOT, (
-        f"{destination!r} is not excluded; a migrated home would start exporting the memo"
+    destination = resolved[1]
+    stages = contract_relpaths("source-checks", side=layout.DATA)
+    assert len(stages) == 2 and destination in stages, (
+        f"the name must have two stages with the contract's destination among them; got {stages!r}"
     )
-    assert root_spelling in DEFAULT_EXPORT_EXCLUDE_ROOT, (
-        f"{root_spelling!r} dropped from the exclude list; the root copy is still shipped otherwise"
-    )
+    for spelling in stages:
+        assert spelling in DEFAULT_EXPORT_EXCLUDE_ROOT, spelling
     assert layout.classify(layout.PROFILE, "source-checks") is None, (
         "the profile side must not still claim a name the data side now owns"
     )

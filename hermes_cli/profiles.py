@@ -253,10 +253,14 @@ _DEFAULT_EXPORT_EXCLUDE_ROOT = DEFAULT_EXPORT_EXCLUDE_ROOT = frozenset({
     "auth.lock", "active_profile", *contract_relpaths(".update_check"),
     # Derived like every sibling rather than spelled: ``source-checks`` is declared on the DATA
     # side (hermes_home_layout.DATA_ROOT_ENTRIES), so the PROFILE table this list otherwise reads
-    # has no row for it and the bare literal was the only thing naming it -- which meant the live
-    # ``cache/source-checks`` spelling, the one every migrated home actually has, was NOT excluded
-    # and got shipped. The failure direction is what decides it: a stale entry in an exclude list
-    # skips one file, a missing one packages runtime state into an archive handed to someone.
+    # has no row for it and the bare literal was the only thing naming it -- which left the list
+    # naming ONE spelling of a name that has two, the stale ``source-checks`` at the root while the
+    # contract's destination is ``cache/source-checks``. That is a correctness defect in the list,
+    # not a leak the bare literal opened: an exclude list has to name every spelling of a
+    # relocated name, because the direction a stale entry fails in is the safe one (it skips one
+    # file) while a missing one packages runtime state into an archive handed to someone.
+    # Separately, this row is not what keeps the live spelling out of an archive today -- the
+    # export callback drops the whole top-level ``cache`` entry via PM_RUNTIME_ROOT_DIRS.
     *contract_relpaths("source-checks", side=hermes_home_layout.DATA),
     "errors.log",
     *contract_relpaths(".hermes_history"),

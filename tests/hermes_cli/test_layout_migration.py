@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import os
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
@@ -871,6 +871,87 @@ def test_the_pending_messages_category_is_reachable_by_the_pass(tmp_path):
     # Idempotent: the second run has nothing left to move, and re-running must not
     # re-create an empty category beside a home that has already converged.
     assert not migrate_profile_home(home).moved
+
+
+def test_the_bundled_skills_opt_out_marker_is_reachable_by_the_pass(tmp_path):
+    """``skills`` is the same defect ``pending-messages`` was, on the row the opt-out lives on.
+
+    ``PROFILE_ROOT_ENTRIES`` declares ``.no-bundled-skills -> skills/.no-bundled-skills`` and
+    every reader resolves that row rather than joining a literal (``tools.skills_sync``,
+    ``hermes_cli.profiles.no_bundled_skills_marker_path``), so nothing writes the root spelling
+    any more. What ``skills`` was missing from ``RELOCATED_PROFILE_CATEGORIES`` -- the tuple the
+    pass iterates -- meant the marker never left the root: the populated-ROOT fallback in
+    ``get_hermes_home_path`` kept serving the opt-out, so the home looked healthy while the
+    validator reported ``misplaced`` on every run and nothing ever moved. A row in the contract
+    says where a name BELONGS; only this list says the pass can GET it there.
+
+    So the assertion is the MOVE, for the same reason as ``pending-messages``: an absent category
+    and a category whose readers are already repointed produce an identical report.
+    """
+    home = tmp_path / "profiles" / "creator"
+    marker = _stamp(home / ".no-bundled-skills", 0)
+    marker.write_text("opted out\n", encoding="utf-8")
+
+    report = migrate_profile_home(home)
+
+    canonical = home / "skills" / ".no-bundled-skills"
+    assert canonical.is_file(), f"opt-out stranded at the root; report={report.as_dict()}"
+    assert canonical.read_text(encoding="utf-8") == "opted out\n", "the payload has to survive"
+    assert not (home / ".no-bundled-skills").exists(), "the root spelling must be drained"
+    assert not report.conflicts, report.conflicts
+
+    # Idempotent: a second run has nothing left to move.
+    assert not migrate_profile_home(home).moved
+
+
+def test_every_home_root_relocation_is_reachable_by_the_pass_or_declared_exempt():
+    """The rule the two placement tables between them do not state on their own.
+
+    A home-root row whose destination differs from its name can only ever be moved if the pass
+    walks the category that destination names, because that tuple -- not the contract -- is what
+    the pass iterates. So the contract row and the mover can disagree silently and the disagreement
+    is invisible from either side: ``check_home_layout`` compares DISK against the table, so a
+    missing category reads as ``misplaced`` forever and nothing else. That is the blocker twice
+    (``pending-messages``, then ``skills``), and both times every individual assertion stayed
+    green.
+
+    So the assertion is the CROSS-REFERENCE, derived from both tables: take every relocation row
+    from the contract, take every category the pass walks, and require the first path segment of
+    each row to be covered. A category in neither is a gap this fails. A category in
+    ``PROFILE_CATEGORIES_WITHOUT_A_HOME_ROOT_PASS`` is not a gap but a DECISION -- ``platforms``
+    is relocated by the DATA-root pass and deliberately left alone here -- and declaring it is what
+    lets this be a rule rather than an observation of the table as it stands today.
+
+    Both sides are read from the tables: no name is written down here, so a category added to
+    either one is covered the moment it exists rather than needing this test edited with it.
+    """
+    from hermes_home_layout import PROFILE, root_entries
+    from hermes_cli.layout_migration import (
+        PROFILE_CATEGORIES_WITHOUT_A_HOME_ROOT_PASS,
+        RELOCATED_PROFILE_CATEGORIES,
+    )
+
+    rows = {
+        name: dest
+        for name, dest in root_entries(PROFILE).items()
+        if dest != name  # an identity row is not a relocation, so it is not this pass's problem
+    }
+    walked = set(RELOCATED_PROFILE_CATEGORIES) | set(PROFILE_CATEGORIES_WITHOUT_A_HOME_ROOT_PASS)
+    unreachable: dict[str, list[str]] = {}
+    for name, dest in sorted(rows.items()):
+        category = PurePosixPath(dest).parts[0]
+        if category not in walked:
+            unreachable.setdefault(category, []).append(f"{name} -> {dest}")
+
+    assert not unreachable, (
+        "placement rows no pass can move; their category is in neither "
+        "RELOCATED_PROFILE_CATEGORIES nor PROFILE_CATEGORIES_WITHOUT_A_HOME_ROOT_PASS: "
+        f"{unreachable}"
+    )
+    assert not set(RELOCATED_PROFILE_CATEGORIES) & set(PROFILE_CATEGORIES_WITHOUT_A_HOME_ROOT_PASS), (
+        "the exemption says this pass does not walk the category; listing it as walked too is two "
+        "homes for one fact"
+    )
 
 
 def test_a_populated_legacy_alias_converges_while_an_empty_one_is_only_retired(tmp_path):

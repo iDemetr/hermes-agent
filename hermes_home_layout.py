@@ -640,10 +640,15 @@ PROFILE_ROOT_ENTRIES: dict[str, str] = {
     # NOT here any more: ``source-checks``. It was a PROFILE ``cache`` row and is a DATA ``cache``
     # row now, at the same ``cache/source-checks`` spelling -- see the ``DATA_ROOT_ENTRIES`` row
     # for why the axis that separated the copies was the home, not anything about the answer.
-    # A profile home that still holds the copy is reported as an ``undeclared`` name, which is the
-    # honest verdict for a directory nothing writes there: the memo is memoized per INSTALL (its
-    # filename is the install's id) and shared by every profile through the data root, so the
-    # per-profile copy is a leftover rather than a second live location.
+    # The memo is memoized per INSTALL (its filename is the install's id) and shared by every
+    # profile through the data root, so a per-profile copy is a leftover rather than a second live
+    # location. Dropping the row here leaves those copies behind SILENTLY, and the validator
+    # cannot report them: ``check_home`` reads the home ROOT only -- one ``iterdir()``, and every
+    # bucket built from those names -- so ``<profile>/cache/source-checks/`` is neither
+    # ``misplaced`` nor ``undeclared``, and nothing walks into a category to change that (the
+    # junctions ``lsp`` and ``pets`` really are are why). Nothing reads the copies and nothing
+    # moves them either; each is one ~600-byte TTL memo, and there is no report saying they are
+    # there. That is the cost of the move, stated rather than papered over.
     "sandboxes": "runtime/sandboxes",
     "terminal-sessions": "runtime/terminal-sessions",
     "spawn-trees": "runtime/spawn-trees",
