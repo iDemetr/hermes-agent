@@ -40,7 +40,7 @@ Every top-level directory a home can hold, and what may be deleted from it. The 
 | `state` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. | No | Created on first write |
 | `runtime` | Ephemeral process state: active sessions, sandboxes, spawn trees, the spawn ledger, install locks. | Yes | Created on first write |
 | `logs` | Append-only diagnostics: agent.log, errors.log, gateway.log, curator/. | Yes | Scaffolded |
-| `backups` | Operator-recoverable copies, kept so a previous state can be restored: pre-update full archives, pre-update quick snapshots, config backups and the pre-update db .bak files. | No | Created on first write |
+| `backups` | Operator-recoverable copies, kept so a previous state can be restored: pre-update full archives, pre-update quick snapshots, config backups, the pre-update db .bak files, and the /rollback shadow store at checkpoints/ (git objects deduplicated across every working directory this profile has snapshotted). | No | Created on first write |
 | `platforms` | Per-platform adapter state: pairing stores, sessions, tokens, sidecars. | No | Created on first write |
 | `sessions` | Gateway session records and exports. | No | Scaffolded |
 | `memories` | Long-lived agent memory: MEMORY.md, USER.md. | No | Scaffolded |
@@ -48,7 +48,6 @@ Every top-level directory a home can hold, and what may be deleted from it. The 
 | `plugins` | Installed plugins and their install metadata. | No | Scaffolded |
 | `cron` | Scheduled jobs, job locks, execution ledger. | No | Scaffolded |
 | `hooks` | User hooks. | No | Scaffolded |
-| `checkpoints` | Turn checkpoints and rollback state. | No | Created on first write |
 | `lsp` | Regenerable npm staging tree for language servers: node_modules plus the linked binaries in bin/. | Yes | Created on first write |
 | `desktop` | Desktop app per-profile state. | No | Created on first write |
 | `gateway-service` | Generated service wrappers (gateway.cmd/.vbs). | No | Created on first write |
@@ -129,6 +128,14 @@ Fetched provider model catalogs and the capability metadata derived from them: w
 | `openrouter_curated_catalog.json` | `cache/models/openrouter_curated_catalog.json` |
 | `router_catalog.json` | `cache/models/router_catalog.json` |
 
+#### `backups/checkpoints` (inside `backups`)
+
+The /rollback shadow store: one git object database deduplicated across every working directory this profile has snapshotted (refs/hermes/<hash16> per project, store/ the shared git internals, .last_prune the auto-prune marker). A checkpoint is a copy kept so an earlier turn can be recovered, which is what backups/ is for; it is the LARGEST tree in a real profile, and the one whose size is why 'hermes checkpoints prune' exists.
+
+| Entry at the home root | Lives now at |
+| --- | --- |
+| `checkpoints` | `backups/checkpoints` |
+
 ## Pinned names
 
 :::warning Never move one of these
@@ -167,11 +174,12 @@ Entries that once sat at a home root and now live inside a category. Rows are or
 
 ### Profile side
 
-24 further root entries map a name to itself and are left out of the table: they are the categories of this side, and the category table above is where they live, saying which 9 of them a fresh home scaffolds and which 16 appear on first write.
+23 further root entries map a name to itself and are left out of the table: they are the categories of this side, and the category table above is where they live, saying which 9 of them a fresh home scaffolds and which 15 appear on first write.
 
 | At the home root | Canonical path | What it is |
 | --- | --- | --- |
-| `state-snapshots` | `backups` | Operator-recoverable copies, kept so a previous state can be restored: pre-update full archives, pre-update quick snapshots, config backups and the pre-update db .bak files. |
+| `state-snapshots` | `backups` | Operator-recoverable copies, kept so a previous state can be restored: pre-update full archives, pre-update quick snapshots, config backups, the pre-update db .bak files, and the /rollback shadow store at checkpoints/ (git objects deduplicated across every working directory this profile has snapshotted). |
+| `checkpoints` | `backups/checkpoints` | Operator-recoverable copies, kept so a previous state can be restored: pre-update full archives, pre-update quick snapshots, config backups, the pre-update db .bak files, and the /rollback shadow store at checkpoints/ (git objects deduplicated across every working directory this profile has snapshotted). |
 | `browser-use` | `cache/browser-use` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
 | `moa-traces` | `cache/moa-traces` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
 | `context_length_cache.yaml` | `cache/models/context_length.yaml` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |

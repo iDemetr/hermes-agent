@@ -122,7 +122,8 @@ _CLONE_ALL_HISTORY_EXCLUDE_ROOT: frozenset[str] = frozenset({
         for base in contract_relpaths("state.db")
         for name in (base, f"{base}-shm", f"{base}-wal", f"{base}-journal")
     ),
-    "sessions", "backups", "state-snapshots", "checkpoints",
+    "sessions", "backups", "state-snapshots",
+    *contract_relpaths("checkpoints"),
     "cron",
 })
 
@@ -254,7 +255,7 @@ _DEFAULT_EXPORT_EXCLUDE_ROOT = DEFAULT_EXPORT_EXCLUDE_ROOT = frozenset({
     *contract_relpaths(".hermes_history"),
     # Caches (regenerated on use)
     "image_cache", "audio_cache", "document_cache",
-    "browser_screenshots", "checkpoints",
+    "browser_screenshots", *contract_relpaths("checkpoints"),
     *contract_relpaths("sandboxes"),
     "logs",                 # gateway logs
 }) | PM_RUNTIME_ROOT_DIRS
