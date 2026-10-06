@@ -377,9 +377,13 @@ _DID_SUFFIX = (
 # ``tests/tools/test_credential_files.py::test_per_service_token_still_mounts`` pins it). Adding
 # the relocated spelling here would deny the read surface and silently un-mount the google-workspace
 # credential on every migrated home, where nothing would say why. The exfil surfaces are covered
-# without it: media delivery denies both spellings (``gateway.platforms.base._ROOT_CREDENTIAL_PATHS``,
-# the documented superset of this set) and the dashboard Files tab denies the whole category
-# (``hermes_cli/web_routers/files.py``). Writes are denied tree-wide below.
+# without it, but NOT uniformly, and the difference is worth stating rather than rounding off:
+#   - ``google_token.json``: media delivery denies BOTH spellings
+#     (``gateway.platforms.base._ROOT_CREDENTIAL_PATHS``, the documented superset of this set).
+#   - ``slack_tokens.json``: media delivery has NO rung for this name at either spelling, so it is
+#     covered only by the write deny below and by the dashboard Files tab.
+#   - the whole ``platforms/`` category is denied to the dashboard (any path component,
+#     ``hermes_cli/web_routers/files.py``) and denied tree-wide for writes below.
 _CREDENTIAL_FILE_NAMES = (
     "auth.json", "auth.lock", ".anthropic_oauth.json", ".env", "webhook_subscriptions.json",
     os.path.join("auth", "google_oauth.json"), os.path.join("cache", "bws_cache.json"),

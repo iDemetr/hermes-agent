@@ -81,12 +81,13 @@ _SENSITIVE_MANAGED_FILE_BASENAMES = frozenset({
 # still expose ``mcp-tokens/<server>.json``; match on ANY path component so the
 # trees are blocked wherever they sit under the root, no HERMES_HOME resolution.
 #
-# ``platforms`` joins them as a whole CATEGORY rather than per file: the contract moves eleven
-# stores into it across six subdirectories and four basenames carrying no credential signal
-# (``token.json`` is the new basename of google_token.json and names nothing anywhere else), so
-# basenames would both miss the two directory rows and have to be re-added per row — the same
-# per-literal drift this file exists to stop. Nothing under a profile's ``platforms/`` is
-# user-authored content worth browsing: it is adapter-owned credential and ledger material.
+# ``platforms`` joins them as a whole CATEGORY rather than per file: the contract moves ten
+# profile-side stores into it across four subdirectories, and two of the rows are DIRECTORIES whose
+# new basenames carry no credential signal (``token.json`` is the new basename of google_token.json
+# and names nothing anywhere else), so basenames would both miss the directory rows and have to be
+# re-added per row — the same per-literal drift this file exists to stop. Nothing under a profile's
+# ``platforms/`` is user-authored content worth browsing: it is adapter-owned credential and ledger
+# material.
 _SENSITIVE_MANAGED_DIR_NAMES = frozenset({"mcp-tokens", "pairing", "platforms"})
 
 
