@@ -30,7 +30,7 @@ def plan_data_removal(home: Path, project: Path, userdata: Path | None = None) -
     protected = {
         project.resolve(), base_venv(project).resolve(), store_root(project).resolve(),
         installs_root().resolve(), machine / "tools", machine / "bin", machine / "cache",
-        install / "tools", install / "bin", install / "installs", install / "cache",
+        install / "tools", install / "bin", install / "cache",
         install / "install_id",
         # The spawn ledger, at the ONLY place it lives: the data root's ``state`` category
         # (``hermes_home_layout.DATA_ROOT_ENTRIES`` ->

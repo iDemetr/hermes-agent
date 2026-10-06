@@ -78,14 +78,22 @@ def test_install_payload_ignores_a_bound_profile_scope(tmp_path, monkeypatch):
     try:
         # The home still follows the bound scope -- that is what the profile and
         # plugin readers need. Machine payload must not follow it.
+        assert runtime_paths.dependency_home_boundary() == data_root
         assert runtime_paths.dependency_home_root() == data_root
         assert runtime_paths.installs_root() == installs
         assert runtime_paths.install_state_dir(project) == installs / runtime_paths.install_key(project)
+        # Three separate questions, three resolvers. A bound scope moves the data-root pair
+        # (it is scoped to the profile's install root) and does NOT move machine payload.
+        # plugin_profiles_root is the data-root pair's ``profiles`` segment, so it tracks it.
+        assert runtime_paths.plugin_profiles_root() == data_root / "profiles"
     finally:
         reset_hermes_home_override(token)
 
     assert runtime_paths.installs_root() == installs
     assert runtime_paths.install_state_dir(project) == installs / runtime_paths.install_key(project)
+    # Unscoped, the data-root resolvers land on the install root -- that is the
+    # single-tree arrangement, where the two roots are one directory.
+    assert runtime_paths.plugin_profiles_root() == install_root / "profiles"
 
 
 def test_named_context_profile_shares_its_install_root(tmp_path, monkeypatch):
