@@ -796,7 +796,19 @@ _ROOT_CREDENTIAL_PATHS = (
     # of them under ``state/``, so the resolver refuses them — and a denylist that only knows the
     # root spelling would silently stop blocking the session store once they land.
     os.path.join("state", ".env"), os.path.join("state", "auth.json"),
-    *_sqlite_files(os.path.join("state", "state.db")))
+    *_sqlite_files(os.path.join("state", "state.db")),
+    # Forward-looking: the ``platforms/`` spelling of a root-credential row above whose contract row
+    # moves it. ``google_token.json`` is the live one — it IS a Google OAuth refresh token, and a
+    # denylist that still knows only the root spelling stops blocking the moment the store lands
+    # under ``platforms/google_chat/``. Spelled as a destination, not resolved, for the same reason
+    # the ``state/`` rows are: this list is built at import, before any home is known.
+    #
+    # ``slack_tokens.json`` is deliberately NOT here, and neither is its destination: it has no root
+    # rung in this list either, so adding only the destination would make an unmigrated home
+    # DELIVERABLE at a moment when it used to be blocked — the guard getting stricter because of an
+    # unrelated data move, with nothing to explain it. Curating that name into the root list is a
+    # separate, deliberate decision; closing a relocation regression is not the place to make it.
+    os.path.join("platforms", "google_chat", "token.json"))
 
 
 def _profile_cache_roots() -> List[Path]:
