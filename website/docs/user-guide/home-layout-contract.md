@@ -199,7 +199,6 @@ Entries that once sat at a home root and now live inside a category. Rows are or
 | `plugin_toolset_keys.json` | `cache/plugin_toolset_keys.json` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
 | `.skills_prompt_snapshot.json` | `cache/prompt-snapshot.json` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
 | `schema_columns.json` | `cache/schema_columns.json` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
-| `source-checks` | `cache/source-checks` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
 | `terminal` | `cache/terminal` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
 | `tool_discovery_cache.json` | `cache/tool_discovery_cache.json` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
 | `gateway-exit-diag.log` | `logs/gateway-exit-diag.log` | Append-only diagnostics: agent.log, errors.log, gateway.log, curator/. |
@@ -263,6 +262,7 @@ Entries that once sat at a home root and now live inside a category. Rows are or
 
 | At the home root | Canonical path | What it is |
 | --- | --- | --- |
+| `source-checks` | `cache/source-checks` | Regenerable cross-profile data. Safe to delete. |
 | `kanban.db` | `kanban/kanban.db` | Kanban boards, workspaces and the kanban database. |
 | `bot_relay` | `platforms/relay` | Cross-profile platform state and relay queues. |
 | `shared-state.db` | `shared/shared-state.db` | Cross-profile state the user manages: the shared credential stores and the shared state database. |

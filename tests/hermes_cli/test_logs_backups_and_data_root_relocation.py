@@ -184,6 +184,10 @@ _DATA_READERS = {
     "spawn-ledger.json": lambda root: importlib.import_module(
         "hermes_cli.process_identity"
     )._ledger_path(),
+    # The update memo. Production resolves it with no ``root`` argument (the memo belongs to the
+    # install, so the data root is the only base it has); the fixture's ``data_root`` IS that root,
+    # so the two agree and this entry asserts the destination.
+    "source-checks": lambda root: get_data_root_path("source-checks", category="cache"),
 }
 
 # Contract rows this pass relocates that have NO reader in Python, so none was repointed and
