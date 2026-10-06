@@ -233,10 +233,18 @@ def _bot_relay_outbox_sig():
     signal, exactly like the pairing store. See #92760, #93091.
     """
     global _bot_relay_outbox_seen
-    home = _watcher_home()
-    root = home.parent.parent if home.parent.name == "profiles" else home
+    import contextlib
+
+    from tools.bot_mode_probe import _hermes_root
+    from tools.bot_relay import relay_root
+
+    # ``_hermes_root`` is the writer's own climb (tools.bot_mode_dm reaches enqueue_envelope
+    # through it), so reader and writer cannot drift: ``relay_root`` resolves the contract row
+    # only for the DATA root and plain-joins anything else, so without the climb a multiplexed
+    # profile's watcher would read ``<profile>/bot_relay/outbox`` while the agent writes to the
+    # data root's.
     with contextlib.suppress(OSError):
-        for entry in (root / "bot_relay" / "outbox").iterdir():
+        for entry in (relay_root(_hermes_root(_watcher_home())) / "outbox").iterdir():
             if entry.name.endswith(".json"):
                 _bot_relay_outbox_seen = max(_bot_relay_outbox_seen, _watcher_mtime_ns(entry) or 0)
     return _bot_relay_outbox_seen or None

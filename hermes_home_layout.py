@@ -660,12 +660,13 @@ PROFILE_ROOT_ENTRIES: dict[str, str] = {
     # the root spelling; the tuple entry is the last step of that repointing, not a substitute for it.
     #
     # NOT here: ``bot_relay``. It looks like the eleventh member of this group and is not: nothing
-    # reads a per-profile ``<profile>/bot_relay/``. The only reader of the name is
-    # ``tools/bot_relay.py::relay_root``, and it resolves the DATA row below and climbs to the data
-    # root — as does ``tui_gateway/change_watcher.py::_bot_relay_outbox_sig``. A row here would
-    # declare a position no reader consults, which is how a table starts asserting futures (the same
-    # argument the ``cache/.uv_self_update_stamp`` note above makes). The DATA row is the real one;
-    # do not "restore" this name from it.
+    # reads a per-profile ``<profile>/bot_relay/``. Its only reader, ``tools/bot_relay.py::relay_root``,
+    # resolves the DATA row below — and plain-joins any root that is not the data root, so its callers
+    # climb first: the writer goes through ``tools.bot_mode_probe._hermes_root`` and so does the
+    # watcher that consumes the outbox (``tui_gateway/change_watcher.py::_bot_relay_outbox_sig``). A row
+    # here would declare a position no reader consults, which is how a table starts asserting futures
+    # (the same argument the ``cache/.uv_self_update_stamp`` note above makes). The DATA row is the real
+    # one; do not "restore" this name from it.
     "projects.db": "state/projects.db",
     "verification_evidence.db": "state/verification_evidence.db",
     "response_store.db": "state/response_store.db",
@@ -680,6 +681,24 @@ PROFILE_ROOT_ENTRIES: dict[str, str] = {
     "feishu_comment_rules.json": "platforms/feishu/comment_rules.json",
     "feishu_comment_pairing.json": "platforms/feishu/comment_pairing.json",
     "feishu_seen_message_ids.json": "platforms/feishu/seen_message_ids.json",
+    # The per-user members of the Google OAuth set, which the rows above do NOT cover: the
+    # contract places the ``google_chat_user_tokens`` and ``google_chat_user_oauth_pending``
+    # DIRECTORIES, and these are loose files sitting BESIDE them that the same flows write. Left
+    # undeclared they are ``undeclared`` on every profile home that ever ran google-workspace
+    # setup or the Google Chat ``/setup-files`` flow, which is a permanent validator failure the
+    # migration can never converge.
+    #
+    # Declared IN PLACE (``name -> name``) rather than relocated: every writer still joins the root
+    # spelling, and a row whose destination differs from its name is a relocation -- which would
+    # make the profile pass move a file its writers would then recreate at the root. Moving them
+    # under ``platforms/google_chat/`` is the right layout, but it belongs with the repointing of
+    # those writers and with a decision on ``_ROOT_CREDENTIAL_PATHS``, which today has no rung for
+    # this name at either spelling.
+    "google_chat_user_token.json": "google_chat_user_token.json",
+    "google_chat_user_oauth_pending.json": "google_chat_user_oauth_pending.json",
+    "google_chat_user_client_secret.json": "google_chat_user_client_secret.json",
+    "google_client_secret.json": "google_client_secret.json",
+    "google_oauth_pending.json": "google_oauth_pending.json",
     "honcho.json": "state/memory/honcho.json",
     "mem0.json": "state/memory/mem0.json",
     # NOT here, and not on this side at all any more: ``.hermes-update-in-progress`` (and its
