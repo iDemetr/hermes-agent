@@ -451,7 +451,7 @@ def _cleanup_local_tree(bundled_dir: Path, bundled_skills: List[Tuple[str, Path]
         local_copy = local_root / skill_src.relative_to(bundled_dir)
         if not local_copy.is_dir():
             continue
-        if _dir_hash(local_copy) != _dir_hash(skill_src):
+        if dir_hash(local_copy) != dir_hash(skill_src):
             say(f"  ⚠ {skill_name}: local copy at {local_copy} differs from the bundled source — "
                 f"kept; it is scanned first and takes priority over {bundled_dest}.")
             continue
@@ -525,65 +525,88 @@ def sync_skills(quiet: bool = False) -> dict:
     bundled_dir = _get_bundled_dir()
     if not bundled_dir.exists():
         return _empty_sync_result()
-    _skills_dir().mkdir(parents=True, exist_ok=True)
-    bundled_skills = _discover_bundled_skills(bundled_dir)
-    if essential_only:
-        bundled_skills = [(name, src) for name, src in bundled_skills if name in ESSENTIAL_SKILLS]
-    _cleanup_local_tree(bundled_dir, bundled_skills, quiet)
-    suppressed = _read_suppressed_names()
-    # With skills.bundled_dest the write root is ours: external_dirs no longer covers it, so a
-    # copy already there means "already synced", not "defer to external" — skip both the index
-    # and (via the empty set) the _defer_to_external branch. Unset: unchanged behaviour.
-    external_index = _build_external_skill_index() if _bundled_dest() is None else set()
-    st = _SyncState(manifest=_read_manifest(), quiet=quiet)
+    # Five profiles write ONE tree when skills.bundled_dest is set, and _replace_skill_dir's
+    # .bak dance has no recovery for a concurrent writer — serialize the whole write phase.
+    # Capture OUTSIDE the body's try: skill_file_lock raises OSError on contention (Windows
+    # msvcrt.LK_LOCK gives up after 10s) and the body raises OSError too; one try around both
+    # would silently swallow the body's failures. Unset key: no lock, code runs as before.
+    lock = None
+    if _bundled_dest() is not None:
+        from tools.skill_usage import skill_file_lock  # lazy, like bundled_dest_validation
+        lock = skill_file_lock(_write_root() / ".locks" / "sync.lock")
+        try:
+            lock.__enter__()
+        except OSError as e:
+            shared = _bundled_dest()
+            logger.warning("Another profile is already syncing the shared bundled skills root "
+                           "%s (%s) — skipping this run", shared, e)
+            if not quiet:
+                print(f"  (another profile is already syncing the shared bundled skills root "
+                      f"{shared} — skipping this run; it will retry later)")
+            return _empty_sync_result()
+    try:
+        _skills_dir().mkdir(parents=True, exist_ok=True)
+        bundled_skills = _discover_bundled_skills(bundled_dir)
+        if essential_only:
+            bundled_skills = [(name, src) for name, src in bundled_skills if name in ESSENTIAL_SKILLS]
+        _cleanup_local_tree(bundled_dir, bundled_skills, quiet)
+        suppressed = _read_suppressed_names()
+        # With skills.bundled_dest the write root is ours: external_dirs no longer covers it, so a
+        # copy already there means "already synced", not "defer to external" — skip both the index
+        # and (via the empty set) the _defer_to_external branch. Unset: unchanged behaviour.
+        external_index = _build_external_skill_index() if _bundled_dest() is None else set()
+        st = _SyncState(manifest=_read_manifest(), quiet=quiet)
 
-    for skill_name, skill_src in bundled_skills:
-        # Curator-pruned built-ins must not resurrect on every update; essentials are exempt.
-        if skill_name in suppressed and skill_name not in ESSENTIAL_SKILLS:
-            st.suppressed.append(skill_name)
-            continue
-        dest = _compute_relative_dest(skill_src, bundled_dir)
-        bundled_hash = dir_hash(skill_src)
-        # Recoveries run BEFORE classification so a missing dest isn't misread as user-deleted.
-        _recover_orphan_backup(dest)
-        if not dest.exists() and skill_name in st.manifest and _recover_renamed_skill(st, skill_name, dest):
-            st.relocated.append(skill_name)
-        if skill_name in external_index:
-            _defer_to_external(st, skill_name, dest, bundled_hash)
-        elif skill_name not in st.manifest:
-            _install_new_skill(st, skill_name, skill_src, dest, bundled_hash)
-        elif dest.exists():
-            _update_existing_skill(st, skill_name, skill_src, dest, bundled_hash)
-        else:
-            st.skipped += 1  # in manifest but not on disk — user deleted it
-    # Clean manifest entries for skills removed upstream once no copy is left. A dropped built-in still
-    # on disk (active or archived) keeps its entry: it is the only provenance record, and without it the
-    # copy reads as agent-authored ("Learned", editable) (#95415). Skipped when opted out: bundled_skills
-    # is only the essential set there, so cleaning would drop tracking for everything else.
-    removed = [] if essential_only else sorted(set(st.manifest) - {name for name, _ in bundled_skills})
-    present = set()
-    if removed:  # curator archive is flat: directory name == skill name
-        archive = _skills_dir() / ".archive"
-        present = {read_skill_name(md, md.parent.name) for md in _iter_active_skill_mds()} | (
-            {p.name for p in archive.iterdir() if p.is_dir()} if archive.is_dir() else set())
-    cleaned = [name for name in removed if name not in present]
-    for name in cleaned:
-        del st.manifest[name]
-    # Seed DESCRIPTION.md only into categories that received a skill above (bundled minus the
-    # deferred-to-external ones): a category with no skill left never gets a folder skeleton.
-    deferred = set(st.shadowed_by_external)
-    _seed_category_descriptions(
-        bundled_dir,
-        {_compute_relative_dest(src, bundled_dir).parent
-         for name, src in bundled_skills if name not in deferred})
-    _write_manifest(st.manifest)
-    return {
-        "copied": st.copied, "updated": st.updated, "skipped": st.skipped, "user_modified": st.user_modified,
-        "cleaned": cleaned, "suppressed": st.suppressed, "relocated": st.relocated,
-        "total_bundled": len(bundled_skills),
-        "optional_provenance_backfilled": _backfill_optional_provenance(quiet=quiet),
-        "shadowed_by_external": st.shadowed_by_external,
-        "skipped_opt_out": essential_only}  # lets callers report "opted out", not a normal sync
+        for skill_name, skill_src in bundled_skills:
+            # Curator-pruned built-ins must not resurrect on every update; essentials are exempt.
+            if skill_name in suppressed and skill_name not in ESSENTIAL_SKILLS:
+                st.suppressed.append(skill_name)
+                continue
+            dest = _compute_relative_dest(skill_src, bundled_dir)
+            bundled_hash = dir_hash(skill_src)
+            # Recoveries run BEFORE classification so a missing dest isn't misread as user-deleted.
+            _recover_orphan_backup(dest)
+            if not dest.exists() and skill_name in st.manifest and _recover_renamed_skill(st, skill_name, dest):
+                st.relocated.append(skill_name)
+            if skill_name in external_index:
+                _defer_to_external(st, skill_name, dest, bundled_hash)
+            elif skill_name not in st.manifest:
+                _install_new_skill(st, skill_name, skill_src, dest, bundled_hash)
+            elif dest.exists():
+                _update_existing_skill(st, skill_name, skill_src, dest, bundled_hash)
+            else:
+                st.skipped += 1  # in manifest but not on disk — user deleted it
+        # Clean manifest entries for skills removed upstream once no copy is left. A dropped built-in still
+        # on disk (active or archived) keeps its entry: it is the only provenance record, and without it the
+        # copy reads as agent-authored ("Learned", editable) (#95415). Skipped when opted out: bundled_skills
+        # is only the essential set there, so cleaning would drop tracking for everything else.
+        removed = [] if essential_only else sorted(set(st.manifest) - {name for name, _ in bundled_skills})
+        present = set()
+        if removed:  # curator archive is flat: directory name == skill name
+            archive = _skills_dir() / ".archive"
+            present = {read_skill_name(md, md.parent.name) for md in _iter_active_skill_mds()} | (
+                {p.name for p in archive.iterdir() if p.is_dir()} if archive.is_dir() else set())
+        cleaned = [name for name in removed if name not in present]
+        for name in cleaned:
+            del st.manifest[name]
+        # Seed DESCRIPTION.md only into categories that received a skill above (bundled minus the
+        # deferred-to-external ones): a category with no skill left never gets a folder skeleton.
+        deferred = set(st.shadowed_by_external)
+        _seed_category_descriptions(
+            bundled_dir,
+            {_compute_relative_dest(src, bundled_dir).parent
+             for name, src in bundled_skills if name not in deferred})
+        _write_manifest(st.manifest)
+        return {
+            "copied": st.copied, "updated": st.updated, "skipped": st.skipped, "user_modified": st.user_modified,
+            "cleaned": cleaned, "suppressed": st.suppressed, "relocated": st.relocated,
+            "total_bundled": len(bundled_skills),
+            "optional_provenance_backfilled": _backfill_optional_provenance(quiet=quiet),
+            "shadowed_by_external": st.shadowed_by_external,
+            "skipped_opt_out": essential_only}  # lets callers report "opted out", not a normal sync
+    finally:
+        if lock is not None:
+            lock.__exit__(None, None, None)
 
 
 def _rmtree_writable(path: Path) -> None:
