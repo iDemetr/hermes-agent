@@ -937,6 +937,13 @@ class TestResetBundledSkill:
         assert (dest / "SKILL.md").exists()
 
 
+def _marker(home):
+    """The opt-out marker path as production resolves it (the layout contract, not a literal)."""
+    import tools.skills_sync as ss
+
+    return ss._no_bundled_skills_marker(home)
+
+
 class TestNoBundledSkillsOptOut:
     """The .no-bundled-skills marker makes sync_skills() a no-op.
 
@@ -955,7 +962,8 @@ class TestNoBundledSkillsOptOut:
         manifest_file = skills_dir / ".bundled_manifest"
         hermes_home = tmp_path / "home"
         hermes_home.mkdir()
-        marker = hermes_home / ".no-bundled-skills"
+        marker = _marker(hermes_home)
+        marker.parent.mkdir(parents=True, exist_ok=True)
         marker.write_text("opted out\n")
 
         from contextlib import ExitStack
@@ -1002,7 +1010,7 @@ class TestOptOutToggleAndRemove:
         from tools.skills_sync_bundled_ops import set_bundled_skills_opt_out
         home = tmp_path / "home"
         home.mkdir()
-        marker = home / ".no-bundled-skills"
+        marker = _marker(home)
         with patch("tools.skills_sync.HERMES_HOME", home):
             assert not marker.exists()
             r = set_bundled_skills_opt_out(True)

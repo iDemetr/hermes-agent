@@ -126,10 +126,17 @@ _CLONE_ALL_HISTORY_EXCLUDE_ROOT: frozenset[str] = frozenset({
     "cron",
 })
 
-# Marker written by `hermes profile create --no-skills`. When present at a profile root,
-# seed_profile_skills() callers (fresh-create, `hermes update` all-profile sync, the
-# dashboard) skip bundled-skill seeding. Delete the file to opt back in.
+# Marker written by `hermes profile create --no-skills`. When present, seed_profile_skills()
+# callers (fresh-create, `hermes update` all-profile sync, the dashboard) skip bundled-skill
+# seeding. Delete the file to opt back in. A bare NAME, not a path: the layout contract row
+# places it under ``skills/``, and every reader/writer resolves it through
+# ``get_hermes_home_path`` (which honours a still-populated root spelling).
 NO_BUNDLED_SKILLS_MARKER = ".no-bundled-skills"
+
+
+def no_bundled_skills_marker_path(profile_dir: Path) -> Path:
+    """The opt-out marker for *profile_dir*, resolved from the layout contract."""
+    return get_hermes_home_path(NO_BUNDLED_SKILLS_MARKER, category="skills", home=profile_dir)
 
 # ``profile.yaml`` ``role`` values. A role grants backend capabilities (the setup toolset), so
 # only the backend writes one, and a copy of a profile (clone-all, import) never inherits it.
@@ -1467,8 +1474,10 @@ def _finish_profile_layout(profile_dir: Path, *, no_skills: bool, clone_all: boo
     # Opt-out marker read by seed_profile_skills() and `hermes update`'s all-profile sync
     # (the feature still works via the empty skills/ dir if this fails).
     if no_skills:
+        marker = no_bundled_skills_marker_path(profile_dir)
+        marker.parent.mkdir(parents=True, exist_ok=True)
         _seed_file_if_missing(
-            profile_dir / NO_BUNDLED_SKILLS_MARKER,
+            marker,
             "This profile opted out of bundled-skill seeding (`hermes profile create --no-skills`).\n"
             "Delete this file to re-enable sync on the next `hermes update`.\n",
         )
@@ -2541,7 +2550,7 @@ def resolve_profile_env(profile_name: str) -> str:
 def has_bundled_skills_opt_out(profile_dir: Path) -> bool:
     """Return True if the profile opted out of bundled-skill seeding."""
     try:
-        return (profile_dir / NO_BUNDLED_SKILLS_MARKER).exists()
+        return no_bundled_skills_marker_path(profile_dir).exists()
     except OSError:
         return False
 # ---- END PLUGIN-COMPAT ----

@@ -663,6 +663,12 @@ PROFILE_ROOT_ENTRIES: dict[str, str] = {
     # undeclared.
     "checkpoints": "checkpoints",
     "memories": "memories",
+    # The bundled-skills opt-out marker, in the category its content is about. Its readers are
+    # ``tools/skills_sync.sync_skills`` (the seeding gate) and ``is_bundled_skills_opt_out``, plus
+    # ``hermes_cli.profiles.has_bundled_skills_opt_out``; its writers are ``profile create
+    # --no-skills`` and ``hermes skills opt-out``. ``get_hermes_home_path`` honours a populated
+    # ROOT copy, so a home whose migration has not run keeps its opt-out.
+    ".no-bundled-skills": "skills/.no-bundled-skills",
     "skills": "skills",
     "plugins": "plugins",
     "cron": "cron",
@@ -945,22 +951,14 @@ _ROOT_ENTRIES: dict[str, dict[str, str]] = {
 PROFILE_IDENTITY_FILES: tuple[str, ...] = (
     "config.yaml", "SOUL.md",
     "profile.yaml",
-    # ``.no-bundled-skills`` is a MARKER, and it is pinned for the marker's own reason rather
-    # than for any of the four above: its location is what it is, because the file's entire
-    # meaning is "this profile opted out" and both readers resolve it as a bare
-    # ``<home>/.no-bundled-skills`` literal with no category and no ladder to grow. The writer is
-    # ``hermes_cli.profiles`` (``profile create --no-skills``) and
-    # ``hermes_cli.skills_hub.set_bundled_skills_opt_out`` (``hermes skills opt-out``); the
-    # readers are ``tools/skills_sync.py`` (both the sync decision and the opt-in probe) and
-    # ``hermes_cli.profiles.profile_skips_bundled``. Content is three lines of human-readable
-    # prose telling the operator to delete it, which is why it is a FILE and never a category.
+    # NOT here any more: ``.no-bundled-skills``. It was pinned on the argument that its
+    # location IS its meaning and both readers spelled a bare ``<home>/.no-bundled-skills``
+    # literal with no ladder to grow. That argument described the readers, not the file: all four
+    # are in this tree, so the marker's row in ``PROFILE_ROOT_ENTRIES`` plus
+    # ``hermes_constants.get_hermes_home_path`` (which keeps a populated ROOT copy winning) gives
+    # the new->legacy ladder the pinning was standing in for. It now lives in the ``skills``
+    # category it describes, beside the bundle the opt-out is about.
     #
-    # Not in :data:`_MARKERS` either, and the two tables are not interchangeable: a marker there
-    # is DECLARED-BUT-INERT, read by no code. Four call sites read this one on every sync, so
-    # relocating it would not orphan a receipt, it would silently re-seed the bundled skills the
-    # operator opted out of -- the failure mode is a profile quietly regaining content, not a
-    # validator going quiet.
-    ".no-bundled-skills",
     # NOT here any more: ``state.db``, ``.env``, ``auth.json``. Unpinned once every reader
     # was repointed to a new->legacy ladder (``hermes_state._STATE_DB_CANDIDATES``,
     # ``hermes_constants._ENV_FILE_CANDIDATES``, ``hermes_cli.auth._AUTH_STORE_CANDIDATES``);

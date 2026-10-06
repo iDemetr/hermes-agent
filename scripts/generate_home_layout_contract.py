@@ -188,18 +188,6 @@ _PIN_REASONS: dict[tuple[str, str], str] = {
         "rather than by the `shared` category, because the category's own rows are relocation "
         "rows and this name is the one its `auth.lock` is derived from."
     ),
-    (layout.PROFILE, ".no-bundled-skills"): (
-        "A marker file whose **meaning is its location**. Written by `hermes_cli.profiles` "
-        "(`profile create --no-skills`) and `hermes_cli.skills_hub.set_bundled_skills_opt_out` "
-        "(`hermes skills opt-out`); read on every sync by `tools/skills_sync.py` and by "
-        "`hermes_cli.profiles.profile_skips_bundled`. It is pinned rather than relocated "
-        "because its readers resolve a bare `<home>/.no-bundled-skills` literal, and because "
-        "the failure of moving it is not an orphaned receipt: it is a profile that silently "
-        "regains the whole bundled skill set the operator opted out of. Its three lines of "
-        "prose are also why it is a file and never a category. It is **not** a "
-        "`DATA_ROOT_MARKERS`-style marker: those are declared-but-inert, and four call sites "
-        "read this one."
-    ),
 }
 
 
