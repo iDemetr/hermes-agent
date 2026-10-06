@@ -488,9 +488,31 @@ class SubcategoryRelocation:
 # a no-op. The reader side was already repointed: ``gateway.shutdown_flush._canonical_flush_dir``
 # resolves the contract row and writes the CATEGORY path, so nothing writes the root spelling any
 # more and the only thing standing between a spooled message and its category was this list.
+#
+# ``skills`` is that same defect a second time, on the row the bundled-skills opt-out lives on:
+# ``PROFILE_ROOT_ENTRIES`` declares ``.no-bundled-skills -> skills/.no-bundled-skills`` and every
+# reader of it resolves the contract row (``tools.skills_sync._no_bundled_skills_marker``,
+# ``hermes_cli.profiles.no_bundled_skills_marker_path`` — both
+# ``get_hermes_home_path(..., category="skills")``, neither a joined literal), which is the
+# precondition this list encodes. Without the entry the marker never left the root: the
+# populated-ROOT fallback in ``get_hermes_home_path`` kept serving the opt-out, so the home looked
+# healthy, while the validator reported ``misplaced`` on every run and nothing ever moved. That is
+# why the list is the load-bearing half of the row and the reason a contract row alone proves
+# nothing about whether the pass can reach it.
 RELOCATED_PROFILE_CATEGORIES: tuple[str, ...] = (
-    "cache", "state", "runtime", "logs", "backups", "pending-messages",
+    "cache", "state", "runtime", "logs", "backups", "pending-messages", "skills",
 )
+
+# The declared exception to "every placement row's category is in the tuple above", and it is
+# DECLARED rather than absent: the profile side places eleven home-root entries under
+# ``platforms/`` and this pass does not walk that category. The behaviour is pinned from the other
+# side by ``test_a_populated_legacy_alias_converges_while_an_empty_one_is_only_retired``, which
+# requires ``pairing -> platforms/pairing`` to be left exactly as found precisely because
+# ``platforms`` is not here. (The DATA-root pass DOES relocate ``platforms`` — see
+# :data:`RELOCATED_DATA_ROOT_CATEGORIES`.) Naming it is what lets the reachability invariant state
+# a rule instead of an observation: an unlisted category is a gap the invariant fails, this one is
+# a decision it accepts.
+PROFILE_CATEGORIES_WITHOUT_A_HOME_ROOT_PASS: tuple[str, ...] = ("platforms",)
 
 # The DATA-root categories this module relocates, same rule: a category is here because every
 # reader of its entries was repointed at the contract path. ``state`` and ``cache`` come last
