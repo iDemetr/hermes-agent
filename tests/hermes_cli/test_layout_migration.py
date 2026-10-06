@@ -918,9 +918,13 @@ def test_every_home_root_relocation_is_reachable_by_the_pass_or_declared_exempt(
     So the assertion is the CROSS-REFERENCE, derived from both tables: take every relocation row
     from the contract, take every category the pass walks, and require the first path segment of
     each row to be covered. A category in neither is a gap this fails. A category in
-    ``PROFILE_CATEGORIES_WITHOUT_A_HOME_ROOT_PASS`` is not a gap but a DECISION -- ``platforms``
-    is relocated by the DATA-root pass and deliberately left alone here -- and declaring it is what
-    lets this be a rule rather than an observation of the table as it stands today.
+    ``PROFILE_CATEGORIES_WITHOUT_A_HOME_ROOT_PASS`` is not a gap but a DEFERRAL nobody ever signed
+    off on -- ``platforms`` was relocated by the DATA-root pass, the eleven profile-side rows came
+    with it, and their readers were never repointed, so the profile-side pass does not walk the
+    category and a root copy stays reported ``misplaced`` until they are. Declaring it is still
+    what lets this be a rule rather than an observation of the table as it stands today: naming the
+    deferral is what stops the invariant failing on a gap someone is already tracking, without
+    anyone mistaking the tracking for the work.
 
     Both sides are read from the tables: no name is written down here, so a category added to
     either one is covered the moment it exists rather than needing this test edited with it.
@@ -951,6 +955,173 @@ def test_every_home_root_relocation_is_reachable_by_the_pass_or_declared_exempt(
     assert not set(RELOCATED_PROFILE_CATEGORIES) & set(PROFILE_CATEGORIES_WITHOUT_A_HOME_ROOT_PASS), (
         "the exemption says this pass does not walk the category; listing it as walked too is two "
         "homes for one fact"
+    )
+
+
+def test_every_data_root_placement_row_is_reachable_by_the_data_pass():
+    """The same cross-reference on the DATA side, where the twin defect is already a row.
+
+    Two roots, two placement tables, and until now one invariant covering only the profile's. The
+    DATA-root pass walks a tuple of its own (:data:`RELOCATED_DATA_ROOT_CATEGORIES`), so the same
+    two ways a row can be stranded are open here -- and only the first of them is a missing
+    category:
+
+    * its category is in neither the walked tuple nor an exemption, so no pass ever reaches it;
+    * its category IS walked, but :func:`category_relocations` does not EMIT the row. The DATA
+      side skips every name in :data:`INSTALL_ROOT_OWNED_ENTRIES`, on the sound ground that one
+      name must not have two homes. The skip is right; the row that trips it is not -- a name the
+      machine pass already carries onto the install root does not need a second home declared
+      under the data root, and the install side declares this one in place.
+
+    So the assertion is against the function's OUTPUT rather than against the walked tuple, because
+    "the category is walked" is the weaker half and would pass on both defects: the category can be
+    walked while the row is dropped on the way. Both sides are read from the tables and the code;
+    no name is written here.
+
+    The assertion earned its second arm on the day it was written: ``install_id``, the one name
+    both placement tables answered for, whose data-side row the install-root-owned skip dropped --
+    and on a single-tree install, where the machine pass declines because its two roots are one
+    path, dropped it with no pass left to move the file. That row is gone: the install root owns
+    the name in place, so the data side declares no home for it at all. What remains is the part
+    worth keeping -- a rule over every row rather than a row, which is why it is this test and not
+    a reproduction of ``install_id`` that would have to be deleted with it.
+    """
+    from hermes_home_layout import DATA, category_names, root_entries
+    from hermes_cli.layout_migration import (
+        RELOCATED_DATA_ROOT_CATEGORIES,
+        category_relocations,
+    )
+
+    walked = set(RELOCATED_DATA_ROOT_CATEGORIES)
+    declared = set(category_names(DATA))
+    placements = {name: dest for name, dest in root_entries(DATA).items() if dest != name}
+
+    unwalked = {
+        name: dest
+        for name, dest in placements.items()
+        if root_entries(DATA)[name].split("/", 1)[0] not in walked
+    }
+    assert not unwalked, (
+        "data-side placement rows whose category no pass walks; the category is in neither "
+        f"RELOCATED_DATA_ROOT_CATEGORIES nor any exemption: {unwalked}"
+    )
+
+    emitted = {
+        entry.relpath
+        for category in sorted(walked & declared)
+        for entry in category_relocations(DATA, category)
+    }
+    stranded = {name: dest for name, dest in placements.items() if name not in emitted}
+    assert not stranded, (
+        "data-side placement rows no pass emits: the category is walked but "
+        "category_relocations drops the row, so the validator reports the file misplaced on every "
+        "run and nothing ever moves it. A row naming a machine-payload name is the case -- "
+        "INSTALL_ROOT_OWNED_ENTRIES skips it because the install root already owns it, which makes "
+        "the data-side row a second declared home for one name: "
+        f"{stranded}"
+    )
+
+
+def test_every_relocatable_derived_row_names_a_category_a_pass_walks():
+    """The third shape of declared home, which the first two reachability arms cannot see.
+
+    ``category_relocations`` reads the placement table, ``derived_relocations`` reads
+    ``_DERIVED_ENTRIES`` through :func:`layout.classify_derived`, and those are different tables.
+    A ``DerivedEntry`` whose category is not in a walked tuple is therefore invisible to an
+    invariant built on the placement table alone: the pattern still matches, the pass still never
+    asks for that category, and a lock stays at a profile root with its validator reporting
+    ``misplaced`` on every run. Nothing today is wrong here -- every relocatable row names a
+    walked category -- and the point is that the NEXT one is caught by a rule rather than by a
+    person reading the table.
+
+    ADJACENT rows are excluded structurally, for the reason :func:`derived_relocations` gives:
+    ``category is None`` means the name belongs beside its base and moves with it, and no walked
+    category could ever reach it. Flagging them would be flagging the rule, not a gap. The
+    install side is included with an empty walked set because it declares no relocation pass at
+    all, so a relocatable row there is unreachable by construction.
+    """
+    from hermes_home_layout import DATA, INSTALL, PROFILE, derived_entries
+    from hermes_cli.layout_migration import (
+        PROFILE_CATEGORIES_WITHOUT_A_HOME_ROOT_PASS,
+        RELOCATED_DATA_ROOT_CATEGORIES,
+        RELOCATED_PROFILE_CATEGORIES,
+    )
+
+    walked_by_side = {
+        # The exemption counts as reachable here: this arm asks whether SOME pass walks the
+        # category, and the profile placement rows are judged by the same pair of tuples above.
+        PROFILE: set(RELOCATED_PROFILE_CATEGORIES) | set(PROFILE_CATEGORIES_WITHOUT_A_HOME_ROOT_PASS),
+        DATA: set(RELOCATED_DATA_ROOT_CATEGORIES),
+        INSTALL: set(),
+    }
+
+    unreachable: dict[str, list[str]] = {}
+    for side, walked in walked_by_side.items():
+        for entry in derived_entries(side):
+            if entry.category is None:
+                continue  # ADJACENT: travels with its base, and no category pass can reach it
+            if entry.category not in walked:
+                unreachable.setdefault(f"{side}:{entry.category}", []).append(
+                    f"{entry.base}{entry.prefix}*{entry.suffix}"
+                )
+
+    assert not unreachable, (
+        "relocatable derived rows no pass can reach: their category is in no walked tuple for "
+        f"their side: {unreachable}"
+    )
+
+
+def test_every_slash_free_legacy_alias_head_is_reachable_by_some_pass():
+    """``LEGACY_ALIASES`` is a fourth declared home, and it is read by neither reachability arm.
+
+    ``migrate_category_root`` ends with :func:`_legacy_dirs`, which is the only consumer of the
+    alias table, and it filters on the alias's canonical category rather than on the placement
+    table. So an alias into a category no pass walks is exactly as stranded as a placement row
+    would be -- a populated directory the reader is still being served by ``get_hermes_dir`` while
+    the pass reports it as converged -- and nothing compares the two.
+
+    Reachability is therefore asked through :func:`_legacy_dirs` itself rather than by re-deriving
+    its filter, because the filter is the thing that would have to change for a gap to open and a
+    hand-copied version of it in the test would agree with a stale table forever. And it is asked
+    over BOTH sides: the filter ignores the side argument, so the categories of two passes are
+    candidates for one alias table.
+
+    The exemption tuple is deliberately NOT in the walked set here, unlike the placement-row arm,
+    and that is the disagreement this test pins rather than smooths over: ``platforms`` is a
+    DECLARED non-goal of the profile pass while the DATA pass walks it. Judging aliases by the
+    profile's exemptions would let an alias into a category the profile deliberately never touches
+    read as reachable; judged by what is walked, an alias has to be reachable by a pass that
+    actually runs.
+
+    Alias heads containing a slash are excluded for the same reason ADJACENT derived rows are: a
+    nested head is not a home-root name, ``_legacy_dirs`` filters them out by construction, and the
+    pass that gathers them is a different one.
+    """
+    from hermes_home_layout import DATA, LEGACY_ALIASES, PROFILE
+    from hermes_cli.layout_migration import (
+        RELOCATED_DATA_ROOT_CATEGORIES,
+        RELOCATED_PROFILE_CATEGORIES,
+        _legacy_dirs,
+    )
+
+    walked_by_side = {
+        PROFILE: tuple(RELOCATED_PROFILE_CATEGORIES),
+        DATA: tuple(RELOCATED_DATA_ROOT_CATEGORIES),
+    }
+    reachable = {
+        alias
+        for side, categories in walked_by_side.items()
+        for category in categories
+        for alias, _canonical in _legacy_dirs(side, category)
+    }
+    home_root_heads = sorted(alias for alias, _canonical in LEGACY_ALIASES if "/" not in alias)
+
+    assert home_root_heads, "the alias table is empty; this arm would pass on nothing"
+    unreachable = [alias for alias in home_root_heads if alias not in reachable]
+    assert not unreachable, (
+        "legacy aliases no pass walks: a populated directory under one of these is served by "
+        "get_hermes_dir while the pass reports the home converged: "
+        f"{unreachable}"
     )
 
 
