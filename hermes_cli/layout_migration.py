@@ -503,48 +503,21 @@ class SubcategoryRelocation:
 # why the list is the load-bearing half of the row and the reason a contract row alone proves
 # nothing about whether the pass can reach it.
 RELOCATED_PROFILE_CATEGORIES: tuple[str, ...] = (
-    "cache", "state", "runtime", "logs", "backups", "pending-messages", "skills",
+    "cache", "state", "runtime", "logs", "backups", "pending-messages", "skills", "platforms",
 )
 
 # The declared DEFERMENT to "every placement row's category is in the tuple above", and it is
-# declared rather than absent, so the reachability invariant can state a rule instead of an
-# observation: an unlisted category is a gap the invariant fails, and this one is named.
+# declared rather than absent, so the reachability invariant
+# (``test_every_home_root_relocation_is_reachable_by_the_pass_or_declared_exempt``) can state a rule
+# instead of an observation: an unlisted category is a gap the invariant fails.
 #
-# It is a deferment, not a decision anyone took. The DATA-root pass moved ``platforms`` first (see
-# :data:`RELOCATED_DATA_ROOT_CATEGORIES` — it is there, and it walks this category); the eleven
-# ``PROFILE_ROOT_ENTRIES`` rows whose destination's first segment is ``platforms`` arrived with it.
-# What did NOT happen is the second half: their PROFILE-side readers were never repointed, so
-# nobody could have declared the profile side done.
-#
-# THE READERS THAT BLOCK IT are literal joins at the home root, not the contract resolver, and they
-# still name the root spelling:
-#   plugins/platforms/slack/adapter.py:6486                      ``slack_tokens.json``
-#   plugins/platforms/google_chat/adapter.py:417,532             thread_counts, bot_id
-#   plugins/platforms/google_chat/oauth.py:71,85,86              user_tokens, user_oauth_pending
-#   plugins/platforms/feishu/adapter.py:1313                      ``feishu_seen_message_ids.json``
-#   plugins/platforms/feishu/feishu_comment_rules.py:19,20,28,32  rules, pairing
-#   plugins/platforms/a2a/security.py:207                         ``a2a_audit.jsonl``
-#   skills/productivity/google-workspace/scripts/{setup.py:46,gws_bridge.py:22,google_api.py:42}
-#                                                                  ``google_token.json``
-# (the eleventh row, ``bot_relay``, is the exception that proves the others are not merely
-# un-repointed: ``tools/bot_relay.py::relay_root`` resolves the contract row and writes the
-# CATEGORY path.)
-#
-# THE HAZARD THIS NAME HIDES: adding ``platforms`` to :data:`RELOCATED_PROFILE_CATEGORIES` is the
-# obvious one-line fix and it breaks production — it moves ten credential stores out from under
-# ten literal-join readers, so each adapter silently stops finding its own tokens. Repoint the
-# readers FIRST; the tuple entry is the last step, not the first.
-#
-# The consequence meanwhile, which is permanent rather than pending: ``check_home`` on a profile
-# home holding a root copy reports ``misplaced`` for these names and ``migrate_profile_home``
-# moves nothing, so the verdict stands until the readers are repointed.
-#
-# What genuinely pins the deferral is
-# ``test_every_home_root_relocation_is_reachable_by_the_pass_or_declared_exempt``, which is the
-# test that reads THIS tuple. (``test_a_populated_legacy_alias_converges_while_an_empty_one_is_only_retired``
-# asserts an empty ``pairing/`` stub survives, but through the ``LEGACY_ALIASES`` path and without
-# reference to this tuple — it says nothing about these eleven rows.)
-PROFILE_CATEGORIES_WITHOUT_A_HOME_ROOT_PASS: tuple[str, ...] = ("platforms",)
+# Empty, and deliberately still named. ``platforms`` was the only member; its readers now resolve
+# the contract row rather than joining the root spelling, which is what made the tuple entry
+# possible — the entry was always the LAST step of that repointing, since without it the pass moves
+# nothing while ``check_home`` reports ``misplaced`` forever. The name survives the deferral it
+# recorded so the next one has a place to be declared in, rather than being rediscovered by a test
+# failure.
+PROFILE_CATEGORIES_WITHOUT_A_HOME_ROOT_PASS: tuple[str, ...] = ()
 
 # The DATA-root categories this module relocates, same rule: a category is here because every
 # reader of its entries was repointed at the contract path. ``state`` and ``cache`` come last

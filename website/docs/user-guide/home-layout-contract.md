@@ -174,7 +174,7 @@ Entries that once sat at a home root and now live inside a category. Rows are or
 
 ### Profile side
 
-23 further root entries map a name to itself and are left out of the table: they are the categories of this side, and the category table above is where they live, saying which 9 of them a fresh home scaffolds and which 15 appear on first write.
+28 further root entries map a name to itself and are left out of the table: 23 of them are this side's categories, which the category table above is where they live (saying which 9 of them a fresh home scaffolds and which 15 appear on first write), and the other 5 are plain files that correctly live at the root (`google_chat_user_client_secret.json`, `google_chat_user_oauth_pending.json`, `google_chat_user_token.json`, `google_client_secret.json`, `google_oauth_pending.json`).
 
 | At the home root | Canonical path | What it is |
 | --- | --- | --- |
@@ -219,7 +219,6 @@ Entries that once sat at a home root and now live inside a category. Rows are or
 | `google_token.json` | `platforms/google_chat/token.json` | Per-platform adapter state: pairing stores, sessions, tokens, sidecars. |
 | `google_chat_user_oauth_pending` | `platforms/google_chat/user_oauth_pending` | Per-platform adapter state: pairing stores, sessions, tokens, sidecars. |
 | `google_chat_user_tokens` | `platforms/google_chat/user_tokens` | Per-platform adapter state: pairing stores, sessions, tokens, sidecars. |
-| `bot_relay` | `platforms/relay` | Per-platform adapter state: pairing stores, sessions, tokens, sidecars. |
 | `slack_tokens.json` | `platforms/slack/tokens.json` | Per-platform adapter state: pairing stores, sessions, tokens, sidecars. |
 | `.backup.lock` | `runtime/backup.lock` | Ephemeral process state: active sessions, sandboxes, spawn trees, the spawn ledger, install locks. |
 | `bot-desktop` | `runtime/bot-desktop` | Ephemeral process state: active sessions, sandboxes, spawn trees, the spawn ledger, install locks. |
