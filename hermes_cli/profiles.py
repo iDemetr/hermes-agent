@@ -250,7 +250,14 @@ _DEFAULT_EXPORT_EXCLUDE_ROOT = DEFAULT_EXPORT_EXCLUDE_ROOT = frozenset({
     *contract_relpaths(".env"),        # API keys (dotenv)
     # ``auth.lock`` is ADJACENT to the PINNED ``auth.json`` (hermes_home_layout's derived table),
     # so it has no relocated spelling and the root name is the only one to exclude.
-    "auth.lock", "active_profile", *contract_relpaths(".update_check"), "source-checks",
+    "auth.lock", "active_profile", *contract_relpaths(".update_check"),
+    # Derived like every sibling rather than spelled: ``source-checks`` is declared on the DATA
+    # side (hermes_home_layout.DATA_ROOT_ENTRIES), so the PROFILE table this list otherwise reads
+    # has no row for it and the bare literal was the only thing naming it -- which meant the live
+    # ``cache/source-checks`` spelling, the one every migrated home actually has, was NOT excluded
+    # and got shipped. The failure direction is what decides it: a stale entry in an exclude list
+    # skips one file, a missing one packages runtime state into an archive handed to someone.
+    *contract_relpaths("source-checks", side=hermes_home_layout.DATA),
     "errors.log",
     *contract_relpaths(".hermes_history"),
     # Caches (regenerated on use)

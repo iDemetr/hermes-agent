@@ -205,6 +205,33 @@ def test_the_modules_import_without_a_relocation_row(module_name):
     assert importlib.import_module(module_name) is not None
 
 
+def test_a_relocated_name_on_the_data_side_is_still_excluded_at_both_spellings():
+    """An EXCLUSION list fails by INCLUDING, so a name declared on the DATA side needs its
+    destination named here too.
+
+    ``DEFAULT_EXPORT_EXCLUDE_ROOT`` spelled ``source-checks`` as a bare literal while the contract
+    placed it at ``cache/source-checks`` — so the only spelling a real home has was the one the
+    list did not name, and the export packaged a runtime memo instead of skipping it. Derived
+    through ``contract_relpaths(..., side=DATA)`` it now carries both stages, and the live spelling
+    is asserted to be the one present rather than the one assumed.
+    """
+    from hermes_cli.profiles import DEFAULT_EXPORT_EXCLUDE_ROOT
+
+    resolved = layout.classify(layout.DATA, "source-checks")
+    assert resolved is not None, "the memo must be declared on the side that owns it"
+    destination, root_spelling = resolved[1], "source-checks"
+    assert destination != root_spelling
+    assert destination in DEFAULT_EXPORT_EXCLUDE_ROOT, (
+        f"{destination!r} is not excluded; a migrated home would start exporting the memo"
+    )
+    assert root_spelling in DEFAULT_EXPORT_EXCLUDE_ROOT, (
+        f"{root_spelling!r} dropped from the exclude list; the root copy is still shipped otherwise"
+    )
+    assert layout.classify(layout.PROFILE, "source-checks") is None, (
+        "the profile side must not still claim a name the data side now owns"
+    )
+
+
 # ``--clone-all``: the session store at both stages, a control entry that shares the relocated
 # directory, and a same-named look-alike nested under a skill where it is user data.
 #

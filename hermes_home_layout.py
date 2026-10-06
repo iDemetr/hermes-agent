@@ -637,7 +637,13 @@ PROFILE_ROOT_ENTRIES: dict[str, str] = {
     # file.
     "pending_messages": "pending-messages",
     "plugin-update-checks": "cache/plugin-update-checks",
-    "source-checks": "cache/source-checks",
+    # NOT here any more: ``source-checks``. It was a PROFILE ``cache`` row and is a DATA ``cache``
+    # row now, at the same ``cache/source-checks`` spelling -- see the ``DATA_ROOT_ENTRIES`` row
+    # for why the axis that separated the copies was the home, not anything about the answer.
+    # A profile home that still holds the copy is reported as an ``undeclared`` name, which is the
+    # honest verdict for a directory nothing writes there: the memo is memoized per INSTALL (its
+    # filename is the install's id) and shared by every profile through the data root, so the
+    # per-profile copy is a leftover rather than a second live location.
     "sandboxes": "runtime/sandboxes",
     "terminal-sessions": "runtime/terminal-sessions",
     "spawn-trees": "runtime/spawn-trees",
@@ -841,6 +847,25 @@ DATA_ROOT_ENTRIES: dict[str, str] = {
     # through ``get_data_root_path``, so no reader adopts the root-while-populated legacy
     # spelling; the row is the migration and validation surface, not a second writer.
     "spawn-ledger.json": "state/spawn-ledger.json",
+    # The update memo, and it is HERE for the same reason the ledger is, arrived at by the same
+    # argument: one file per INSTALLATION, read and written by every profile. The memo is keyed on
+    # ``(root, head, origin, branch, channel, embedded, branchOverride)`` -- ``home`` used to be in
+    # that tuple too, and it was the only field of the nine that does not change the ANSWER. Every
+    # other field is either the checkout being compared or user-config a profile may set
+    # differently (``updates.channel`` in the profile's own ``config.yaml``; the Desktop branch
+    # setting), so those keep separating profiles that genuinely differ. ``home`` split one answer
+    # into N copies that were byte-identical apart from the field naming the copy.
+    #
+    # The file NAME is the install's own id (``hermes_cli.update_channel.install_id``), so it was
+    # already an install-wide filename living in a per-profile directory: the placement contradicted
+    # the key. The reader is ``hermes_cli.source_check.check_for_updates``, and it resolves through
+    # ``get_data_root_path`` like every other data-side name -- no profile enumeration anywhere.
+    #
+    # It is a ``cache`` row and not a ``state`` one: it is a regenerable answer with a 24h TTL, and
+    # deleting it costs one update probe. Declared on the DATA side, ``category_relocations``
+    # relocates a populated root copy through the ordinary data-root ``cache`` pass, so an install
+    # whose memo still sits at the data root is moved, not stranded.
+    "source-checks": "cache/source-checks",
     "bot_relay": "platforms/relay",
     "install_id": "state/install_id",
     # The TUI's flash-free theme boot cache (``ui-tui/src/lib/themeBoot.ts``,

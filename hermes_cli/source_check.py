@@ -17,7 +17,7 @@ from urllib.parse import quote
 import urllib.error
 import urllib.request
 
-from hermes_constants import get_hermes_cache_path, get_hermes_home
+from hermes_constants import get_data_root_path, get_hermes_home
 from hermes_cli.source_releases import OFFICIAL_REPOSITORY, _GITHUB_ORIGIN, resolve_source_target
 
 logger = logging.getLogger(__name__)
@@ -436,11 +436,16 @@ def check_for_updates(*, install_root: Path | None = None, home: Path | None = N
         result["channel"] = channel
     else:
         result["branch"] = selected_branch
-    identity = {"root": str(root), "home": str(home), "head": co.head, "origin": co.origin, "branch": selected_branch,
+    # No ``home`` in the identity: it is the redundant axis, and it is the only reason this memo
+    # used to be per-profile. Every other field is a genuine input to the ANSWER (the checkout it
+    # compares, the channel/branch a profile may configure differently), so two profiles that
+    # configure the same thing share one record, and two that do not still cannot read each
+    # other's -- ``_cached_status`` compares this dict whole.
+    identity = {"root": str(root), "head": co.head, "origin": co.origin, "branch": selected_branch,
                 "channel": channel, "embedded": embedded, "branchOverride": branch is not None, "channelProtocol": 1}
     cache_file = (
         Path(cache_path) if cache_path is not None
-        else get_hermes_cache_path("source-checks", home=home) / f"{install_id(root)}.json"
+        else get_data_root_path("source-checks", category="cache") / f"{install_id(root)}.json"
     )
     cached = None if force else _cached_status(cache_file, identity, now)
     if cached is not None:
