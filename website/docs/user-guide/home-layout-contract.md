@@ -267,7 +267,6 @@ Entries that once sat at a home root and now live inside a category. Rows are or
 | `bot_relay` | `platforms/relay` | Cross-profile platform state and relay queues. |
 | `shared-state.db` | `shared/shared-state.db` | Cross-profile state the user manages: the shared credential stores and the shared state database. |
 | `.backup.lock` | `state/.backup.lock` | Cross-profile runtime state: the backup slot, install id and the TUI's boot hint. |
-| `install_id` | `state/install_id` | Cross-profile runtime state: the backup slot, install id and the TUI's boot hint. |
 | `spawn-ledger.json` | `state/spawn-ledger.json` | Cross-profile runtime state: the backup slot, install id and the TUI's boot hint. |
 | `tui-theme-boot.json` | `state/tui-theme-boot.json` | Cross-profile runtime state: the backup slot, install id and the TUI's boot hint. |
 

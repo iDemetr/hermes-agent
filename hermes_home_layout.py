@@ -653,6 +653,14 @@ PROFILE_ROOT_ENTRIES: dict[str, str] = {
     "terminal-sessions": "runtime/terminal-sessions",
     "spawn-trees": "runtime/spawn-trees",
     "bot-desktop": "runtime/bot-desktop",
+    # Eleven rows whose destination's first segment is ``platforms``, and the PROFILE-side
+    # relocation of them is DEFERRED — see
+    # ``hermes_cli.layout_migration.PROFILE_CATEGORIES_WITHOUT_A_HOME_ROOT_PASS`` for the reader
+    # list and the hazard. In short: the DATA-root pass relocates ``platforms``, these rows arrived
+    # with it, their profile-side readers are still literal joins at the home root, and the
+    # profile-side pass therefore does not walk this category. Declaring the rows here states where
+    # they belong; it does not claim anything has moved. A root copy is reported ``misplaced`` and
+    # stays put until those readers are repointed.
     "bot_relay": "platforms/relay",
     "projects.db": "state/projects.db",
     "verification_evidence.db": "state/verification_evidence.db",
@@ -872,7 +880,29 @@ DATA_ROOT_ENTRIES: dict[str, str] = {
     # whose memo still sits at the data root is moved, not stranded.
     "source-checks": "cache/source-checks",
     "bot_relay": "platforms/relay",
-    "install_id": "state/install_id",
+    # NOT here: ``install_id``. The install root owns this name IN PLACE --
+    # ``INSTALL_ROOT_ENTRIES["install_id"] = "install_id"``, with the identity lock beside it as
+    # the ADJACENT row there -- and ``hermes_cli.layout_migration.MACHINE_PAYLOAD`` already
+    # carries it off the data root, the same pass and the same ``merge="date"`` rule the two build
+    # receipts above get. A data-side row claiming ``state/install_id`` was therefore a declaration
+    # with no pass on either side to honour it, and the two root arrangements fail it differently:
+    #
+    # * on a SPLIT install the machine pass MOVES the file, so the row names a position nothing
+    #   occupies and no reader ever consults it -- the defect is invisible exactly where the tree
+    #   looks healthy;
+    # * on a SINGLE-TREE install the two roots are the same path, so the machine pass returns at
+    #   once with nothing to converge and the data pass DROPS the row
+    #   (:data:`layout_migration.INSTALL_ROOT_OWNED_ENTRIES`, derived from ``MACHINE_PAYLOAD``, is
+    #   what skips it -- correctly, on the ground that one name must not have two homes). The file
+    #   then sits at the root reported ``misplaced`` forever, with no pass willing to move it.
+    #
+    # The build stamps' argument above is this one too, and it is a gap there rather than a
+    # resolution only because the install side that now exists could not yet hold plain root
+    # FILES: a row on ``DATA_ROOT_ENTRIES`` is a statement about the data root, and this name is
+    # filed on the install root. Declaring it here as well is what put one name in two tables
+    # answering for two different roots -- the contradiction ``DATA_ROOT_IDENTITY_FILES`` already
+    # documents at ``active_profile``. One row, on the side that owns the name, is the whole fix.
+    #
     # The TUI's flash-free theme boot cache (``ui-tui/src/lib/themeBoot.ts``,
     # resolved against ``HERMES_HOME``). It belongs in ``state/``, not ``cache/``: it is not
     # regenerable data a user is losing anything by wiping, it is the hint the next launch
@@ -936,10 +966,11 @@ DATA_ROOT_ENTRIES: dict[str, str] = {
 # rows give at ``active_profile``: a name that no table accounts for is one the validator
 # reports as an ``undeclared`` regression. Before this side existed, pointing the validator at
 # the install root produced exactly that -- it read the root through the PROFILE and DATA
-# tables, so ``install_id`` was told it belonged at ``state/install_id``. That verdict was not
-# wrong about the DATA root, which really does place it under ``state/``; it was wrong about
-# this one, where the root spelling is the correct answer. Two roots, one name, two spellings,
-# and a validator with no way to tell which root it had been handed.
+# tables, so ``install_id`` was told it belonged at ``state/install_id``. Two roots, one name,
+# two spellings, and a validator with no way to tell which root it had been handed. Both sides
+# have since been corrected rather than one side overruled: this table declares the name where
+# it lives, and ``DATA_ROOT_ENTRIES`` no longer declares a ``state/`` home for it at all, so
+# neither root is handed a verdict the other contradicts.
 #
 # They are NOT :data:`_IDENTITY_FILES` members, which is a decision rather than an oversight.
 # Pinning is for a name this commit cannot repoint, and here every owner is in this tree:
