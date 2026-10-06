@@ -653,15 +653,19 @@ PROFILE_ROOT_ENTRIES: dict[str, str] = {
     "terminal-sessions": "runtime/terminal-sessions",
     "spawn-trees": "runtime/spawn-trees",
     "bot-desktop": "runtime/bot-desktop",
-    # Eleven rows whose destination's first segment is ``platforms``, and the PROFILE-side
-    # relocation of them is DEFERRED — see
-    # ``hermes_cli.layout_migration.PROFILE_CATEGORIES_WITHOUT_A_HOME_ROOT_PASS`` for the reader
-    # list and the hazard. In short: the DATA-root pass relocates ``platforms``, these rows arrived
-    # with it, their profile-side readers are still literal joins at the home root, and the
-    # profile-side pass therefore does not walk this category. Declaring the rows here states where
-    # they belong; it does not claim anything has moved. A root copy is reported ``misplaced`` and
-    # stays put until those readers are repointed.
-    "bot_relay": "platforms/relay",
+    # Ten rows whose destination's first segment is ``platforms``. ``platforms`` is in
+    # ``hermes_cli.layout_migration.RELOCATED_PROFILE_CATEGORIES``, so the profile pass walks this
+    # category and a root copy is moved on the next run rather than reported ``misplaced`` forever.
+    # That holds because every reader of these ten now resolves the contract row instead of joining
+    # the root spelling; the tuple entry is the last step of that repointing, not a substitute for it.
+    #
+    # NOT here: ``bot_relay``. It looks like the eleventh member of this group and is not: nothing
+    # reads a per-profile ``<profile>/bot_relay/``. The only reader of the name is
+    # ``tools/bot_relay.py::relay_root``, and it resolves the DATA row below and climbs to the data
+    # root — as does ``tui_gateway/change_watcher.py::_bot_relay_outbox_sig``. A row here would
+    # declare a position no reader consults, which is how a table starts asserting futures (the same
+    # argument the ``cache/.uv_self_update_stamp`` note above makes). The DATA row is the real one;
+    # do not "restore" this name from it.
     "projects.db": "state/projects.db",
     "verification_evidence.db": "state/verification_evidence.db",
     "response_store.db": "state/response_store.db",

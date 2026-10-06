@@ -80,7 +80,14 @@ _SENSITIVE_MANAGED_FILE_BASENAMES = frozenset({
 # match). The browser can descend into subdirs, so a basename-only guard would
 # still expose ``mcp-tokens/<server>.json``; match on ANY path component so the
 # trees are blocked wherever they sit under the root, no HERMES_HOME resolution.
-_SENSITIVE_MANAGED_DIR_NAMES = frozenset({"mcp-tokens", "pairing"})
+#
+# ``platforms`` joins them as a whole CATEGORY rather than per file: the contract moves eleven
+# stores into it across six subdirectories and four basenames carrying no credential signal
+# (``token.json`` is the new basename of google_token.json and names nothing anywhere else), so
+# basenames would both miss the two directory rows and have to be re-added per row — the same
+# per-literal drift this file exists to stop. Nothing under a profile's ``platforms/`` is
+# user-authored content worth browsing: it is adapter-owned credential and ledger material.
+_SENSITIVE_MANAGED_DIR_NAMES = frozenset({"mcp-tokens", "pairing", "platforms"})
 
 
 def _is_sensitive_filename(name: str) -> bool:
