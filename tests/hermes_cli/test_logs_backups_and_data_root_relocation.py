@@ -159,6 +159,15 @@ _PROFILE_READERS = {
     "state-snapshots": lambda home: importlib.import_module(
         "hermes_cli.backup"
     )._quick_snapshot_root(home),
+    # The /rollback shadow store. Its accessor is a real production callable rather than the
+    # bare resolver: ``tools.checkpoint_manager._resolve_checkpoint_base`` exists precisely
+    # because the import-time ``CHECKPOINT_BASE`` freezes to the LAUNCH profile under the
+    # multiplexed gateway, so the resolver is the seam that makes the answer per-call. Asserting
+    # the resolver itself would be the vacuous half of the pair; this asserts the thing that
+    # reads it.
+    "checkpoints": lambda home: importlib.import_module(
+        "tools.checkpoint_manager"
+    )._resolve_checkpoint_base(),
 }
 
 # Every reader this change repointed on the DATA side.
@@ -175,6 +184,10 @@ _DATA_READERS = {
     "spawn-ledger.json": lambda root: importlib.import_module(
         "hermes_cli.process_identity"
     )._ledger_path(),
+    # The update memo. Production resolves it with no ``root`` argument (the memo belongs to the
+    # install, so the data root is the only base it has); the fixture's ``data_root`` IS that root,
+    # so the two agree and this entry asserts the destination.
+    "source-checks": lambda root: get_data_root_path("source-checks", category="cache"),
 }
 
 # Contract rows this pass relocates that have NO reader in Python, so none was repointed and

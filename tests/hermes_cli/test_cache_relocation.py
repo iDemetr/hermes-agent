@@ -102,7 +102,7 @@ _READERS = {
     )._discovery_cache_path(),
     # ``schema_columns.json`` is the one reader with no callable that hands back its path: the
     # only resolution site is inline in ``SessionSchemaMixin._parse_schema_columns``, so the
-    # reader IS the resolver call it makes — the same exception ``source-checks`` below is.
+    # reader IS the resolver call it makes.
     "schema_columns.json": lambda: get_hermes_cache_path("schema_columns.json"),
 }
 
@@ -112,9 +112,10 @@ _DIR_READERS = {
     "plugin-update-checks": lambda: importlib.import_module(
         "hermes_cli.plugins_cadence"
     )._marker_path().parent,
-    "source-checks": lambda: importlib.import_module("hermes_cli.source_check").get_hermes_cache_path(
-        "source-checks"
-    ),
+    # NOT here: ``source-checks``. It was a profile ``cache`` row and is a DATA ``cache`` row
+    # now (``hermes_home_layout.DATA_ROOT_ENTRIES``) -- the memo is keyed on the install, not on
+    # the profile that happened to ask. Its reader is covered on the data side in
+    # ``test_logs_backups_and_data_root_relocation.py`` (``_DATA_READERS``).
     # ``_traces_enabled_and_dir`` is the seam rather than the path helper because it is the
     # only production code that decides this directory at all — and it returns None until
     # ``moa.save_traces`` is on, which the home fixture below turns on so the reader is
@@ -209,8 +210,8 @@ def test_an_empty_legacy_directory_does_not_shadow_the_canonical_path(home):
     """The #27602 rule, restated for these three: a bare directory is scaffolding, not
     legacy use. Served from it, the canonical path would be ignored because of a stub that
     holds nothing."""
-    (home / "source-checks").mkdir()
-    assert _DIR_READERS["source-checks"]() == home / _declared("source-checks")
+    (home / "plugin-update-checks").mkdir()
+    assert _DIR_READERS["plugin-update-checks"]() == home / _declared("plugin-update-checks")
 
 
 def test_the_migration_moves_a_populated_home_and_is_idempotent(home):
@@ -234,8 +235,8 @@ def test_the_migration_moves_a_populated_home_and_is_idempotent(home):
         assert target.exists(), f"{entry.relpath} did not reach {target}"
         assert not (home / entry.relpath).exists(), f"{entry.relpath} was copied, not moved"
     # A directory's payload travelled whole rather than being flattened.
-    moved = (home / _declared("source-checks")) / "payload.json"
-    assert moved.read_text(encoding="utf-8") == "source-checks"
+    moved = (home / _declared("plugin-update-checks")) / "payload.json"
+    assert moved.read_text(encoding="utf-8") == "plugin-update-checks"
 
     second = migrate_category_root(home, category=CACHE_CATEGORY)
     assert not second.changed

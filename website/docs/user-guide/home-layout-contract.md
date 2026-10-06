@@ -40,7 +40,7 @@ Every top-level directory a home can hold, and what may be deleted from it. The 
 | `state` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. | No | Created on first write |
 | `runtime` | Ephemeral process state: active sessions, sandboxes, spawn trees, the spawn ledger, install locks. | Yes | Created on first write |
 | `logs` | Append-only diagnostics: agent.log, errors.log, gateway.log, curator/. | Yes | Scaffolded |
-| `backups` | Operator-recoverable copies, kept so a previous state can be restored: pre-update full archives, pre-update quick snapshots, config backups and the pre-update db .bak files. | No | Created on first write |
+| `backups` | Operator-recoverable copies, kept so a previous state can be restored: pre-update full archives, pre-update quick snapshots, config backups, the pre-update db .bak files, and the /rollback shadow store at checkpoints/ (git objects deduplicated across every working directory this profile has snapshotted). | No | Created on first write |
 | `platforms` | Per-platform adapter state: pairing stores, sessions, tokens, sidecars. | No | Created on first write |
 | `sessions` | Gateway session records and exports. | No | Scaffolded |
 | `memories` | Long-lived agent memory: MEMORY.md, USER.md. | No | Scaffolded |
@@ -48,7 +48,6 @@ Every top-level directory a home can hold, and what may be deleted from it. The 
 | `plugins` | Installed plugins and their install metadata. | No | Scaffolded |
 | `cron` | Scheduled jobs, job locks, execution ledger. | No | Scaffolded |
 | `hooks` | User hooks. | No | Scaffolded |
-| `checkpoints` | Turn checkpoints and rollback state. | No | Created on first write |
 | `lsp` | Regenerable npm staging tree for language servers: node_modules plus the linked binaries in bin/. | Yes | Created on first write |
 | `desktop` | Desktop app per-profile state. | No | Created on first write |
 | `gateway-service` | Generated service wrappers (gateway.cmd/.vbs). | No | Created on first write |
@@ -129,6 +128,14 @@ Fetched provider model catalogs and the capability metadata derived from them: w
 | `openrouter_curated_catalog.json` | `cache/models/openrouter_curated_catalog.json` |
 | `router_catalog.json` | `cache/models/router_catalog.json` |
 
+#### `backups/checkpoints` (inside `backups`)
+
+The /rollback shadow store: one git object database deduplicated across every working directory this profile has snapshotted (refs/hermes/<hash16> per project, store/ the shared git internals, .last_prune the auto-prune marker). A checkpoint is a copy kept so an earlier turn can be recovered, which is what backups/ is for; it is the LARGEST tree in a real profile, and the one whose size is why 'hermes checkpoints prune' exists.
+
+| Entry at the home root | Lives now at |
+| --- | --- |
+| `checkpoints` | `backups/checkpoints` |
+
 ## Pinned names
 
 :::warning Never move one of these
@@ -142,7 +149,6 @@ These names must stay at their side's home root. They are not all pinned for the
 | `config.yaml` | Identity detection. `hermes_constants._HERMES_HOME_MARKERS` reads it to decide a directory is a Hermes home at all, so moving it makes the home an ordinary folder. |
 | `SOUL.md` | Identity detection (`_PROFILE_IDENTITY_MARKERS`). |
 | `profile.yaml` | Identity detection (`_PROFILE_IDENTITY_MARKERS`). |
-| `.no-bundled-skills` | A marker file whose **meaning is its location**. Written by `hermes_cli.profiles` (`profile create --no-skills`) and `hermes_cli.skills_hub.set_bundled_skills_opt_out` (`hermes skills opt-out`); read on every sync by `tools/skills_sync.py` and by `hermes_cli.profiles.profile_skips_bundled`. It is pinned rather than relocated because its readers resolve a bare `<home>/.no-bundled-skills` literal, and because the failure of moving it is not an orphaned receipt: it is a profile that silently regains the whole bundled skill set the operator opted out of. Its three lines of prose are also why it is a file and never a category. It is **not** a `DATA_ROOT_MARKERS`-style marker: those are declared-but-inert, and four call sites read this one. |
 | `gateway.sock` | **Its location is part of what it is.** `gateway/control_socket.resolve_server_socket_path` keeps the socket at the home root only while the whole path fits `_MAX_UNIX_PATH` (100 bytes, a margin under the `sun_path` cap); a deeper home gets the socket in the temp dir plus the pointer below. Inserting `state/` makes every path six bytes longer, which does not move that boundary — it pushes *more* homes over it. It is also a live bind address: the migration renames, and a renamed socket is an address every already-connected client is still holding. |
 | `gateway.sock.path` | The only durable record of where a fallback socket was bound, written by the server and read by every client, and written exactly when `gateway.sock` is **absent**. Move one without the other and the pointer names a socket nothing binds. |
 | `.gateway-planned-stop.json` | A **60-second handshake between two live processes**, only one of which is this commit. `hermes gateway stop` writes it and waits; the gateway it is stopping consumes it, and a home is routinely upgraded while its gateway keeps serving. If the running target cannot see the marker, a deliberate stop reads as an unexpected signal death and the target exits 1, so the supervisor revives the gateway the operator just stopped. The TTL bounds how long a *stale* marker hurts; it does nothing about a marker the target cannot see at all. |
@@ -168,11 +174,12 @@ Entries that once sat at a home root and now live inside a category. Rows are or
 
 ### Profile side
 
-24 further root entries map a name to itself and are left out of the table: they are the categories of this side, and the category table above is where they live, saying which 9 of them a fresh home scaffolds and which 16 appear on first write.
+23 further root entries map a name to itself and are left out of the table: they are the categories of this side, and the category table above is where they live, saying which 9 of them a fresh home scaffolds and which 15 appear on first write.
 
 | At the home root | Canonical path | What it is |
 | --- | --- | --- |
-| `state-snapshots` | `backups` | Operator-recoverable copies, kept so a previous state can be restored: pre-update full archives, pre-update quick snapshots, config backups and the pre-update db .bak files. |
+| `state-snapshots` | `backups` | Operator-recoverable copies, kept so a previous state can be restored: pre-update full archives, pre-update quick snapshots, config backups, the pre-update db .bak files, and the /rollback shadow store at checkpoints/ (git objects deduplicated across every working directory this profile has snapshotted). |
+| `checkpoints` | `backups/checkpoints` | Operator-recoverable copies, kept so a previous state can be restored: pre-update full archives, pre-update quick snapshots, config backups, the pre-update db .bak files, and the /rollback shadow store at checkpoints/ (git objects deduplicated across every working directory this profile has snapshotted). |
 | `browser-use` | `cache/browser-use` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
 | `moa-traces` | `cache/moa-traces` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
 | `context_length_cache.yaml` | `cache/models/context_length.yaml` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
@@ -192,7 +199,6 @@ Entries that once sat at a home root and now live inside a category. Rows are or
 | `plugin_toolset_keys.json` | `cache/plugin_toolset_keys.json` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
 | `.skills_prompt_snapshot.json` | `cache/prompt-snapshot.json` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
 | `schema_columns.json` | `cache/schema_columns.json` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
-| `source-checks` | `cache/source-checks` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
 | `terminal` | `cache/terminal` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
 | `tool_discovery_cache.json` | `cache/tool_discovery_cache.json` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
 | `gateway-exit-diag.log` | `logs/gateway-exit-diag.log` | Append-only diagnostics: agent.log, errors.log, gateway.log, curator/. |
@@ -224,6 +230,7 @@ Entries that once sat at a home root and now live inside a category. Rows are or
 | `spawn-trees` | `runtime/spawn-trees` | Ephemeral process state: active sessions, sandboxes, spawn trees, the spawn ledger, install locks. |
 | `.sync.lock` | `runtime/sync.lock` | Ephemeral process state: active sessions, sandboxes, spawn trees, the spawn ledger, install locks. |
 | `terminal-sessions` | `runtime/terminal-sessions` | Ephemeral process state: active sessions, sandboxes, spawn trees, the spawn ledger, install locks. |
+| `.no-bundled-skills` | `skills/.no-bundled-skills` | Agent-created and user skills. |
 | `.env` | `state/.env` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. |
 | `.gateway-launchd-unsupported` | `state/.gateway-launchd-unsupported` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. |
 | `auth.json` | `state/auth.json` | Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies. |
@@ -255,6 +262,7 @@ Entries that once sat at a home root and now live inside a category. Rows are or
 
 | At the home root | Canonical path | What it is |
 | --- | --- | --- |
+| `source-checks` | `cache/source-checks` | Regenerable cross-profile data. Safe to delete. |
 | `kanban.db` | `kanban/kanban.db` | Kanban boards, workspaces and the kanban database. |
 | `bot_relay` | `platforms/relay` | Cross-profile platform state and relay queues. |
 | `shared-state.db` | `shared/shared-state.db` | Cross-profile state the user manages: the shared credential stores and the shared state database. |

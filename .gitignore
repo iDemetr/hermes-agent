@@ -229,7 +229,7 @@ docs/superpowers/*
 /hook_outputs/
 /hooks/
 /cache/
-/checkpoints/
+/backups/checkpoints/
 /pending_messages/
 /plugin-data/
 /kanban/
