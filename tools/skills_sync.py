@@ -23,7 +23,9 @@ for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
         with suppress(ValueError, TypeError):
             _stream.reconfigure(encoding="utf-8", errors="replace")
-from hermes_constants import get_bundled_skills_dir, get_hermes_home, get_optional_skills_dir
+from hermes_constants import (
+    get_bundled_skills_dir, get_hermes_home, get_hermes_home_path, get_optional_skills_dir,
+)
 from agent.skill_utils import ESSENTIAL_SKILLS, is_excluded_skill_path
 from tools.skill_usage import _read_skill_name
 from tools.skills_sync_optional import (
@@ -82,8 +84,15 @@ def _manifest_file() -> Path:
 
 
 # Written by `hermes profile create --no-skills` / installer `--no-skills`: sync seeds only
-# essential skills. Mirrors hermes_cli.profiles.NO_BUNDLED_SKILLS_MARKER (no CLI import here).
+# essential skills. Mirrors hermes_cli.profiles.NO_BUNDLED_SKILLS_MARKER (no CLI import here),
+# and both are a bare NAME the layout contract places under ``skills/`` -- resolve it with
+# ``_no_bundled_skills_marker()`` rather than joining it onto the home.
 NO_BUNDLED_SKILLS_MARKER = ".no-bundled-skills"
+
+
+def _no_bundled_skills_marker(home: Path | None = None) -> Path:
+    """The opt-out marker for *home* (ambient profile when omitted), per the layout contract."""
+    return get_hermes_home_path(NO_BUNDLED_SKILLS_MARKER, category="skills", home=home)
 
 
 def _get_bundled_dir() -> Path:  # HERMES_BUNDLED_SKILLS env first, then repo-relative
@@ -513,7 +522,7 @@ def sync_skills(quiet: bool = False) -> dict:
     """Sync bundled skills into ~/.hermes/skills/ using the manifest; returns the per-category
     result dict. Opted-out profiles seed ONLY ESSENTIAL_SKILLS (the system prompt always
     points at ``hermes-agent``)."""
-    essential_only = (_hermes_home() / NO_BUNDLED_SKILLS_MARKER).exists()
+    essential_only = _no_bundled_skills_marker(_hermes_home()).exists()
     if essential_only and not quiet:
         print("  (profile opted out of bundled skills via .no-bundled-skills — seeding essential skills only)")
     from agent.skill_utils import bundled_dest_validation  # lazy, like _bundled_dest
@@ -662,7 +671,7 @@ from datetime import timezone  # noqa: F401,E402
 
 def is_bundled_skills_opt_out() -> bool:
     """Return True if the active profile carries the opt-out marker."""
-    return (_hermes_home() / NO_BUNDLED_SKILLS_MARKER).exists()
+    return _no_bundled_skills_marker(_hermes_home()).exists()
 
 
 _PLUGIN_COMPAT_LAZY = {
