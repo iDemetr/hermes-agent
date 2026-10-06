@@ -36,7 +36,10 @@ file exists to catch.
 from __future__ import annotations
 
 import importlib
+import json
 import sqlite3
+import sys
+import time
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -62,9 +65,19 @@ from hermes_constants import get_data_root_path, get_hermes_home_path
 
 LOGS = "logs"
 BACKUPS = "backups"
+PLATFORMS = "platforms"
 LOCK = ".backup.lock"
 _LEDGER = "spawn-ledger.json"
 MOVED_PROFILE_CATEGORIES = (LOGS, BACKUPS)
+
+# The categories whose READERS this file pins. Wider than MOVED_PROFILE_CATEGORIES, which is what
+# this file's own migration tests MOVE: ``platforms`` is walked by the profile pass and its ten
+# credential stores are served by readers in three plugins and a skill's scripts, so their coverage
+# belongs here while the proof that the pass moves them belongs to ``test_layout_migration.py``.
+# Kept as a separate tuple rather than folded into MOVED_PROFILE_CATEGORIES because merging them
+# would make every migration assertion in this file cover a category it never seeded -- and a
+# coverage test that has quietly grown a subject is how a file stops being readable.
+_PROFILE_READER_CATEGORIES = (*MOVED_PROFILE_CATEGORIES, PLATFORMS)
 
 # The part the contract's ``*`` stands for in a derived pattern: a timestamp, a pid, a
 # maintenance kind. Written once so a representative name reads as the shape a real writer
@@ -168,7 +181,44 @@ _PROFILE_READERS = {
     "checkpoints": lambda home: importlib.import_module(
         "tools.checkpoint_manager"
     )._resolve_checkpoint_base(),
+    # The ten ``platforms`` stores, whose category the PROFILE pass walks. A row with nothing
+    # behind it is a file that keeps looking in the old place and produces no error anywhere, so
+    # each is asserted through the callable that resolves it rather than through the resolver --
+    # except where no callable answers with a path, which is what the comment on each of those
+    # rows says, and why four of the ten drive a WRITER and read it back.
+    #
+    # The Slack store and the A2A audit log are read through their own loaders, the Chat bot id
+    # and the Feishu dedup roster round-trip a write through a real adapter, and the thread-count
+    # store writes through ``_ThreadCountStore.incr``. The remaining five are plain callables.
+    "slack_tokens.json": lambda home: _slack_saved_tokens(home),
+    "google_token.json": lambda home: _gws_token_path(),
+    "google_chat_bot_id.json": lambda home: _google_chat_bot_id_cache(home),
+    "google_chat_thread_counts.json": lambda home: _google_chat_thread_counts(home),
+    "google_chat_user_tokens": lambda home: importlib.import_module(
+        "plugins.platforms.google_chat.oauth"
+    )._user_tokens_dir(),
+    "google_chat_user_oauth_pending": lambda home: importlib.import_module(
+        "plugins.platforms.google_chat.oauth"
+    )._pending_auth_dir(),
+    "feishu_comment_rules.json": lambda home: importlib.import_module(
+        "plugins.platforms.feishu.feishu_comment_rules"
+    )._rules_file(),
+    "feishu_comment_pairing.json": lambda home: importlib.import_module(
+        "plugins.platforms.feishu.feishu_comment_rules"
+    )._pairing_file(),
+    "feishu_seen_message_ids.json": lambda home: _feishu_dedup_state(home),
+    "a2a_audit.jsonl": lambda home: _a2a_audit_record(home),
 }
+
+# Profile-side rows this pass relocates that have NO reader callable, so none could be repointed
+# and the coverage assertion needs a name for it. EMPTY, and deliberately not a subtraction: every
+# one of the ten ``platforms`` stores is reachable from Python, four of them through a writer whose
+# file is the only honest assertion, and each of those is in the table above with its reason. It is
+# spelled out as its own set rather than left implicit so the next genuinely readerless row is
+# DECLARED here, with a reason, and the coverage assertion keeps being an equality. A set that can
+# quietly absorb a leftover would stop catching anything, which is the failure this table exists to
+# prevent -- the reader that keeps looking in the old place and says nothing.
+_PROFILE_READERLESS: frozenset[str] = frozenset()
 
 # Every reader this change repointed on the DATA side.
 _DATA_READERS = {
@@ -294,6 +344,153 @@ def _data_backup_lock(root: Path) -> Path:
     return expected
 
 
+# The google-workspace skill ships its scripts OUTSIDE every package, so its directory goes on
+# ``sys.path`` the way each script's own ``__main__`` puts it there. Nothing in this tree imports a
+# name it shadows, and the module imports ``hermes_constants`` for real when it is available -- which
+# is the half of the contract that matters, since the fallback cannot know it.
+_GOOGLE_WORKSPACE_SCRIPTS = (
+    Path(__file__).resolve().parents[2] / "skills" / "productivity" / "google-workspace" / "scripts"
+)
+
+
+def _gws_token_path() -> Path:
+    """The google-workspace skill's own resolver for ``google_token.json``, called for real.
+
+    Three sites resolve this name: ``gws_bridge.get_token_path`` and the module constants
+    ``google_api.TOKEN_PATH`` and ``setup.TOKEN_PATH``. The function is the one asserted, and the
+    reason is the same one ``tools.checkpoint_manager``'s row gives: a constant is frozen to
+    whichever profile was active when the module was imported, so a constant assertion would pass
+    against a home the script never writes to, and would keep passing under a multiplexed gateway
+    that serves five.
+    """
+    if str(_GOOGLE_WORKSPACE_SCRIPTS) not in sys.path:
+        sys.path.insert(0, str(_GOOGLE_WORKSPACE_SCRIPTS))
+    return importlib.import_module("gws_bridge").get_token_path()
+
+
+def _slack_saved_tokens(home: Path) -> Path:
+    """Load a saved Slack bot token through the adapter's own loader; return where it came from.
+
+    ``_load_slack_bot_tokens`` answers with a LIST of tokens rather than a path, so the store
+    itself is the only thing that can be the assertion -- and it has to be: a loader still reading
+    the root spelling returns the same list from an empty home. So the file is written where the
+    contract says, and the token is found only if the loader went there for it.
+    """
+    declared = home / _declared(layout.PROFILE, "slack_tokens.json", _PROFILE_READER_CATEGORIES)
+    declared.parent.mkdir(parents=True, exist_ok=True)
+    declared.write_text('{"T0001": {"token": "xoxb-saved", "team_name": "Saved"}}', encoding="utf-8")
+
+    tokens = importlib.import_module("plugins.platforms.slack.adapter")._load_slack_bot_tokens(
+        "", quiet=True
+    )
+
+    assert "xoxb-saved" in tokens, f"the saved token was not read from {declared}: {tokens}"
+    return declared
+
+
+def _google_chat_adapter():
+    """A real ``GoogleChatAdapter``, because both of its stores are attributes ``__init__`` sets.
+
+    Building the adapter is the only way to see the paths IT resolved. Asserting the resolver these
+    two lines call would be the vacuous half of the pair: the resolver is the thing under test, and
+    nothing would notice if the adapter kept joining the root spelling beside it.
+    """
+    from gateway.config import PlatformConfig
+
+    return importlib.import_module(
+        "plugins.platforms.google_chat.adapter"
+    ).GoogleChatAdapter(PlatformConfig())
+
+
+def _google_chat_bot_id_cache(home: Path) -> Path:
+    """Round-trip the Chat bot-identity cache through the adapter's own writer and reader.
+
+    ``_bot_id_cache_path`` is a METHOD, not a module constant, because the multiplexed gateway must
+    not freeze the cache to the launch profile -- so the pair is the real one. The writer is what
+    makes it a reader proof: ``platforms`` is a lazy category the migration never scaffolds, so the
+    writer mkdirs the file's own parent and the reader finds the file only if both resolved the same
+    spelling.
+    """
+    adapter = _google_chat_adapter()
+    declared = home / _declared(layout.PROFILE, "google_chat_bot_id.json", _PROFILE_READER_CATEGORIES)
+
+    adapter._save_cached_bot_id("users/1234")
+
+    assert declared.is_file(), f"the bot id cache was not written at {declared}"
+    assert adapter._load_cached_bot_id() == "users/1234", (
+        "the bot id this adapter wrote is not the one it reads back"
+    )
+    return adapter._bot_id_cache_path()
+
+
+def _google_chat_thread_counts(home: Path) -> Path:
+    """Increment a thread counter through the store ``__init__`` built, and read the file back.
+
+    A WRITER assertion for a name whose reader is a private attribute: ``_thread_count_store`` is
+    constructed from the resolver's answer and nothing outside the adapter can reach the path, so
+    the store's own increment -- which writes through, and mkdirs the lazy ``platforms`` parent --
+    is what shows where this adapter persists. The store's ``_path`` is returned because that is
+    the only answer the adapter holds; the writer is what makes believing it worthwhile.
+    """
+    adapter = _google_chat_adapter()
+    declared = home / _declared(
+        layout.PROFILE, "google_chat_thread_counts.json", _PROFILE_READER_CATEGORIES
+    )
+
+    assert adapter._thread_count_store.incr("spaces/AAA", "general") == 0
+
+    assert declared.is_file(), f"the thread-count store was not written at {declared}"
+    assert json.loads(declared.read_text(encoding="utf-8")) == {"spaces/AAA": {"general": 1}}
+    return adapter._thread_count_store._path
+
+
+def _feishu_dedup_state(home: Path) -> Path:
+    """Persist the inbound dedup roster through the adapter, then reload it through a second one.
+
+    ``self._dedup_state_path`` is assigned in ``__init__`` from the contract resolver, so two
+    instances are the point rather than the cost: the claim is that the WRITER's path and the
+    READER's path are one file. A roster persisted to one spelling and reloaded from the other is a
+    gateway that forgets every message it has already handled, and it fails silently -- the symptom
+    is duplicate replies, not an error.
+    """
+    module = importlib.import_module("plugins.platforms.feishu.adapter")
+    declared = home / _declared(
+        layout.PROFILE, "feishu_seen_message_ids.json", _PROFILE_READER_CATEGORIES
+    )
+    from gateway.config import PlatformConfig
+
+    writer = module.FeishuAdapter(PlatformConfig())
+    writer._seen_message_ids["om_test_message_id"] = time.time()
+    writer._seen_message_order.append("om_test_message_id")
+
+    writer._persist_seen_message_ids()
+
+    assert declared.is_file(), f"the dedup roster was not written at {declared}"
+    reader = module.FeishuAdapter(PlatformConfig())
+    reader._load_seen_message_ids()
+    assert "om_test_message_id" in reader._seen_message_ids, (
+        "the roster this adapter persisted is not the one it reloads"
+    )
+    return declared
+
+
+def _a2a_audit_record(home: Path) -> Path:
+    """Append one A2A audit record through the plugin's own writer; return the file.
+
+    ``audit`` never raises -- it swallows everything, logging at debug -- which is exactly why it
+    cannot be asserted by what it returns. The file is the assertion, and the absence of the root
+    spelling is the second half: a writer that fell back to it would leave a record in a place no
+    reader opens, which is an audit trail nobody can rely on.
+    """
+    importlib.import_module("plugins.platforms.a2a.security").audit(
+        "inbound", "peer.example", "task-1", "a summary"
+    )
+    declared = home / _declared(layout.PROFILE, "a2a_audit.jsonl", _PROFILE_READER_CATEGORIES)
+    assert declared.is_file(), f"the audit record was not written where the contract says ({declared})"
+    assert not (home / "a2a_audit.jsonl").exists(), "the audit record was still written at the home root"
+    return declared
+
+
 # ---------------------------------------------------------------------------
 # Fixtures: one profile home, and one data root that holds it
 # ---------------------------------------------------------------------------
@@ -351,13 +548,13 @@ def _seed_sqlite(path: Path) -> None:
 # Coverage: the reader list and the relocation list are the same list, both ways
 # ---------------------------------------------------------------------------
 
-_PROFILE_RELOCATED = _relocated(layout.PROFILE, MOVED_PROFILE_CATEGORIES)
+_PROFILE_RELOCATED = _relocated(layout.PROFILE, _PROFILE_READER_CATEGORIES)
 _DATA_RELOCATED = _relocated(layout.DATA, RELOCATED_DATA_ROOT_CATEGORIES)
 
 
-def test_every_profile_reader_covers_every_logs_and_backups_entry():
-    assert set(_PROFILE_READERS) == _PROFILE_RELOCATED, (
-        f"uncovered: {sorted(_PROFILE_RELOCATED - set(_PROFILE_READERS))}, "
+def test_every_profile_reader_covers_every_relocated_profile_entry():
+    assert set(_PROFILE_READERS) | _PROFILE_READERLESS == _PROFILE_RELOCATED, (
+        f"uncovered: {sorted(_PROFILE_RELOCATED - set(_PROFILE_READERS) - _PROFILE_READERLESS)}, "
         f"orphaned: {sorted(set(_PROFILE_READERS) - _PROFILE_RELOCATED)}"
     )
 
@@ -388,7 +585,13 @@ def test_install_id_is_machine_payload_while_the_spawn_ledger_is_data_root_state
     which is what makes the leftover reportable rather than something the contract blesses.
     """
     assert "install_id" in INSTALL_ROOT_OWNED_ENTRIES
-    assert layout.classify(layout.DATA, "install_id") is not None, "the row is still declared"
+    # NOT declared on the data side, and deliberately so: the machine pass owns the name and
+    # carries it data->install. A data row pointing at ``state/install_id`` was a declaration with
+    # no pass on either side to honour it -- the data pass drops it (INSTALL_ROOT_OWNED_ENTRIES),
+    # and on a single-tree install the machine pass declines too. See the note in
+    # ``hermes_home_layout.DATA_ROOT_ENTRIES``.
+    assert layout.classify(layout.DATA, "install_id") is None, "no data-side row may remain"
+    assert layout.classify(layout.INSTALL, "install_id") == ("install_id", "install_id")
     assert "install_id" not in _DATA_RELOCATED
     assert "install_id" not in {entry.relpath for entry in category_relocations(layout.DATA, None)}
 
@@ -562,7 +765,7 @@ def test_the_readerless_boot_hint_is_declared_where_the_tui_writer_mkdirs_its_di
 @pytest.mark.parametrize("name", sorted(_PROFILE_READERS))
 def test_a_profile_reader_resolves_the_contract_path(home, name):
     resolved = _PROFILE_READERS[name](home)
-    declared = home / _declared(layout.PROFILE, name, MOVED_PROFILE_CATEGORIES)
+    declared = home / _declared(layout.PROFILE, name, _PROFILE_READER_CATEGORIES)
     # The quarantine writer mints its own ``<kind>-<timestamp>-<pid>`` segment, so it is
     # compared by the destination the contract chose for it; every other reader returns the
     # whole path.
