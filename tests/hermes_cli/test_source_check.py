@@ -557,3 +557,42 @@ def test_branch_tip_failure_names_the_cause(installation):
     status = check_for_updates(install_root=root, home=home, force=True)
     assert status["error"] == "fetch-failed"
     assert "HTTP 503" in status["message"]
+
+
+def test_stalled_network_legs_cannot_outlive_the_probe_budget(installation, monkeypatch):
+    """A stalled network on a cache-miss check must fail fast, not brick the desktop probe.
+
+    The desktop's install-health probe (``hermes.exe --version``, 15 s budget, one retry)
+    runs this on every tree change - the cache identity keys on the checkout HEAD - so legs
+    stalling past the budget parked the app on the first-run choice, which then self-healed
+    the moment the failure cache landed. Every remaining leg now reports fetch-failed once
+    the shared budget is spent, exactly as a dead network does.
+    """
+    import time as _time
+    from hermes_cli import source_check
+    root, linked, home, base, head, responses, requests, git = installation
+    # A short budget keeps this test fast; the production value only widens the
+    # bound. raising=False so the base code (which ignores the constant) still
+    # runs the stalls and fails on the wall clock, not on setup.
+    monkeypatch.setattr(source_check, "_LIVE_CHECK_BUDGET_SECONDS", 2.0, raising=False)
+
+    def stall(handler):
+        _time.sleep(30)
+        return 200, head
+
+    # The linked worktree sits on feature/gui (quoted in the API path), so the
+    # branch-tip round cannot short-circuit on main: API stall, then ls-remote.
+    responses["/repos/fixture/fork/commits/feature%2Fgui"] = stall
+    real_git_run = source_check._git_run
+
+    def stalled_ls_remote(*args, **kwargs):
+        if any("ls-remote" in str(arg) for arg in args):
+            _time.sleep(12)
+        return real_git_run(*args, **kwargs)
+
+    monkeypatch.setattr(source_check, "_git_run", stalled_ls_remote)
+    started = _time.monotonic()
+    status = source_check.check_for_updates(install_root=linked, home=home, force=True)
+    elapsed = _time.monotonic() - started
+    assert status["error"] == "fetch-failed"
+    assert elapsed < 12, f"stalled legs burned {elapsed:.1f}s of the 15 s probe budget"
