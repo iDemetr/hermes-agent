@@ -1435,7 +1435,7 @@ DEFAULT_CONFIG = {
         "default_preset": "default",
         "active_preset": "",
         # Write each MoA turn (reference + aggregator exact input/output/usage) as JSONL to
-        # <hermes_home>/moa-traces/<session_id>.jsonl (or trace_dir) for auditing.
+        # <hermes_home>/cache/moa-traces/<session_id>.jsonl (or trace_dir) for auditing.
         "save_traces": False,
         "trace_dir": "",
         # PII/credential redaction of advisor outputs: "" off | "display" (UI reference blocks +
@@ -2367,7 +2367,7 @@ DEFAULT_CONFIG = {
         # Passive version/banner checks only; explicit `hermes update --check` remains enabled.
         "check": True,
         # Pre-update backup. quick = snapshot small critical state (pairing JSONs, cron jobs,
-        # config.yaml, .env, auth.json, profile DBs) into <HERMES_HOME>/state-snapshots/, skipping
+        # config.yaml, .env, auth.json, profile DBs) into <HERMES_HOME>/backups/, skipping
         # files >1 GiB; restore via ``/snapshot``. full = quick PLUS a ``hermes backup`` zip in
         # <HERMES_HOME>/backups/ (``hermes import`` restores; slow on large homes; ``--backup``
         # forces once). off = none (``--no-backup`` forces once). Legacy booleans: true -> full,
