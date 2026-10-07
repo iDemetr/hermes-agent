@@ -999,26 +999,21 @@ const HERMES_HOME: string = resolveDesktopHermesHome({
   }
 }
 
-// ACTIVE_HERMES_ROOT — the canonical mutable Hermes install. Same path
-// install.ps1 / install.sh use, so a desktop-only user and a CLI-only user end
-// up with identical layouts and can share one install.
+// ACTIVE_HERMES_ROOT — the LEGACY install location: the checkout at
+// `<HERMES_HOME>/hermes-agent`, which is what install.ps1 / install.sh use when
+// HERMES_HOME has not been redirected. It is NOT the canonical install on a
+// split install — `resolveRuntimeRoot()` below finds the real one, and this
+// constant is only its rung 2 and its final fallback.
+//
+// It is derived from HERMES_HOME rather than from the install location, and that
+// is exactly why it can point at a directory that does not exist: with
+// HERMES_HOME=~/.hermes/current and the checkout under %LOCALAPPDATA%\hermes, it
+// resolves to `~/.hermes/current/hermes-agent` and nothing is there. So anything
+// that has to read a real file in the install derives its path from
+// `RUNTIME_ROOT` instead — see BOOTSTRAP_COMPLETE_MARKER below for the one that
+// used to get this wrong.
 const ACTIVE_HERMES_ROOT = path.join(HERMES_HOME, 'hermes-agent')
 setNoConsoleGitRoots([!IS_PACKAGED ? SOURCE_REPO_ROOT : null, ACTIVE_HERMES_ROOT])
-// VENV_ROOT — venv lives inside the repo, exactly like install.ps1 does it.
-const VENV_ROOT = path.join(ACTIVE_HERMES_ROOT, 'venv')
-// BOOTSTRAP_COMPLETE_MARKER — written by the first-launch bootstrap runner
-// (Phase 1D) after install.ps1 has completed all stages and the user has
-// finished initial configuration. Presence of this marker means the install
-// is in a known-good state and we can skip the bootstrap flow on subsequent
-// boots, going straight to `resolveHermesBackend()`. Missing or stale marker
-// means we re-run the bootstrap; install.ps1's stages are idempotent so a
-// re-run on an already-good install just discovers everything in place.
-//
-// We deliberately put the marker INSIDE ACTIVE_HERMES_ROOT (not alongside)
-// so that deleting the checkout to start fresh also deletes the marker --
-// avoids the confusing "marker exists but checkout is gone" state.
-const BOOTSTRAP_COMPLETE_MARKER = path.join(ACTIVE_HERMES_ROOT, '.hermes-bootstrap-complete')
-const BOOTSTRAP_MARKER_SCHEMA_VERSION = 1
 
 // resolveRuntimeRoot — find the actual hermes-agent installation. ACTIVE_HERMES_ROOT
 // is derived from HERMES_HOME, but HERMES_HOME may be redirected to keep user data
@@ -1055,6 +1050,38 @@ function resolveRuntimeRoot() {
 
 const RUNTIME_ROOT = resolveRuntimeRoot()
 
+// BOOTSTRAP_COMPLETE_MARKER — written by the first-launch bootstrap runner
+// (Phase 1D) after install.ps1 has completed all stages and the user has
+// finished initial configuration. Presence of this marker means the install
+// is in a known-good state and we can skip the bootstrap flow on subsequent
+// boots, going straight to `resolveHermesBackend()`. Missing or stale marker
+// means we re-run the bootstrap; install.ps1's stages are idempotent so a
+// re-run on an already-good install just discovers everything in place.
+//
+// Anchored on RUNTIME_ROOT, not on ACTIVE_HERMES_ROOT. It used to be the latter,
+// which resolved to `<HERMES_HOME>/hermes-agent` — a directory that does not
+// exist on a split install — so the marker pointed at a nonexistent path and the
+// app read "bootstrap never ran" against an install that had run it and left a
+// VALID receipt behind. The other three owners of this file already anchor on
+// the install root and write it there: `paths.rs::likely_bootstrap_marker` joins
+// it onto its install root, `hermes_cli.source_stamp.refresh_bootstrap_receipt`
+// joins it onto the checkout `root` it stamps, and `isInstallerCreatedCheckout()`
+// below already joins only `path.basename(...)` onto its own `root` parameter.
+// This constant was the one owner resolving the prefix itself.
+//
+// Declared BELOW RUNTIME_ROOT because it derives from it, and RUNTIME_ROOT is
+// what decides which prefix is real — it is the rung-validated answer through
+// HERMES_INSTALL_DIR, then ACTIVE_HERMES_ROOT, then the LOCALAPPDATA default.
+// The three other consumers of this constant are function bodies evaluated long
+// after module init, so declaration order is the only constraint; there is
+// deliberately no second install-root resolver here.
+//
+// Still INSIDE the checkout (not alongside it), which is deliberate: deleting
+// the checkout to start fresh also deletes the marker, so the confusing
+// "marker exists but checkout is gone" state cannot arise.
+const BOOTSTRAP_COMPLETE_MARKER = path.join(RUNTIME_ROOT, '.hermes-bootstrap-complete')
+const BOOTSTRAP_MARKER_SCHEMA_VERSION = 1
+
 const DESKTOP_CONNECTION_CONFIG_PATH = path.join(app.getPath('userData'), 'connection.json')
 // v2 multi-connection registry (named agent sources). Lives BESIDE
 // connection.json — v1 stays on disk untouched so older builds sharing the
@@ -1080,10 +1107,21 @@ const PROFILE_NAME_RE = DESKTOP_PROFILE_NAME_RE
 // tracks main. User can also override at runtime via
 // hermesDesktop.updates.setBranch().
 const DEFAULT_UPDATE_BRANCH = 'main'
-// desktop.log lives under HERMES_HOME/logs/ so it sits next to agent.log,
-// errors.log, gateway.log produced by hermes_logging.setup_logging — one log
-// directory per user, regardless of which UI surface produced the line.
-const DESKTOP_LOG_PATH = path.join(HERMES_HOME, 'logs', 'desktop.log')
+// The install root is what RUNTIME_ROOT sits inside: <install root>/hermes-agent. HERMES_HOME is
+// NOT it -- that is the data root, or a profile, and this process is pooled above every profile.
+function resolveInstallRoot(): string {
+  const override = process.env.HERMES_INSTALL_DIR
+  if (override) return override
+  return path.dirname(RUNTIME_ROOT)
+}
+
+const INSTALL_ROOT = resolveInstallRoot()
+// desktop.log is a MACHINE log, not a profile's. The Electron main process is pooled above
+// every profile (one backend serves five of them), and this file exists for the boot BEFORE any
+// profile is established -- so there is no profile whose logs/ it could belong to. It lives at
+// the install root, where the layout contract declares `logs` on the INSTALL side, and
+// `hermes logs desktop` reads it from the same place.
+const DESKTOP_LOG_PATH = path.join(INSTALL_ROOT, 'logs', 'desktop.log')
 const DESKTOP_LOG_FLUSH_MS = 120
 const DESKTOP_LOG_BUFFER_MAX_CHARS = 64 * 1024
 // Bound desktop.log on disk. It is an append-only forensic log, so a boot loop
@@ -2743,7 +2781,13 @@ async function waitForUpdateToFinish() {
       rememberLog(`[updates] detached update finished OK (branch ${result.branch})`)
     } else if (result) {
       rememberLog(`[updates] detached update FAILED (exit ${result.exitCode}): ${result.message}`)
-      const handoffLogPath = path.join(HERMES_HOME, 'logs', 'desktop-update-handoff.log')
+      // The install root, NOT HERMES_HOME. The update shims take HERMES_HOME to mean the
+      // install root (scripts/desktop-update/posix.sh derives it from --install-root's parent,
+      // windows.ps1 splits it out the same way), so that is where the handoff log they write
+      // actually lands — and where hermes_cli.update_stage reads it back. Pointing this at
+      // HERMES_HOME looked in the data root, where nothing writes the file, so "reveal the
+      // update log" on a failure opened a path that did not exist.
+      const handoffLogPath = path.join(INSTALL_ROOT, 'logs', 'desktop-update-handoff.log')
 
       // Async so boot is not blocked behind the dialog; the response handlers
       // reuse the menu's open-updates path (queued until the renderer is ready)
@@ -3747,8 +3791,13 @@ let quitConfirmedWithActiveWork = false
 // running. macOS/Linux stage the same binary but deliberately do not use it;
 // see resolveStagedUpdaterBinary for the policy and for #74836. Returns null
 // whenever no hand-off applies; callers degrade gracefully.
+//
+// INSTALL_ROOT, not HERMES_HOME: the staged installer is machine payload the
+// layout contract declares on the install side, and HERMES_HOME is the data
+// root (or a profile), so joining 'hermes-setup.exe' onto it looks in a
+// directory the installer never writes to on a split install.
 function resolveUpdaterBinary() {
-  return resolveStagedUpdaterBinary(HERMES_HOME, { fileExists, isWindows: IS_WINDOWS })
+  return resolveStagedUpdaterBinary(INSTALL_ROOT, { fileExists, isWindows: IS_WINDOWS })
 }
 
 function repairMacUpdaterHelper(updater) {
@@ -5207,6 +5256,7 @@ async function ensureRuntime(
       activeRoot: backend.activeRoot,
       sourceRepoRoot: SOURCE_REPO_ROOT,
       hermesHome: HERMES_HOME,
+      installRoot: INSTALL_ROOT,
       logRoot: path.join(HERMES_HOME, 'logs'),
       abortSignal: bootstrapAbortController.signal,
       onEvent: ev => {

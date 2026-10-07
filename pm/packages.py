@@ -302,17 +302,17 @@ _uv_lock_digest_cache: dict[Path, tuple] = {}
 
 def uv_cache_dir() -> Path:
     """The hermes-owned uv cache: machine-scoped and shared (keyed by
-    content — two profiles reuse one cache), anchored to the DEFAULT
-    hermes root like partials_root(). A bundle ships a seeded copy at
+    content — two profiles reuse one cache), anchored to the INSTALL
+    root like partials_root(). A bundle ships a seeded copy at
     the payload root (uv-cache/); the first call on a sealed install
     copies it out to the writable machine cache (the read-only payload
     can't serve uv's working cache), and a warm `uv sync --offline`
     from it is near-free (probed: 0.4s vs 1.2s cold) — the blow-away-
     on-update contract depends on it. uv's default cache location is
     per-user/platform-opinionated and never used by pm."""
-    from hermes_constants import get_default_hermes_root
+    from hermes_constants import get_install_root_dir
 
-    machine_cache = get_default_hermes_root() / "cache" / "uv"
+    machine_cache = get_install_root_dir() / "cache" / "uv"
     marker = machine_cache / ".seeded"
     if not marker.is_file():
         # Seed from a shipped bundle cache when present (payload root =

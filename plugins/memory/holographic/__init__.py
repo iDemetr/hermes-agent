@@ -1,6 +1,6 @@
 """hermes-memory-store — holographic memory plugin (MemoryProvider): structured fact storage with entity
 resolution, trust scoring, and HRR-based compositional retrieval. Original plugin by dusterbloom (PR #2351).
-Config in $HERMES_HOME/config.yaml under plugins.hermes-memory-store: db_path ($HERMES_HOME/memory_store.db),
+Config in $HERMES_HOME/config.yaml under plugins.hermes-memory-store: db_path ($HERMES_HOME/state/memory_store.db),
 auto_extract (false), default_trust (0.5), min_trust_threshold (0.3), temporal_decay_half_life (0),
 hrr_dim (1024), hrr_weight (0.3)."""
 
@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 # Expanded by initialize() against the profile that opens it. A concrete path is copied by a profile clone
 # and outlives a rename, so it keeps naming the old profile's DB.
-_DEFAULT_DB_PATH = "$HERMES_HOME/memory_store.db"
+_DEFAULT_DB_PATH = "$HERMES_HOME/state/memory_store.db"
 
 
 FACT_STORE_SCHEMA = {
@@ -124,7 +124,11 @@ class HolographicMemoryProvider(MemoryProvider):
         # This profile's own DB spelled out (older setups wrote it; the dashboard form re-submits what it
         # read) pins every clone and rename of the profile to this file, so it is stored as the placeholder.
         db_path = values.get("db_path")
-        if isinstance(db_path, str) and Path(db_path).expanduser() == Path(hermes_home) / "memory_store.db":
+        if (
+            isinstance(db_path, str)
+            and Path(db_path).expanduser()
+            == get_hermes_home_path("memory_store.db", category="state", home=Path(hermes_home))
+        ):
             values["db_path"] = _DEFAULT_DB_PATH
         save_config({"plugins": {"hermes-memory-store": values}}, merge_existing=True)
 
@@ -137,9 +141,11 @@ class HolographicMemoryProvider(MemoryProvider):
         ]
 
     def initialize(self, session_id: str, **kwargs) -> None:
-        from hermes_constants import get_hermes_home
+        from hermes_constants import get_hermes_home, get_hermes_home_path
         _hermes_home = str(get_hermes_home())
-        db_path = self._config.get("db_path", _hermes_home + "/memory_store.db")
+        db_path = self._config.get(
+            "db_path", str(get_hermes_home_path("memory_store.db", category="state", home=Path(_hermes_home)))
+        )
         if isinstance(db_path, str):  # expand $HERMES_HOME so paths resolve to the active profile
             db_path = db_path.replace("$HERMES_HOME", _hermes_home).replace("${HERMES_HOME}", _hermes_home)
         hrr_dim = int(self._config.get("hrr_dim", 1024))

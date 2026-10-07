@@ -59,7 +59,7 @@ class SourceTarget:
         return f"{self.channel} v{self.version} ({self.commit[:12]})" if self.commit else self.channel
 
 
-def _resolve_channel(name: str, repository: str):
+def _resolve_channel(name: str, repository: str, timeout: float = 30):
     """The only adapter to the validated requested/terminal records and manifest.
 
     ChannelReader owns HTTPS, authority and digests. The source adapter below
@@ -69,17 +69,18 @@ def _resolve_channel(name: str, repository: str):
     """
     from hermes_cli.release_channels import ChannelReader
 
-    return ChannelReader(_PUBLIC_BASE, repository=repository).resolve(name)
+    return ChannelReader(_PUBLIC_BASE, repository=repository).resolve(name, timeout=timeout)
 
 
-def resolve_source_target(channel: str, git_cmd=None, cwd=None, *, repository=None) -> SourceTarget:
+def resolve_source_target(channel: str, git_cmd=None, cwd=None, *, repository=None,
+                          timeout: float = 30) -> SourceTarget:
     """Resolve every subscription, including default labels, through R2."""
     from hermes_cli.release_channels import ChannelNotFound, validate_name
 
     validate_name(channel)
     repository = repository or source_repository(git_cmd, cwd)
     try:
-        resolved = _resolve_channel(channel, repository)
+        resolved = _resolve_channel(channel, repository, timeout=timeout)
     except ChannelNotFound:
         if channel != "main":
             raise

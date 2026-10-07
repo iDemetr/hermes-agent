@@ -38,9 +38,10 @@ def host_owes_no_gateway_restart() -> bool:
     from gateway.status import read_runtime_status
     from hermes_cli.update_inventory import collect_runtime_inventory
     from hermes_cli.update_receipt import _NOT_EXPECTED_STATES, _profile_homes
+    from hermes_constants import get_hermes_home_path
 
     for _profile, home in _profile_homes():
-        record = read_runtime_status(home / "gateway_state.json")
+        record = read_runtime_status(get_hermes_home_path("gateway_state.json", category="state", home=home))
         if record is None:
             continue
         state = record.get("gateway_state") if isinstance(record, dict) else None

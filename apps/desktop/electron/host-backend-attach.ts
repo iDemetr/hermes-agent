@@ -1,8 +1,8 @@
 // Attach to the host's running Hermes backend (multiplex-only, Desktop half).
 //
 // `backend-discovery.ts` owns the pure decision; this module performs the IO
-// ladder around it: read the machine-root ledger, validate a candidate at the
-// boundary that actually matters (HTTP readiness → served session token →
+// ladder around it: read the data-root `state/` ledger, validate a candidate at
+// the boundary that actually matters (HTTP readiness → served session token →
 // WebSocket auth), and hold a host-level gate so two apps starting at once
 // produce one backend instead of two.
 //
@@ -13,6 +13,7 @@ import {
   type HostBackendRecord,
   parseSpawnLedger,
   recordBaseUrl,
+  SPAWN_LEDGER_DIR,
   SPAWN_LEDGER_FILENAME,
   spawnOrAttach
 } from './backend-discovery'
@@ -45,8 +46,15 @@ export interface HostBackendAttachDeps {
   log: (message: string) => void
 }
 
+/**
+ * The host's spawn ledger: `<data root>/state/spawn-ledger.json`.
+ *
+ * The `state/` segment is part of the contract, not a search hint — the root
+ * stays the data root so a backend registered by ANY profile is still THE
+ * backend this machine can attach to.
+ */
 export function spawnLedgerPath(hermesHomeRoot: string, join: (...parts: string[]) => string): string {
-  return join(hermesHomeRoot, SPAWN_LEDGER_FILENAME)
+  return join(hermesHomeRoot, SPAWN_LEDGER_DIR, SPAWN_LEDGER_FILENAME)
 }
 
 function wsUrlFor(baseUrl: string, token: string): string {

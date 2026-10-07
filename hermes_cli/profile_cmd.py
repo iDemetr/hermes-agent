@@ -66,11 +66,13 @@ def _render_distribution_plan(plan) -> None:
             )
     if mf.env_requires:
         print("\n  Env vars:")
+        from hermes_constants import default_env_path_for
+
         for er in mf.env_requires:
             tag = "required" if er.required else "optional"
             # Shell environment OR the target profile's .env — don't nag about set keys.
             already = os.environ.get(er.name) is not None or (
-                plan.target_dir.is_dir() and _env_file_has_key(plan.target_dir / ".env", er.name)
+                plan.target_dir.is_dir() and _env_file_has_key(default_env_path_for(plan.target_dir), er.name)
             )
             status = "✓ set" if already else ("needs setting" if er.required else "—")
             line = f"    • {er.name} ({tag}, {status})"

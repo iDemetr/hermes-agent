@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from hermes_constants import get_hermes_home
+from hermes_constants import get_hermes_home, get_hermes_home_path
 from plugins.memory.honcho.client import _first_parsed, _host_block, profile_host_key, resolve_active_host, resolve_config_path, HOST
 from plugins.memory.honcho.session_peers import sanitize_peer_id
 from hermes_cli.config import cfg_get
@@ -65,7 +65,7 @@ def _config_path() -> Path:
 
 def _local_config_path() -> Path:
     """Instance-local write path; ~/.honcho/config.json is only a read fallback for cross-app interop."""
-    return get_hermes_home() / "honcho.json"
+    return get_hermes_home_path("honcho.json", category="state")
 
 
 class _ReadConfig(dict):
@@ -1055,10 +1055,12 @@ def _state_db_path() -> Path:
     if _profile_override and _profile_override not in {"default", "custom"}:
         try:
             from hermes_cli.profiles import get_profile_dir
-            return get_profile_dir(_profile_override) / "state.db"
+            from hermes_state import default_db_path_for
+            return default_db_path_for(get_profile_dir(_profile_override))
         except Exception:
             pass
-    return get_hermes_home() / "state.db"
+    from hermes_state import _default_db_path
+    return _default_db_path()
 
 
 def _seen_gateway_accounts(db_path: Path) -> list[dict]:

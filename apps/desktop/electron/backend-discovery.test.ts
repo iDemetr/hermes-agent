@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 
 import { test } from 'vitest'
 
-import { attachToHostBackend } from './host-backend-attach'
+import { attachToHostBackend, spawnLedgerPath } from './host-backend-attach'
 import { runPrimaryBackendStartup } from './primary-backend-startup'
 
 const LEDGER = JSON.stringify([
@@ -28,6 +28,17 @@ function attachDeps(ledger: string | null) {
     waitForReady: async () => undefined
   }
 }
+
+/**
+ * The ledger lives at `<data root>/state/spawn-ledger.json`. A bare root-level
+ * file is a path the CLI no longer writes, so discovery there always misses a
+ * live backend and we spawn a second one.
+ */
+test('the spawn ledger is read from state/ under the data root', () => {
+  const join = (...parts: string[]) => parts.join('/')
+
+  assert.equal(spawnLedgerPath('/data/root', join), '/data/root/state/spawn-ledger.json')
+})
 
 /**
  * Multiplex-only invariant: a backend already running on the HOST is THE

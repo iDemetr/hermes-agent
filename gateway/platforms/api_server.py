@@ -727,8 +727,8 @@ class ResponseStore:
         if db_path is None:
             db_path = ":memory:"
             with suppress(Exception):
-                from hermes_cli.config import get_hermes_home
-                db_path = str(get_hermes_home() / "response_store.db")
+                from hermes_constants import get_hermes_home_path
+                db_path = str(get_hermes_home_path("response_store.db", category="state"))
         self._db_path: Optional[str] = db_path if db_path != ":memory:" else None
         try:
             self._conn = sqlite3.connect(db_path, check_same_thread=False)
@@ -1862,14 +1862,16 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
     def _current_response_store(self) -> "ResponseStore":
         """Responses state of the routed profile's home. Conversation names are client-chosen, so one
         shared store let any profile's key read, chain onto and overwrite another's (#84253)."""
-        from hermes_constants import get_hermes_home
+        from hermes_constants import get_hermes_home, get_hermes_home_path
         home = get_hermes_home()
         if str(home) == self._response_store_home:
             return self._response_store
         with self._response_store_lock:
             store = self._response_stores.get(str(home))
             if store is None:
-                store = self._response_stores[str(home)] = ResponseStore(db_path=str(home / "response_store.db"))
+                store = self._response_stores[str(home)] = ResponseStore(
+                    db_path=str(get_hermes_home_path("response_store.db", category="state", home=home))
+                )
             return store
 
     # -- Session DB -------------------------------------------------------------------
@@ -1877,6 +1879,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
     def _open_and_cache_session_db(self, home) -> Optional[Any]:
         """Cached SessionDB for ``home`` (shared by both ``_ensure_session_db*``). Never writes
         ``self._session_db`` (explicit override only), so no profile pins later requests."""
+        from hermes_state import default_db_path_for
         from hermes_state_registry import acquire
         key = str(home)
         with self._session_db_cache_lock:
@@ -1884,7 +1887,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
                 return None
             db = self._cached_session_db_locked(key)
             if db is None:
-                db = acquire(home / "state.db")
+                db = acquire(default_db_path_for(home))
                 self._session_dbs[key] = db
             return db
 
@@ -3460,7 +3463,12 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         db = await self._ensure_session_db_async()
         if db is None:
             return None
-        home = Path(db.db_path).parent
+        # ``profile_home_for_store``, not ``.parent``: a migrated store is ``<profile>/state/state.db``,
+        # so the parent is the declared ``state`` CATEGORY and the owner lookup / mailbox writes that
+        # take a profile home would resolve one level too deep.
+        from hermes_constants import profile_home_for_store
+
+        home = profile_home_for_store(Path(db.db_path))
         from tools.bot_live_delivery import deliver_to_live_owner, find_canonical_live_owner
 
         def _admit() -> Optional[Dict[str, Any]]:

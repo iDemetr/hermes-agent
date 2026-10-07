@@ -55,7 +55,7 @@ def _servable_profile_homes() -> set:
     """Resolved homes this host could be asked to serve: the launch home plus every profile dir
     carrying a real servability marker.
 
-    ``named_profile_has_identity`` accepts an EMPTY ``.env``, which is all a crashed
+    ``named_profile_has_servable_identity`` no longer lists an EMPTY ``.env`` shell, which is all a crashed
     ``hermes profile create`` leaves behind — counting it would flip a single-profile host
     fail-closed at its next boot.
     """

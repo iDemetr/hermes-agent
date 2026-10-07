@@ -122,7 +122,9 @@ def build_profile_terminal_scope(
 
     _apply({**_TOOL_LEVEL_DEFAULTS, **(DEFAULT_CONFIG.get("terminal") or {})})
     default_image = scope.get("TERMINAL_DOCKER_IMAGE")
-    env_path = home / ".env"
+    from hermes_constants import default_env_path_for
+
+    env_path = default_env_path_for(home)
     if env_path.exists():
         # load_env_file swallows OSError by design (secret scope fails soft); an unreadable
         # profile .env must fail closed here.

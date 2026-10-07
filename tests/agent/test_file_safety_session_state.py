@@ -33,7 +33,17 @@ def fake_homes(tmp_path, monkeypatch):
     return root, profile
 
 
-@pytest.mark.parametrize("relative", ["state.db", "sessions/session_abc.json"])
+@pytest.mark.parametrize(
+    "relative",
+    [
+        "state.db",
+        "sessions/session_abc.json",
+        "state/state.db",
+        "state/state.db-wal",
+        "state/state.db-shm",
+        "state/state.db-journal",
+    ],
+)
 def test_session_state_paths_are_write_denied(fake_homes, relative):
     from agent.file_safety import is_write_denied
 
