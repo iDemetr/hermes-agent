@@ -9,8 +9,8 @@ URLs will not activate from there (sol-reviewer round-4: the first cut read
 ``multiplex_profiles`` from the SECONDARY profile's config.yaml, where it never
 lives, and the warning silently never fired in the real topology).
 
-The topology decision is owned by the DEFAULT root: path relationship to
-``<default_root>/profiles/`` plus the default root's config.yaml (or the
+The topology decision is owned by the DEFAULT profile home: path relationship to
+``<root>/profiles/`` plus the default profile home's config.yaml (or the
 GATEWAY_MULTIPLEX_PROFILES env override).
 """
 
@@ -27,9 +27,10 @@ from hermes_cli.gateway_enroll import _warn_if_secondary_multiplex_profile
 
 @pytest.fixture()
 def topology(tmp_path, monkeypatch):
-    """Standard multiplex layout: default root + one secondary profile."""
+    """Standard multiplex layout: default profile home + one secondary profile."""
     root = tmp_path / "root"
     (root / "profiles" / "alice").mkdir(parents=True)
+    (root / "profiles" / "default").mkdir(parents=True)
     monkeypatch.setattr(hermes_constants, "get_default_hermes_root", lambda: root)
     monkeypatch.delenv("GATEWAY_MULTIPLEX_PROFILES", raising=False)
     return root
@@ -45,7 +46,7 @@ def _run() -> tuple[bool, str]:
 def test_fires_for_secondary_when_default_root_has_multiplex_on(topology, monkeypatch):
     """The regression case: flag in the DEFAULT root's config.yaml, absent from
     the secondary profile's own config — the warning must still fire."""
-    (topology / "config.yaml").write_text(
+    (topology / "profiles" / "default" / "config.yaml").write_text(
         "gateway:\n  multiplex_profiles: true\n", encoding="utf-8"
     )
     monkeypatch.setenv("HERMES_HOME", str(topology / "profiles" / "alice"))
@@ -59,7 +60,7 @@ def test_the_retired_opt_out_still_warns_a_secondary(topology, monkeypatch):
     """``gateway.multiplex_profiles: false`` is retired: the gateway multiplexes anyway, so a
     secondary IS served by the default listener and must still be told its relay URLs are
     process-level. Staying silent here made this surface contradict the running gateway."""
-    (topology / "config.yaml").write_text(
+    (topology / "profiles" / "default" / "config.yaml").write_text(
         "gateway:\n  multiplex_profiles: false\n", encoding="utf-8"
     )
     monkeypatch.setenv("HERMES_HOME", str(topology / "profiles" / "alice"))
@@ -70,10 +71,10 @@ def test_the_retired_opt_out_still_warns_a_secondary(topology, monkeypatch):
 
 
 def test_silent_for_default_profile_even_with_multiplex_on(topology, monkeypatch):
-    (topology / "config.yaml").write_text(
+    (topology / "profiles" / "default" / "config.yaml").write_text(
         "gateway:\n  multiplex_profiles: true\n", encoding="utf-8"
     )
-    monkeypatch.setenv("HERMES_HOME", str(topology))
+    monkeypatch.setenv("HERMES_HOME", str(topology / "profiles" / "default"))
 
     fired, _ = _run()
 
@@ -81,7 +82,7 @@ def test_silent_for_default_profile_even_with_multiplex_on(topology, monkeypatch
 
 
 def test_env_override_forces_multiplex_on_without_config_flag(topology, monkeypatch):
-    (topology / "config.yaml").write_text("{}\n", encoding="utf-8")
+    (topology / "profiles" / "default" / "config.yaml").write_text("{}\n", encoding="utf-8")
     monkeypatch.setenv("HERMES_HOME", str(topology / "profiles" / "alice"))
     monkeypatch.setenv("GATEWAY_MULTIPLEX_PROFILES", "true")
 
@@ -92,7 +93,7 @@ def test_env_override_forces_multiplex_on_without_config_flag(topology, monkeypa
 
 def test_the_env_override_is_retired_too(topology, monkeypatch):
     """``GATEWAY_MULTIPLEX_PROFILES=false`` is the same retired opt-out by another spelling."""
-    (topology / "config.yaml").write_text(
+    (topology / "profiles" / "default" / "config.yaml").write_text(
         "gateway:\n  multiplex_profiles: true\n", encoding="utf-8"
     )
     monkeypatch.setenv("HERMES_HOME", str(topology / "profiles" / "alice"))
@@ -107,7 +108,7 @@ def test_silent_for_unrelated_dir_named_profiles(topology, tmp_path, monkeypatch
     """A directory whose parent happens to be named 'profiles' but is OUTSIDE
     the default root is not a secondary profile (sol-reviewer round-4 MINOR:
     name-based heuristics false-positive on unrelated layouts)."""
-    (topology / "config.yaml").write_text(
+    (topology / "profiles" / "default" / "config.yaml").write_text(
         "gateway:\n  multiplex_profiles: true\n", encoding="utf-8"
     )
     other = tmp_path / "elsewhere" / "profiles" / "x"
