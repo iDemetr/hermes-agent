@@ -147,6 +147,19 @@ PROFILE_CATEGORIES: tuple[Category, ...] = (
     Category("gateway-service", "Generated service wrappers (gateway.cmd/.vbs).", False),
     Category("skins", "User skins.", False),
     Category("pets", "Pet mascots: one directory per slug holding pet.json and its spritesheet, plus cached thumbnails.", False),
+    # ``assets`` is the desktop/TUI's profile-asset store, and it was live before this row
+    # existed: ``tui_gateway.methods_profiles``'s ``profiles.set_asset`` writes
+    # ``<home>/assets/avatar.<ext>`` (png/jpg/webp, one canonical file per asset, atomic
+    # replace via a .tmp sibling) and ``profiles.get_asset`` / the roster's ``has_avatar``
+    # read it back. Declared IN PLACE: the writer spells the path as a literal off the
+    # profile dir, so a placement row would be a claim about code this table cannot see.
+    # NOT disposable -- the file is the only copy of an avatar the user uploaded.
+    Category(
+        "assets",
+        "Profile display assets managed through the desktop/TUI: avatar images as "
+        "assets/avatar.<png|jpg|webp>, written atomically by the profiles.set_asset RPC.",
+        False,
+    ),
     Category("pastes", "Debug pastes and pending pastes.", True),
     # The purpose this replaced described a queue of submitters, and there is no such thing in
     # this tree. The one writer is ``tools/write_approval.py::stage_write``, and it writes
@@ -203,6 +216,20 @@ PROFILE_CATEGORIES: tuple[Category, ...] = (
         "home",
         "Back-compat HOME for tool subprocesses (containers persist state here): "
         "hermes_constants.get_subprocess_home().",
+        False,
+    ),
+    # ``vault`` is the encrypted credential store behind browser autofill
+    # (``agent/vault_store.py``: ``vault.json.enc``, the Fernet ``vault.key`` and the
+    # ``.vault.lock`` serialising a read-modify-write cycle). Declared IN PLACE for the same
+    # reason as ``workspace``, ``home`` and ``.curator_backups``: every owner resolves
+    # ``<home>/vault`` as a literal (``VaultStore.__init__``), so a placement row would be a
+    # claim about code this table cannot see. NOT disposable, and the flag is load-bearing
+    # here: the store is the only copy of credentials the model never sees, nothing
+    # regenerates a deleted item, and the encrypted payload is unrecoverable without its key.
+    Category(
+        "vault",
+        "Encrypted, profile-scoped credential vault for browser autofill: vault.json.enc "
+        "(Fernet-encrypted items), vault.key, and the .vault.lock guard.",
         False,
     ),
     # ``.curator_backups`` is NOT the curator's snapshot directory and the shared name is a
@@ -293,6 +320,20 @@ DATA_ROOT_CATEGORIES: tuple[Category, ...] = (    Category("profiles", "Every pr
     ),
     Category("cache", "Regenerable cross-profile data. Safe to delete.", True),
     Category("state", "Cross-profile runtime state: the backup slot, install id and the TUI's boot hint.", True),
+    # ``logs`` at the DATA root, forced into existence by the update pipeline's receipts:
+    # ``hermes_cli.update_receipt`` and ``pm.receipt`` write ``<data root>/logs/update_receipts/``
+    # because an update is an operation of the whole INSTALLATION -- its plan, its code
+    # identity and its fleet matrix span every profile -- so one install-wide story has no
+    # single profile home to live in. The desktop app reads ``latest.json`` off this same
+    # root, and the per-profile spelling is the legacy one this series repoints the writers
+    # away from. Disposable in the same sense the profile-side ``logs`` row is: losing the
+    # history costs a post-mortem, never an artifact.
+    Category(
+        "logs",
+        "Install-wide diagnostics with no single profile owner: the update and pm receipts "
+        "under logs/update_receipts/, read by the CLI (hermes pm status) and the desktop.",
+        True,
+    ),
     Category("runtimes", "Downloaded local runtimes (llama.cpp and friends).", True),
     Category("models", "Downloaded model weights.", True),
 )
@@ -817,6 +858,8 @@ PROFILE_ROOT_ENTRIES: dict[str, str] = {
     "gateway-service": "gateway-service",
     "skins": "skins",
     "pets": "pets",
+    # The desktop/TUI profile-asset store (avatars); see the category row.
+    "assets": "assets",
     "pastes": "pastes",
     "pending": "pending",
     # Three ``name -> name`` rows for directories that are declared categories and are NOT
@@ -841,6 +884,9 @@ PROFILE_ROOT_ENTRIES: dict[str, str] = {
     "cache": "cache",
     "state": "state",
     "runtime": "runtime",
+    # The credential vault, declared in place -- see its category row. The row is here so a
+    # reader sees a name the code provably writes as declared rather than as a regression.
+    "vault": "vault",
 }
 
 DATA_ROOT_ENTRIES: dict[str, str] = {
@@ -971,6 +1017,9 @@ DATA_ROOT_ENTRIES: dict[str, str] = {
     "kanban": "kanban",
     "shared": "shared",
     "platforms": "platforms",
+    # The install-wide receipts category, declared in place (see its category row): every
+    # writer and the desktop reader resolve ``<data root>/logs`` already.
+    "logs": "logs",
     # The ``name -> name`` CATEGORY row, for the reason every other category row on this side is
     # one: ``desktop-plugins`` is a declared category, so it is exempt from the misplaced bucket by
     # its own name, and listing it means a reader sees it as declared rather than as an
@@ -1572,7 +1621,12 @@ UNMANAGED_ENTRIES: dict[str, tuple[str, ...]] = {
     # because that is the whole discipline of this table: a name that is present, is not ours to
     # judge, and is exempted by being NAMED rather than by a rule that would exempt anything
     # matching it.
-    INSTALL: (".machine-root-migrated.json", ".pytest_cache"),
+    # ``AGENTS.md`` is the operator's own project-memory file, maintained by hand at the
+    # install root -- the standing rules the agents working on this installation read.
+    # Hermes neither creates nor manages it, so the layout has no opinion about where it
+    # belongs and the validator must not report it; it is here so a file that is
+    # deliberately present is NAMED rather than merely tolerated.
+    INSTALL: (".machine-root-migrated.json", ".pytest_cache", "AGENTS.md"),
 }
 
 # The ``get_hermes_dir(new_subpath, old_name)`` pairs the codebase already knows,
@@ -1690,6 +1744,8 @@ _LAZY_CATEGORIES: dict[str, dict[str, str]] = {
         "workspace": "the google_meet plugin's first node registry or meeting write",
         "home": "the first container-backed tool subprocess that needs a HOME to persist under",
         ".curator_backups": "the first skill-ledger append that stores a blob",
+        "vault": "the first credential saved (hermes vault add, the Desktop dialog, or a vault-save prompt)",
+        "assets": "the first profile avatar set through the desktop/TUI",
     },
     DATA: {
         "runtimes": "a runtime is downloaded by an install the user asked for",
@@ -1708,6 +1764,9 @@ _LAZY_CATEGORIES: dict[str, dict[str, str]] = {
         # scaffolding an empty plugin root in every fresh data root would create a directory that
         # most homes' one app-visible subsystem creates for itself anyway.
         "desktop-plugins": "the desktop app resolving its app-level plugin root on launch (fs-ipc.ts desktopPluginsRoot)",
+        # Same shape as the rows above: nothing scaffolds it, and a data root that never ran
+        # an update or a pm sync has no ``logs/`` at all.
+        "logs": "the first update or pm receipt an updater run writes",
     },
     # Empty on purpose; see the ``INSTALL`` row of :data:`_SKELETON_DIRS` for why the install
     # root is outside the scaffolded/lazy partition altogether. Its categories have a first

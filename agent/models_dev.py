@@ -1,14 +1,11 @@
 """Models.dev registry integration — primary database for providers and models.
 
 Resolution: in-memory cache (fresh, or stale served while one background daemon
-thread refreshes) → disk cache (<hermes_home>/cache/models/models_dev.json, any
-age) → network only when no cache exists. Failed refreshes back off 5 min
-process-wide. Refreshes use ETag conditional GET when a servable registry is held.
-Hot paths pass ``allow_network=False`` and never do I/O. A corrupt/empty disk cache
-is quarantined, never served as ``{}``. ``models_dev.url`` in config.yaml = mirror.
-Both disk paths come from ``hermes_constants.get_hermes_cache_path``, so the layout
-contract is the only place they are named.
-"""
+thread refreshes) → disk cache (~/.hermes/models_dev_cache.json, any age) →
+network only when no cache exists. Failed refreshes back off 5 min process-wide.
+Refreshes use ETag conditional GET when a servable registry is held. Hot paths
+pass ``allow_network=False`` and never do I/O. A corrupt/empty disk cache is
+quarantined, never served as ``{}``. ``models_dev.url`` in config.yaml = mirror."""
 
 import contextlib
 import json
@@ -209,6 +206,11 @@ def _cfg_get(*keys: str, default: Any, config: Optional[dict[str, Any]] = None) 
         return cfg_get(config if config is not None else load_config_readonly(), *keys, default=default)
     except Exception:
         return default
+
+
+def _hermes_path(name: str) -> Path:
+    from hermes_constants import get_hermes_home
+    return get_hermes_home() / name
 
 
 def _get_cache_path() -> Path:

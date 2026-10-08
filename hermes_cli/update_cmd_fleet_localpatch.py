@@ -71,6 +71,7 @@ def write_marker(note: str = "") -> Path:
     Best-effort by design: a home that cannot be written (read-only profile) still gets the
     root marker, which is the one the guard reads first.
     """
+
     stamp = note.strip() or "local patches present; hermes update defers multiplex auto-migration"
     written: Path | None = None
     for path in (root_marker_path(), marker_path()):
