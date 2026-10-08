@@ -147,6 +147,19 @@ PROFILE_CATEGORIES: tuple[Category, ...] = (
     Category("gateway-service", "Generated service wrappers (gateway.cmd/.vbs).", False),
     Category("skins", "User skins.", False),
     Category("pets", "Pet mascots: one directory per slug holding pet.json and its spritesheet, plus cached thumbnails.", False),
+    # ``assets`` is the desktop/TUI's profile-asset store, and it was live before this row
+    # existed: ``tui_gateway.methods_profiles``'s ``profiles.set_asset`` writes
+    # ``<home>/assets/avatar.<ext>`` (png/jpg/webp, one canonical file per asset, atomic
+    # replace via a .tmp sibling) and ``profiles.get_asset`` / the roster's ``has_avatar``
+    # read it back. Declared IN PLACE: the writer spells the path as a literal off the
+    # profile dir, so a placement row would be a claim about code this table cannot see.
+    # NOT disposable -- the file is the only copy of an avatar the user uploaded.
+    Category(
+        "assets",
+        "Profile display assets managed through the desktop/TUI: avatar images as "
+        "assets/avatar.<png|jpg|webp>, written atomically by the profiles.set_asset RPC.",
+        False,
+    ),
     Category("pastes", "Debug pastes and pending pastes.", True),
     # The purpose this replaced described a queue of submitters, and there is no such thing in
     # this tree. The one writer is ``tools/write_approval.py::stage_write``, and it writes
@@ -845,6 +858,8 @@ PROFILE_ROOT_ENTRIES: dict[str, str] = {
     "gateway-service": "gateway-service",
     "skins": "skins",
     "pets": "pets",
+    # The desktop/TUI profile-asset store (avatars); see the category row.
+    "assets": "assets",
     "pastes": "pastes",
     "pending": "pending",
     # Three ``name -> name`` rows for directories that are declared categories and are NOT
@@ -1730,6 +1745,7 @@ _LAZY_CATEGORIES: dict[str, dict[str, str]] = {
         "home": "the first container-backed tool subprocess that needs a HOME to persist under",
         ".curator_backups": "the first skill-ledger append that stores a blob",
         "vault": "the first credential saved (hermes vault add, the Desktop dialog, or a vault-save prompt)",
+        "assets": "the first profile avatar set through the desktop/TUI",
     },
     DATA: {
         "runtimes": "a runtime is downloaded by an install the user asked for",
