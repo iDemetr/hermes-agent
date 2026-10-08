@@ -166,7 +166,7 @@ it guards. `plan → snapshot → apply → restart-per-kind → verify → repo
   runtime-status write (`gateway/status.py`); the updater compares each live gateway against the
   fresh checkout and prints a fleet version matrix. A provably-stale gateway fails the update
   (exit 1) — automation must never treat a mixed-version fleet as healthy.
-- **Report**: every run writes a machine-readable receipt to `~/.hermes/logs/update_receipts/`
+- **Report**: every run writes a machine-readable receipt to the data root's `logs/update_receipts/`
   (`latest.json` pointer; steps, skips WITH reasons, restart outcome, plan, fleet snapshot).
   Before a source swap, the parent captures plan/snapshots/receipt and its Windows pause token.
   `update_completion.py` runs new-code PM preparation with site initialization disabled, then
