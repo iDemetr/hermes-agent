@@ -1076,11 +1076,8 @@ def _gateway_code_root(pid: int, home: Path) -> Optional[Path]:
     # module path for ``python -m`` launches).
     with suppress(Exception):
         from gateway.status import read_runtime_status
-        from hermes_constants import get_hermes_home_path
 
-        record = read_runtime_status(
-            get_hermes_home_path("gateway_state.json", category="state", home=home)
-        ) or {}
+        record = read_runtime_status(home / "gateway_state.json") or {}
         if int(record.get("pid")) == pid:
             for probe in record.get("argv") or []:
                 root = _code_root_for_path(probe)
@@ -1200,11 +1197,7 @@ def collect_fleet_versions(
                 )
                 results.append({**row, "source": "socket"})
                 continue
-            from hermes_constants import get_hermes_home_path
-
-            record = read_runtime_status(
-                get_hermes_home_path("gateway_state.json", category="state", home=home)
-            )
+            record = read_runtime_status(home / "gateway_state.json")
             if not record:
                 continue
             try:
