@@ -59,6 +59,7 @@ Every top-level directory a home can hold, and what may be deleted from it. The 
 | `pending-messages` | Outbound messages buffered during shutdown. | Yes | Created on first write |
 | `workspace` | The user project tree plugins keep state under, currently workspace/meetings/ for the google_meet plugin. User-authored; never relocated. | No | Created on first write |
 | `home` | Back-compat HOME for tool subprocesses (containers persist state here): hermes_constants.get_subprocess_home(). | No | Created on first write |
+| `vault` | Encrypted, profile-scoped credential vault for browser autofill: vault.json.enc (Fernet-encrypted items), vault.key, and the .vault.lock guard. | No | Created on first write |
 | `.curator_backups` | Content-addressed skill-content blobs for tools/skill_ledger.py (blobs/). Distinct from the curator's tar snapshots under skills/.curator_backups/. | No | Created on first write |
 
 ### Data side
@@ -73,6 +74,7 @@ Every top-level directory a home can hold, and what may be deleted from it. The 
 | `backups` | Operator-recoverable copies at the data root: full pre-update and pre-migration archives, and quick snapshots of cross-profile state. Each is the only copy; nothing regenerates them. | No | Created on first write |
 | `cache` | Regenerable cross-profile data. Safe to delete. | Yes | Scaffolded |
 | `state` | Cross-profile runtime state: the backup slot, install id and the TUI's boot hint. | Yes | Scaffolded |
+| `logs` | Install-wide diagnostics with no single profile owner: the update and pm receipts under logs/update_receipts/, read by the CLI (hermes pm status) and the desktop. | Yes | Created on first write |
 | `runtimes` | Downloaded local runtimes (llama.cpp and friends). | Yes | Created on first write |
 | `models` | Downloaded model weights. | Yes | Created on first write |
 
@@ -174,13 +176,15 @@ Entries that once sat at a home root and now live inside a category. Rows are or
 
 ### Profile side
 
-28 further root entries map a name to itself and are left out of the table: 23 of them are this side's categories, which the category table above is where they live (saying which 9 of them a fresh home scaffolds and which 15 appear on first write), and the other 5 are plain files that correctly live at the root (`google_chat_user_client_secret.json`, `google_chat_user_oauth_pending.json`, `google_chat_user_token.json`, `google_client_secret.json`, `google_oauth_pending.json`).
+29 further root entries map a name to itself and are left out of the table: 24 of them are this side's categories, which the category table above is where they live (saying which 9 of them a fresh home scaffolds and which 16 appear on first write), and the other 5 are plain files that correctly live at the root (`google_chat_user_client_secret.json`, `google_chat_user_oauth_pending.json`, `google_chat_user_token.json`, `google_client_secret.json`, `google_oauth_pending.json`).
 
 | At the home root | Canonical path | What it is |
 | --- | --- | --- |
 | `state-snapshots` | `backups` | Operator-recoverable copies, kept so a previous state can be restored: pre-update full archives, pre-update quick snapshots, config backups, the pre-update db .bak files, and the /rollback shadow store at checkpoints/ (git objects deduplicated across every working directory this profile has snapshotted). |
 | `checkpoints` | `backups/checkpoints` | Operator-recoverable copies, kept so a previous state can be restored: pre-update full archives, pre-update quick snapshots, config backups, the pre-update db .bak files, and the /rollback shadow store at checkpoints/ (git objects deduplicated across every working directory this profile has snapshotted). |
 | `browser-use` | `cache/browser-use` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
+| `image_token_costs.json` | `cache/image_token_costs.json` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
+| `local_endpoint_probes.json` | `cache/local_endpoint_probes.json` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
 | `moa-traces` | `cache/moa-traces` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
 | `context_length_cache.yaml` | `cache/models/context_length.yaml` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
 | `endpoint_model_metadata.json` | `cache/models/endpoint_model_metadata.json` | Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost. |
@@ -257,7 +261,7 @@ Entries that once sat at a home root and now live inside a category. Rows are or
 
 ### Data side
 
-9 further root entries map a name to itself and are left out of the table: they are the categories of this side, and the category table above is where they live, saying which 6 of them a fresh home scaffolds and which 4 appear on first write.
+10 further root entries map a name to itself and are left out of the table: they are the categories of this side, and the category table above is where they live, saying which 6 of them a fresh home scaffolds and which 5 appear on first write.
 
 | At the home root | Canonical path | What it is |
 | --- | --- | --- |
@@ -343,3 +347,4 @@ Entries that can sit at a home root without being Hermes's to classify. A valida
 | `.machine-root-migrated.json` | Data side | This series' own convergence marker. Hermes writes it, but the operator owns the neighbourhood. |
 | `.machine-root-migrated.json` | Install side | This series' own convergence marker. Hermes writes it, but the operator owns the neighbourhood. |
 | `.pytest_cache` | Install side | Neither created nor classified by Hermes. |
+| `AGENTS.md` | Install side | Neither created nor classified by Hermes. |
