@@ -8,7 +8,7 @@ break an update (every public entry point is exception-swallowing):
 
 1. **Update receipt** — a machine-readable JSON record of what one
    ``hermes update`` run discovered, did, skipped (and why), written to
-   ``<HERMES_HOME>/logs/update_receipts/``. Silent-failure classes this
+   ``<data root>/logs/update_receipts/``. Silent-failure classes this
    makes visible: #88848 (helper died after "success" printed), #74973
    (restart silently skipped), #85753 (restart phase never ran), #81193
    (desktop shows failure for a successful update).
@@ -43,7 +43,7 @@ from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
-_RECEIPT_KEEP = 20  # keep the last N receipts per profile home
+_RECEIPT_KEEP = 20  # keep the last N receipts per install
 COMMAND_BOUNDARY_STOP_REASON = "completed at command boundary"
 
 # Receipt state is per-CONTEXT, not a module global: a nested
@@ -176,9 +176,15 @@ def _receipt_dir() -> Path:
     # ``hermes_constants`` (stdlib-only), never ``hermes_cli.config``: the receipt must be
     # writable from the refused/failed paths where config loading itself may be what broke
     # (#112465, #112558).
-    from hermes_constants import get_hermes_home
+    #
+    # ONE directory per install, at the DATA root: an update is an operation of the whole
+    # installation -- its plan, its code identity and its fleet matrix span every profile --
+    # so the story has no single profile home to live in. The desktop app already reads it
+    # off the data root, and the per-profile spelling split one install-wide answer into
+    # copies that each missed the other profiles' runs.
+    from hermes_constants import get_default_hermes_root
 
-    return get_hermes_home() / "logs" / "update_receipts"
+    return get_default_hermes_root() / "logs" / "update_receipts"
 
 
 def begin_update_receipt(*, previous: dict | None = None, correlation_id: str | None = None) -> None:
