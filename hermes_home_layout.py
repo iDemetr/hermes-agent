@@ -523,6 +523,13 @@ PROFILE_ROOT_ENTRIES: dict[str, str] = {
     "plugin_toolset_keys.json": "cache/plugin_toolset_keys.json",
     "schema_columns.json": "cache/schema_columns.json",
     "tool_discovery_cache.json": "cache/tool_discovery_cache.json",
+    # Local measurements keyed by endpoint, NOT provider catalogs: ``local_endpoint_probes.json``
+    # ("was this base_url reachable at time T") and ``image_token_costs.json`` ("what did this
+    # model@host actually charge per image"). Both stay loose in ``cache/`` rather than joining
+    # the ``cache/models/`` grouping (see _SUBCATEGORIES): the grouping holds fetched catalogs
+    # and capability metadata, and these two are learned locally by this process.
+    "local_endpoint_probes.json": "cache/local_endpoint_probes.json",
+    "image_token_costs.json": "cache/image_token_costs.json",
     # Two empty-directory writers. They are rows because a directory a subsystem ``mkdir``s on
     # first use is a name the contract should account for, and because ``merge_tree`` treats an
     # extensionless entry as a directory and merges it as a unit -- the browser-use profile dir
