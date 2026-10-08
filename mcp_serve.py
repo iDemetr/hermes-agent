@@ -51,7 +51,8 @@ def _get_sessions_dir() -> Path:
 
 def _read_state_db_mtime() -> float:
     try:
-        return (_hermes_home() / "state.db").stat().st_mtime
+        from hermes_state import _default_db_path
+        return _default_db_path().stat().st_mtime
     except OSError:  # missing file included
         return 0.0
 
@@ -180,7 +181,11 @@ def _load_sessions_index_from_json() -> dict:
 
 def _load_channel_directory() -> dict:
     """Load the cached channel directory for available targets."""
-    return _read_json(_hermes_home() / "channel_directory.json")
+    from hermes_constants import get_hermes_home_path
+
+    return _read_json(
+        get_hermes_home_path("channel_directory.json", category="state", home=_hermes_home())
+    )
 
 
 def _coerce_int(value, *, default: int, minimum: int, maximum: int) -> int:

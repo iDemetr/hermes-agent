@@ -249,7 +249,11 @@ required_credential_files:
 ```
 
 Each entry supports:
-- `path` (required) — file path relative to `~/.hermes/`
+- `path` (required) — the file's home-root **name**, relative to `~/.hermes/`. A bare name is
+  resolved through the [home layout contract](../user-guide/home-layout-contract.md), so
+  `google_token.json` finds the file at `platforms/google_chat/token.json` and a populated copy
+  still at the root keeps winning until that home migrates; a spelled subpath is taken as written.
+  In a remote sandbox the file keeps that resolved relative path under `/root/.hermes/`.
 - `description` (optional) — explains what the file is and how it's created
 
 When loaded, Hermes checks if these files exist. Missing files trigger `setup_needed`. Existing files are automatically:

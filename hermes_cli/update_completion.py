@@ -123,12 +123,25 @@ def _resume_receipt(data: dict) -> None:
 
 
 def _read_terminal_receipt(request: dict) -> dict | None:
-    directory = Path(request["home"]) / "logs/update_receipts"
-    # Never latest.json: another profile/context may have finalized more recently.
-    for path in directory.glob(f"update_*_{request['receipt']['update_id']}.json"):
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
-        if data.get("update_id") == request["receipt"]["update_id"] and data.get("finished_at"):
-            return data
+    # The receipts live at the DATA root (an update is install-wide); the one resolver is
+    # ``update_receipt._receipt_dir``. The old per-profile spelling is consulted as a
+    # fallback because ``request`` may have been built by an older tree before the swap,
+    # and this reader runs on the new tree.
+    from hermes_cli import update_receipt
+
+    update_id = request["receipt"]["update_id"]
+    directories = [update_receipt._receipt_dir()]
+    legacy_home = request.get("home")
+    if legacy_home:
+        legacy = Path(legacy_home) / "logs" / "update_receipts"
+        if legacy != directories[0]:
+            directories.append(legacy)
+    # Never latest.json: another run may have finalized more recently.
+    for directory in directories:
+        for path in directory.glob(f"update_*_{update_id}.json"):
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+            if data.get("update_id") == update_id and data.get("finished_at"):
+                return data
     return None
 
 

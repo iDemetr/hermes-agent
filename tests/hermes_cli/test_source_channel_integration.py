@@ -77,7 +77,7 @@ def reader_result(source, name, destination=None, repository="NousResearch/herme
 def install_reader(monkeypatch, result):
     # This is the single documented adapter to ChannelReader.resolve's validated
     # result. No source caller should depend on tag tuples or protocol internals.
-    monkeypatch.setattr(source_releases, "_resolve_channel", lambda name, repository: deepcopy(result), raising=False)
+    monkeypatch.setattr(source_releases, "_resolve_channel", lambda name, repository, **_: deepcopy(result), raising=False)
 
 
 def saved(source):
@@ -141,7 +141,7 @@ def test_missing_channel_cannot_fall_back_to_main(source, monkeypatch, channel):
     from hermes_cli import source_check
 
     set_install_channel(channel, source.root)
-    def missing(name, repository):
+    def missing(name, repository, **_):
         raise ValueError("Channel does not exist")
     monkeypatch.setattr(source_releases, "_resolve_channel", missing)
     status = source_check.check_for_updates(install_root=source.root, home=source.home, force=True)
@@ -160,7 +160,7 @@ def test_unpublished_main_record_keeps_following_the_git_branch(source, monkeypa
     from hermes_cli.release_channels import ChannelNotFound
 
     set_install_channel("main", source.root)
-    def unpublished(name, repository):
+    def unpublished(name, repository, **_):
         raise ChannelNotFound(f"Channel object not found: releases/channels/{name}.json")
     monkeypatch.setattr(source_releases, "_resolve_channel", unpublished)
     target = source_releases.resolve_source_target("main", ["git"], source.root)
@@ -455,7 +455,7 @@ def test_source_branch_record_has_no_bundle_and_explicit_branch_is_separate(sour
     assert status["targetSha"] == source.commits[2], status
     assert "buildId" not in status
     # Explicit --branch remains usable without a channel record or release host.
-    def forbidden(*args):
+    def forbidden(*args, **_):
         pytest.fail("explicit source branch contacted channel authority")
     monkeypatch.setattr(source_releases, "_resolve_channel", forbidden)
     set_install_channel("unavailable-preview", source.root)

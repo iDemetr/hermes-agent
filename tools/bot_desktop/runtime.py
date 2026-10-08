@@ -72,8 +72,14 @@ PACKAGES = {
 }
 
 
-def state_dir() -> Path:
-    return get_hermes_home() / "bot-desktop"
+def state_dir(home: Path | None = None) -> Path:
+    """The contract's ``bot-desktop`` directory for *home* (the active profile home by default).
+
+    *home* is spelled out because the RFB bridge and the dashboard serve several profiles from one
+    process, and those callers hold a home rather than a scope."""
+    from hermes_constants import get_hermes_home_path
+
+    return get_hermes_home_path("bot-desktop", category="runtime", home=home)
 
 
 def is_supported_host() -> bool:

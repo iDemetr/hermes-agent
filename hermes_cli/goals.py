@@ -18,7 +18,6 @@ import threading
 import time
 from dataclasses import dataclass, field, asdict
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from hermes_cli._subprocess_compat import noninteractive_git_env
@@ -581,8 +580,9 @@ def _acquire_session_db(home: str):
     """The registry's shared handle for ``home/state.db``. A bare ``SessionDB()`` here was a SECOND
     writer per profile beside the gateway's registry handle — its own token-writer thread and
     close-time checkpoint (the #90837 corruption shape), doubled under multiplexing."""
+    from hermes_state import default_db_path_for
     from hermes_state_registry import acquire
-    return acquire(Path(home) / "state.db")
+    return acquire(default_db_path_for(home))
 
 
 def _release_session_db(db) -> None:

@@ -136,6 +136,8 @@ def transition(tmp_path):
         "import contextvars, json, os, pathlib\n"
         "_current = contextvars.ContextVar('receipt', default=None)\n"
         "class UpdateReceipt: pass\n"
+        "def _receipt_dir():\n"
+        "    return pathlib.Path(os.environ['HERMES_HOME']) / 'logs/update_receipts'\n"
         "def finalize_pending_update_receipt(code, reason):\n"
         "    r = _current.get()\n"
         "    if r is None: return\n"

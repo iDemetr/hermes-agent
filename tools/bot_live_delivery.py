@@ -32,12 +32,13 @@ _TERMINAL = frozenset({"settled", "failed", "cancelled", "ambiguous"})
 def find_canonical_owner(profile_home: Path | str) -> dict[str, Any] | None:
     """Return the exact Bot Chat tip's lease, including unsupported CLI owners."""
     from hermes_cli.active_sessions import active_session_registry_snapshot
-    from hermes_state import SessionDB
+    from hermes_state import SessionDB, default_db_path_for  # ladder follows state.db across the relocation
 
     home = Path(profile_home).resolve()
-    if not (home / "state.db").is_file():
+    db_path = default_db_path_for(home)
+    if not db_path.is_file():
         return None
-    db = SessionDB(db_path=home / "state.db", read_only=True)
+    db = SessionDB(db_path=db_path, read_only=True)
     try:
         row = db.get_session_by_title("Bot Chat")
         session_id = db.get_compression_tip(row["id"]) if row else None
@@ -231,9 +232,9 @@ def _matches(home: Path | str, record: dict, owner: dict) -> bool:
         return False
     if pinned["session_id"] == owner["session_id"]:
         return True
-    from hermes_state import SessionDB
+    from hermes_state import SessionDB, default_db_path_for  # ladder follows state.db across the relocation
 
-    db = SessionDB(db_path=Path(home) / "state.db", read_only=True)
+    db = SessionDB(db_path=default_db_path_for(home), read_only=True)
     try:
         return db.get_compression_tip(pinned["session_id"]) == owner["session_id"]
     finally:
