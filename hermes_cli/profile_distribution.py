@@ -44,6 +44,11 @@ USER_OWNED_EXCLUDE: frozenset = DEFAULT_EXPORT_EXCLUDE_ROOT | frozenset({
 _CRON_STORE_REL = ("cron", "jobs.json")
 
 
+def _is_user_owned_excluded(rel_parts: Tuple[str, ...]) -> bool:
+    """Home-relative matcher: a top-level name cannot see inside categories (``state/``)."""
+    return rel_parts[0] in USER_OWNED_EXCLUDE or "/".join(rel_parts) in USER_OWNED_EXCLUDE
+
+
 def _is_distribution_runtime_path(parts: Tuple[str, ...]) -> bool:
     """Runtime-owned entries nested under otherwise distribution-owned roots."""
     if len(parts) < 2:
@@ -343,7 +348,7 @@ def _owned_entries(staged: Path, manifest: DistributionManifest):
         # Do NOT narrow to DEFAULT_DIST_OWNED — existing distributions ship arbitrary extra
         # top-level paths without declaring them.
         for entry in staged.iterdir():
-            if entry.name not in USER_OWNED_EXCLUDE:
+            if not _is_user_owned_excluded((entry.name,)):
                 yield entry, (entry.name,)
         return
     # Path-aware allowlist: copy exactly the declared paths.
@@ -352,7 +357,7 @@ def _owned_entries(staged: Path, manifest: DistributionManifest):
             rel_parts = tuple(normalize_archive_parts(rel))
         except ValueError:
             continue
-        if rel_parts[0] in USER_OWNED_EXCLUDE or _is_distribution_runtime_path(rel_parts):
+        if _is_user_owned_excluded(rel_parts) or _is_distribution_runtime_path(rel_parts):
             continue
         src = staged.joinpath(*rel_parts)
         if src.exists():
@@ -463,6 +468,8 @@ def _merge_dir(src: Path, dest: Path, rel: Tuple[str, ...]) -> None:
             continue
         if parts == _CRON_STORE_REL:
             continue  # merged up front by _copy_dist_payload
+        if _is_user_owned_excluded(parts):
+            continue
         if _is_container(child, parts):
             _merge_dir(child, _real_dir(dest, (child.name,)), parts)
         else:

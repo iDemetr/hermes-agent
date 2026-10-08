@@ -815,11 +815,11 @@ class CLICommandsMixin:
         handler(parts)
 
     def _snapshot_list(self, parts) -> None:
-        from hermes_cli.backup import list_quick_snapshots
+        from hermes_cli.backup import _QUICK_SNAPSHOTS_DIR, list_quick_snapshots
         snaps = list_quick_snapshots()
         if not snaps:
             return _pr("  No state snapshots yet.", "  Create one: /snapshot create [label]")
-        print(f"  State snapshots ({display_hermes_home()}/state-snapshots/):\n")
+        print(f"  State snapshots ({display_hermes_home()}/{_QUICK_SNAPSHOTS_DIR}/):\n")
         _pr(f"  {'#':>3}  {'ID':<35} {'Files':>5} {'Size':>10} {'Label'}",
             f"  {'─'*3}  {'─'*35} {'─'*5} {'─'*10} {'─'*20}")
         for i, s in enumerate(snaps, 1):

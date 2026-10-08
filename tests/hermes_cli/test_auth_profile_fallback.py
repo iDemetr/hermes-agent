@@ -227,6 +227,19 @@ def test_codex_cooldown_clear_never_touches_root_when_profile_owns_rows(profile_
     assert root_file.read_bytes() == before
 
 
+def test_codex_cooldown_clear_does_not_lock_an_absent_root_store(profile_env):
+    """``_file_lock`` CREATES the lock file it takes: a profile-mode clear with no root
+    auth.json must not leave ``<root>/auth.lock`` guarding a store that does not exist."""
+    from hermes_cli.auth_codex import clear_codex_pool_quota_cooldowns
+
+    _write(profile_env["profile"] / "auth.json", _make_auth_store(pool={"openai-codex": []}))
+    root_lock = profile_env["global"] / "auth.lock"
+    assert not (profile_env["global"] / "auth.json").exists()
+
+    assert clear_codex_pool_quota_cooldowns() == 0
+    assert not root_lock.exists()
+
+
 def test_root_write_through_is_visible_to_the_next_fallback_read(profile_env):
     """``_save_auth_store(target_path=root)`` must invalidate the mtime memo: a same-tick
     read-after-write (coarse-mtime filesystems) would otherwise keep serving the stale root."""

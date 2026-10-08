@@ -80,9 +80,15 @@ def _load_catalog_config() -> dict[str, Any]:
 
 
 def _cache_path() -> Path:
-    """Disk cache path; imported lazily so tests can monkeypatch home."""
-    from hermes_constants import get_hermes_home
-    return get_hermes_home() / "cache" / "model_catalog.json"
+    """Disk cache path; imported lazily so tests can monkeypatch home.
+
+    Resolved by NAME through the contract (``model_catalog.json`` is a declared entry of the
+    ``cache/models`` grouping), so this writer follows a declared relocation instead of
+    re-spelling a destination that used to be ``cache/`` and now is not.
+    """
+    from hermes_constants import get_hermes_cache_path
+
+    return get_hermes_cache_path("model_catalog.json")
 
 
 def _fetch_manifest(url: str, timeout: float) -> dict[str, Any] | None:

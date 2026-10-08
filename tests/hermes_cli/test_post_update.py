@@ -97,7 +97,8 @@ def test_migrate_config_restores_backup_when_version_does_not_advance(
 
     # Original content restored from the backup.
     assert config_path.read_text(encoding="utf-8") == "_config_version: 20\n"
-    backups = list(tmp_path.glob("config.yaml.bak-*"))
+    backup_dir = post_update._backup_directory(config_path, "config.yaml.bak-probe")
+    backups = list(backup_dir.glob("config.yaml.bak-*"))
     assert backups, "backup file must exist"
 
 
@@ -105,12 +106,24 @@ def test_migrate_config_restores_backup_when_version_does_not_advance(
 
 
 def test_state_db_guard_skips_missing_db(tmp_path, monkeypatch):
+    import hermes_state
+
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    # The hermetic conftest re-pins ``DEFAULT_DB_PATH`` to its sandbox home,
+    # and the re-pointed constant outranks the ladder in ``_default_db_path``.
+    # Hand it back to the import value so this exercises the ladder branch.
+    monkeypatch.setattr(hermes_state, "DEFAULT_DB_PATH", hermes_state._IMPORT_DEFAULT_DB_PATH)
     assert step_state_db_guard() == {"ok": True, "skipped": "no-state-db"}
 
 
 def test_state_db_guard_flags_corrupt_db(tmp_path, monkeypatch):
+    import hermes_state
+
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    # The hermetic conftest re-pins ``DEFAULT_DB_PATH`` to its sandbox home,
+    # and the re-pointed constant outranks the ladder in ``_default_db_path``.
+    # Hand it back to the import value so this exercises the ladder branch.
+    monkeypatch.setattr(hermes_state, "DEFAULT_DB_PATH", hermes_state._IMPORT_DEFAULT_DB_PATH)
     (tmp_path / "state.db").write_text("this is not sqlite", encoding="utf-8")
     result = step_state_db_guard()
     assert result["ok"] is False
@@ -120,7 +133,12 @@ def test_state_db_guard_flags_corrupt_db(tmp_path, monkeypatch):
 def test_state_db_guard_passes_valid_db(tmp_path, monkeypatch):
     import sqlite3
 
+    import hermes_state
+
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    # Same ladder seam as above: let ``_default_db_path`` resolve against the
+    # test home instead of the conftest's re-pinned constant.
+    monkeypatch.setattr(hermes_state, "DEFAULT_DB_PATH", hermes_state._IMPORT_DEFAULT_DB_PATH)
     conn = sqlite3.connect(tmp_path / "state.db")
     conn.execute("CREATE TABLE t (x)")
     conn.commit()

@@ -50,6 +50,23 @@ class TestProductionPathRefused:
         with pytest.raises(RuntimeError, match="live-system guard"):
             SessionDB(db_path=REAL_ROOT / "profiles" / "work" / "state.db")
 
+    def test_relocated_production_db_path_raises(self):
+        """The relocated ambient store (``state/state.db``) is production too."""
+        # WHY drive the guard function directly: on unfixed code this returns
+        # silently, and a SessionDB-level assertion would then CREATE the live
+        # file it just failed to refuse.
+        with pytest.raises(RuntimeError, match="live-system guard"):
+            hermes_state._ensure_test_isolation(REAL_ROOT / "state" / "state.db")
+
+    def test_relocated_production_profile_db_path_raises(self):
+        """The relocated profile store (``profiles/<n>/state/state.db``) too."""
+        # WHY drive the guard function directly: see above — never create the
+        # live file while proving the guard refuses it.
+        with pytest.raises(RuntimeError, match="live-system guard"):
+            hermes_state._ensure_test_isolation(
+                REAL_ROOT / "profiles" / "work" / "state" / "state.db"
+            )
+
     def test_read_only_open_of_production_db_raises(self):
         """Read-only opens are refused too — tests must not READ live data."""
         with pytest.raises(RuntimeError, match="live-system guard"):

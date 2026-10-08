@@ -133,7 +133,8 @@ it guards. `plan → snapshot → apply → restart-per-kind → verify → repo
   first-class: `git` updates in place; `docker`/`nix`/`apt` are NOT in-place-updatable and the
   updater reports the correct external command instead of fighting the deployment model.
 - **Snapshot** (`backup.py`): pre-update quick snapshot for EVERY profile (the code swap + fleet
-  restart touch all of them), each into its own `state-snapshots/`, identical file set, 1 GiB
+  restart touch all of them), each into its own `backups/` (the one operator-recoverable-copies
+  category — pre-update archives and `.bak` copies live there too), identical file set, 1 GiB
   per-file cap, keep=1. **Never add a partial/tiered snapshot set** — mixed coverage creates
   torn-restore states across schema generations. Quick snapshots are FILE-LOSS RECOVERY (the
   per-profile cron-jobs safety net restores from them), NOT code-rollback insurance; `--backup`
@@ -165,7 +166,7 @@ it guards. `plan → snapshot → apply → restart-per-kind → verify → repo
   runtime-status write (`gateway/status.py`); the updater compares each live gateway against the
   fresh checkout and prints a fleet version matrix. A provably-stale gateway fails the update
   (exit 1) — automation must never treat a mixed-version fleet as healthy.
-- **Report**: every run writes a machine-readable receipt to `~/.hermes/logs/update_receipts/`
+- **Report**: every run writes a machine-readable receipt to the data root's `logs/update_receipts/`
   (`latest.json` pointer; steps, skips WITH reasons, restart outcome, plan, fleet snapshot).
   Before a source swap, the parent captures plan/snapshots/receipt and its Windows pause token.
   `update_completion.py` runs new-code PM preparation with site initialization disabled, then

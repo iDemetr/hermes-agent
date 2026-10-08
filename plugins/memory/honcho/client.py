@@ -29,7 +29,7 @@ from urllib.parse import urlparse
 from agent.memory_provider import spawn_context_thread as _spawn_context_thread
 from agent.secret_scope import get_secret
 from hermes_cli.profiles import _get_default_hermes_home
-from hermes_constants import get_hermes_home
+from hermes_constants import get_hermes_home, get_hermes_home_path
 from hermes_state_common import TITLE_SOURCE_DERIVED, TITLE_SOURCE_LLM
 
 from plugins.memory.honcho.client_cache import (
@@ -105,14 +105,23 @@ def resolve_global_config_path() -> Path:
     return Path.home() / ".honcho" / "config.json"
 
 
+def honcho_config_path(home: Path | None = None) -> Path:
+    """Where *home*'s ``honcho.json`` lives, by the home-layout contract.
+
+    Its own function so the resolution has one spelling: :func:`resolve_config_path` walks a
+    fallback chain and a reader that wants the path itself must not re-join the name onto a home.
+    """
+    return get_hermes_home_path("honcho.json", category="state", home=home)
+
+
 def resolve_config_path() -> Path:
-    """Active Honcho config path: $HERMES_HOME/honcho.json -> default profile's honcho.json
+    """Active Honcho config path: $HERMES_HOME/state/memory/honcho.json -> default profile's
     (host blocks accumulate there via setup/clone) -> ~/.honcho/config.json (also the
     first-time-setup write target when nothing exists)."""
-    local_path = get_hermes_home() / "honcho.json"
+    local_path = honcho_config_path()
     if local_path.exists():
         return local_path
-    default_path = _get_default_hermes_home() / "honcho.json"
+    default_path = honcho_config_path(_get_default_hermes_home())
     if default_path != local_path and default_path.exists():
         return default_path
     return resolve_global_config_path()

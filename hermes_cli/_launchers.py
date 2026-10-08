@@ -444,8 +444,8 @@ def expose_cli(project_root: Path | None = None, *, create: bool = True) -> dict
         dirs = [Path.home() / ".local" / "bin"]
         # Repair existing FHS/custom-home exposure, but never create new global
         # entries or reclaim a convenience that was repointed to another root.
-        from hermes_constants import get_default_hermes_root
-        for directory in (get_default_hermes_root() / "bin", Path("/usr/local/bin")):
+        from hermes_constants import get_install_root_dir
+        for directory in (get_install_root_dir() / "bin", Path("/usr/local/bin")):
             if directory not in dirs and (not create or _owns_launcher(directory / "hermes", root)):
                 dirs.append(directory)
         written = []
@@ -508,14 +508,14 @@ def _broadcast_environment_change() -> None:
 def _expose_windows_user_bin(root: Path, *, create: bool) -> dict:
     """Windows twin of expose_cli's POSIX half.
 
-    Stage the user-facing commands into ``$HERMES_HOME\\bin`` and register that
-    directory in the User PATH -- the same two things scripts/install.ps1 does --
-    so an update converges a machine installed under the older venv\\Scripts
-    convention instead of leaving it there forever.
+    Stage the user-facing commands into the install root's ``bin`` and register
+    that directory in the User PATH -- the same two things scripts/install.ps1
+    does -- so an update converges a machine installed under the older
+    venv\\Scripts convention instead of leaving it there forever.
     """
-    from hermes_constants import get_default_hermes_root
+    from hermes_constants import get_install_root_dir
 
-    directory = get_default_hermes_root() / "bin"
+    directory = get_install_root_dir() / "bin"
     try:
         if not create:
             # Bootstrap: repair only commands we already own, enable nothing new.

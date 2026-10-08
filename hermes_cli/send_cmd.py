@@ -118,12 +118,19 @@ def _list_targets(platform_filter: Optional[str], *, json_mode: bool) -> int:
     if not platforms:
         print("No messaging platforms configured or no channels discovered yet.")
         print("Set one up with `hermes gateway setup`, or run the gateway once so")
-        from hermes_constants import get_default_hermes_root, get_hermes_home, hermes_home_key
+        from hermes_constants import (
+            get_default_hermes_root,
+            get_hermes_home,
+            get_hermes_home_path,
+            hermes_home_key,
+        )
         home, root = get_hermes_home(), get_default_hermes_root()
-        print(f"channel discovery can populate {home / 'channel_directory.json'}.")
+        own = get_hermes_home_path("channel_directory.json", category="state", home=home)
+        print(f"channel discovery can populate {own}.")
         # A gateway started from the default root writes that root's directory, never this profile's.
-        if hermes_home_key(root) != hermes_home_key(home) and (root / "channel_directory.json").exists():
-            print(f"A gateway running from {root} already has {root / 'channel_directory.json'}; "
+        root_directory = get_hermes_home_path("channel_directory.json", category="state", home=root)
+        if hermes_home_key(root) != hermes_home_key(home) and root_directory.exists():
+            print(f"A gateway running from {root} already has {root_directory}; "
                   f"this shell is scoped to profile home {home}, which has none.")
         return _SUCCESS_EXIT
 

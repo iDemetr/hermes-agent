@@ -159,9 +159,9 @@ def _openrouter_catalog_disk_ttl() -> float:
 
 
 def _openrouter_catalog_disk_path() -> Path:
-    from hermes_constants import get_hermes_home
+    from hermes_constants import get_hermes_cache_path
 
-    return get_hermes_home() / "cache" / "openrouter_curated_catalog.json"
+    return get_hermes_cache_path("openrouter_curated_catalog.json")
 
 
 def _read_openrouter_catalog_disk(*, allow_stale: bool = False) -> list[tuple[str, str]] | None:
@@ -333,8 +333,9 @@ _nous_recommended_cache: dict[tuple[str, str], tuple[dict[str, Any], float]] = {
 
 
 def _nous_recommended_disk_path() -> "Path":
-    from hermes_constants import get_hermes_home
-    return get_hermes_home() / "cache" / "nous_recommended_cache.json"
+    from hermes_constants import get_hermes_cache_path
+
+    return get_hermes_cache_path("nous_recommended_cache.json")
 
 
 def _read_nous_recommended_disk(base: str) -> tuple[dict[str, Any], float] | None:
@@ -1745,7 +1746,9 @@ def provider_model_ids(provider: Optional[str], *, force_refresh: bool = False) 
 
 # ---------------------------------------------------------------------------
 # Disk cache for provider_model_ids() — keeps /model picker fast (otherwise every open re-fetches
-# every authed provider's /v1/models). One JSON file at $HERMES_HOME/provider_models_cache.json;
+# every authed provider's /v1/models). One JSON file at
+# $HERMES_HOME/cache/models/provider.json (hermes_constants.get_hermes_cache_path
+# resolves it from the layout contract, so this is the only place it is named);
 # entries keyed by credential fingerprint (rotate OPENAI_API_KEY → entry invalidates); 1h TTL;
 # only NON-EMPTY results are cached so a transient failure is never pinned; any read/write error
 # degrades silently to a live fetch.
@@ -1832,8 +1835,8 @@ def _spawn_swr_refresh(cache_key: str, refresh_fn=None) -> None:
 
 
 def _provider_models_cache_path() -> Path:
-    from hermes_constants import get_hermes_home
-    return get_hermes_home() / "provider_models_cache.json"
+    from hermes_constants import get_hermes_cache_path
+    return get_hermes_cache_path("provider_models_cache.json")
 
 
 def _credential_fingerprint(provider: str) -> str:

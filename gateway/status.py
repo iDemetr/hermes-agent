@@ -21,7 +21,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, NamedTuple, Optional
 
-from hermes_constants import _get_platform_default_hermes_home, get_hermes_home, get_process_hermes_home
+from hermes_constants import (
+    _get_platform_default_hermes_home,
+    get_hermes_home_path,
+    get_process_hermes_home,
+)
 from hermes_cli._subprocess_compat import pid_exists_stdlib
 from utils import atomic_json_write
 
@@ -201,7 +205,7 @@ def record_start_and_check_storm(
     """Record this start; :class:`StormInfo` when > ``max_starts`` landed in ``window_s``.
     Best-effort: a broken ``gateway-starts.log`` ledger is logged and swallowed, never fatal."""
     try:
-        path = get_hermes_home() / "gateway-starts.log"
+        path = get_hermes_home_path("gateway-starts.log", category="logs")
         path.parent.mkdir(parents=True, exist_ok=True)
         now = datetime.now(timezone.utc).timestamp()
         existing: list[float] = []
@@ -298,16 +302,33 @@ def scoped_lock_owner_label(record: Optional[dict[str, Any]]) -> Optional[str]:
     return _profile_label_for_home(home) if isinstance(home, str) and home.strip() else None
 
 
+# The gateway's own runtime triple, and the ONE place the three are spelled. Every other
+# reader of a gateway's PID file, its lock or its runtime status asks for the path through
+# ``hermes_constants.get_hermes_home_path`` against the same contract row rather than
+# joining a name onto a home, because ``gateway_state.json`` has the highest fan-out in the
+# tree: a reader that spells it out is a gateway that comes up with no status file. The
+# category is an argument at each call, never a constant here -- a per-category constant
+# would be a second home for a fact the placement row already carries.
 def _get_pid_path() -> Path:
-    return _get_process_hermes_home() / "gateway.pid"
+    return get_hermes_home_path("gateway.pid", category="runtime", home=_get_process_hermes_home())
 
 
 def _get_gateway_lock_path(pid_path: Optional[Path] = None) -> Path:
+    """The gateway lock, a SIBLING of the PID file.
+
+    ``with_name``, not a second resolution through the contract: the two names are declared in
+    the same category, so siblinghood survives the relocation — and siblinghood is the invariant
+    this module already depends on (a gateway that locks a file beside a pid file it did not
+    write is a different gateway). A second lookup would answer the same today and quietly stop
+    being the same file the day the two rows disagreed.
+    """
     return (pid_path or _get_pid_path()).with_name(_GATEWAY_LOCK_FILENAME)
 
 
 def _get_runtime_status_path() -> Path:
-    return _get_process_hermes_home() / _RUNTIME_STATUS_FILE
+    return get_hermes_home_path(
+        _RUNTIME_STATUS_FILE, category="state", home=_get_process_hermes_home()
+    )
 
 
 def _get_lock_dir() -> Path:
@@ -1472,7 +1493,9 @@ def multiplexer_liveness_for_profile(profile_dir: Path) -> Optional[tuple[int, d
         return None
     if pid is None:
         return None
-    return pid, read_runtime_status(get_default_profile_home() / "gateway_state.json") or {}
+    return pid, read_runtime_status(
+        get_hermes_home_path(_RUNTIME_STATUS_FILE, category="state", home=get_default_profile_home())
+    ) or {}
 
 
 def shared_listener_mirror_platforms(runtime: Optional[dict[str, Any]], profile: str) -> dict[str, Any]:
@@ -1554,7 +1577,8 @@ def resolve_gateway_liveness(
 
     # Zero-arg call when unscoped: callers monkeypatch with zero-arg lambdas and
     # /api/status's cache signature is keyed on the call shape.
-    pid = guarded(_pid_probe, profile_dir / "gateway.pid") if scoped else guarded(_pid_probe)
+    scoped_pid = get_hermes_home_path("gateway.pid", category="runtime", home=profile_dir) if scoped else None
+    pid = guarded(_pid_probe, scoped_pid) if scoped else guarded(_pid_probe)
     if pid is not None:
         return GatewayLiveness(running=True, pid=pid, source="pid")
     health_body: Optional[dict[str, Any]] = None
@@ -1567,7 +1591,11 @@ def resolve_gateway_liveness(
                 running=True, pid=remote_pid, source="health", health_body=health_body
             )
     if runtime is _UNSET:
-        reader_kwargs = {"path": profile_dir / "gateway_state.json"} if scoped else {}
+        reader_kwargs = (
+            {"path": get_hermes_home_path(_RUNTIME_STATUS_FILE, category="state", home=profile_dir)}
+            if scoped
+            else {}
+        )
         runtime = guarded(_runtime_reader, **reader_kwargs)
     # A scoped home with no ``gateway_state.json`` gets an EMPTY record, never ``None``: ``None`` makes
     # the probe re-read the PROCESS home's record and lend that gateway's PID to a home it does not
@@ -1633,10 +1661,15 @@ def live_gateway_pid_for_home(home: Path) -> Optional[int]:
     home = Path(home)
     # Cached: dashboard surfaces poll this for every served profile; the cache invalidates on any
     # pid/lock file change, so a stopped or replaced gateway is seen at once.
-    pid = get_running_pid_cached(home / "gateway.pid", cleanup_stale=False)
+    pid = get_running_pid_cached(
+        get_hermes_home_path("gateway.pid", category="runtime", home=home), cleanup_stale=False
+    )
     if pid is not None:
         return pid
-    return get_runtime_status_running_pid(read_runtime_status(home / "gateway_state.json"), expected_home=home)
+    return get_runtime_status_running_pid(
+        read_runtime_status(get_hermes_home_path(_RUNTIME_STATUS_FILE, category="state", home=home)),
+        expected_home=home,
+    )
 
 
 def remove_pid_file() -> None:
@@ -1903,7 +1936,9 @@ def _validated_scoped_lock_gateway_owner(record: dict[str, Any]) -> Optional[tup
     if live_cmdline is not None and not looks_like_gateway_runtime_command_line(live_cmdline):
         return None
     # The target home's own PID record must corroborate the claim.
-    pid_record = _read_json_file(target_home / "gateway.pid") or {}
+    pid_record = _read_json_file(
+        get_hermes_home_path("gateway.pid", category="runtime", home=target_home)
+    ) or {}
     pid_record_home = pid_record.get("hermes_home")
     if (
         not _record_looks_like_gateway(pid_record)
