@@ -464,6 +464,28 @@ What this changes:
 Paths support `~` expansion and `${VAR}` substitution; relative paths resolve against your Hermes home. Setting `create_dir` to the local skills dir is the same as leaving it unset.
 
 
+## Bundled Skills Destination (`skills.bundled_dest`)
+
+By default, Hermes syncs bundled (built-in) skills into the profile-local `~/.hermes/skills/`. If you want bundled skills to live in a shared root — for example, a single location used across multiple profiles — set `bundled_dest` under the `skills` section:
+
+```yaml
+skills:
+  external_dirs:
+    - /opt/shared/skills
+  bundled_dest: /opt/shared/skills
+```
+
+What this changes:
+
+- **Common root for bundled skills.** When set, `sync_skills` writes bundled skills into this root instead of the profile-local skills dir. All profiles that share this directory read the same bundled skill copies.
+- **Empty means previous behavior.** If `bundled_dest` is empty (the default), bundled skills continue to go to the profile-local `~/.hermes/skills/` with no change in behavior.
+- **Must be in `skills.external_dirs`.** The configured path **must** be one of the directories listed in `skills.external_dirs`; otherwise `sync_skills` refuses to work and explains why (via `bundled_dest_validation()`). This ensures the profile actually scans the shared root for bundled skills it just wrote.
+- **Inverts the read-only contract for `external_dirs`.** As noted in the config defaults, setting `bundled_dest` inverts the usual "read-only" contract for `external_dirs`: sync now writes into that root, so the path must be an external directory the profile scans.
+- **Service markers appear in roots.** When `bundled_dest` is set, Hermes creates a `.locks/` directory under the shared root (used for the sync lock) and may create a `.bundled_dest_cleanup.json` marker in the profile-local skills dir as part of the one-time cleanup process. These are internal service files — do not modify or delete them.
+
+Paths support `~` expansion and `${VAR}` substitution; relative paths resolve against your Hermes home.
+
+
 ## Project-Local Skills
 
 Repos can carry their own skills, active only for sessions started inside that project — the same pattern other agent harnesses use for repo-local configuration. When you launch Hermes inside a git checkout, it looks for skills in:
