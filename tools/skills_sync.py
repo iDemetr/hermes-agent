@@ -213,7 +213,7 @@ def _compute_relative_dest(skill_dir: Path, bundled_dir: Path) -> Path:
     return _write_root() / skill_dir.relative_to(bundled_dir)
 
 
-def _dir_hash(directory: Path, *, include_runtime_cache: bool = False) -> str:
+def dir_hash(directory: Path, *, include_runtime_cache: bool = False) -> str:
     """MD5 of package paths/content, excluding generated runtime state.
 
     The legacy option is only for proving an exact pre-filter origin match.
@@ -237,8 +237,8 @@ def _matches_origin_hash(directory: Path, origin_hash: str, user_hash: Optional[
     """
     if not origin_hash:
         return False
-    current = _dir_hash(directory) if user_hash is None else user_hash
-    return current == origin_hash or _dir_hash(directory, include_runtime_cache=True) == origin_hash
+    current = dir_hash(directory) if user_hash is None else user_hash
+    return current == origin_hash or dir_hash(directory, include_runtime_cache=True) == origin_hash
 
 
 def _move_dir(src: Path, dest: Path) -> None:
@@ -328,7 +328,7 @@ def _defer_to_external(st: _SyncState, skill_name: str, dest: Path, bundled_hash
     st.shadowed_by_external.append(skill_name)
     st.skipped += 1
     st.say(f"  ⇢ {skill_name} (deferred to external_dirs, not written to local tree)")
-    if dest.exists() and _dir_hash(dest) == bundled_hash:
+    if dest.exists() and dir_hash(dest) == bundled_hash:
         _rmtree_writable(dest)
         st.say(f"  ✓ removed stale shadow of {skill_name}")
         st.manifest.pop(skill_name, None)
@@ -341,7 +341,7 @@ def _install_new_skill(st: _SyncState, skill_name: str, skill_src: Path, dest: P
             # Never overwrite a same-named user skill. Baseline the manifest only when
             # byte-identical: a differing copy's bundled_hash reads as "user-modified" forever.
             st.skipped += 1
-            if _dir_hash(dest) == bundled_hash:
+            if dir_hash(dest) == bundled_hash:
                 st.manifest[skill_name] = bundled_hash
             else:
                 st.say(
@@ -388,7 +388,7 @@ def _update_existing_skill(st: _SyncState, skill_name: str, skill_src: Path, des
     if origin_hash and bundled_hash == origin_hash:  # bundled unchanged: skip without hashing the user copy
         st.skipped += 1
         return
-    user_hash = _dir_hash(dest)
+    user_hash = dir_hash(dest)
     if not origin_hash:  # v1 migration: baseline from user's copy (can't tell edit from upstream)
         st.manifest[skill_name] = user_hash
         st.skipped += 1
@@ -460,7 +460,7 @@ def _cleanup_local_tree(bundled_dir: Path, bundled_skills: List[Tuple[str, Path]
         local_copy = local_root / skill_src.relative_to(bundled_dir)
         if not local_copy.is_dir():
             continue
-        if _dir_hash(local_copy) != _dir_hash(skill_src):
+        if dir_hash(local_copy) != dir_hash(skill_src):
             say(f"  ⚠ {skill_name}: local copy at {local_copy} differs from the bundled source — "
                 f"kept; it is scanned first and takes priority over {bundled_dest}.")
             continue
@@ -572,7 +572,7 @@ def sync_skills(quiet: bool = False) -> dict:
                 st.suppressed.append(skill_name)
                 continue
             dest = _compute_relative_dest(skill_src, bundled_dir)
-            bundled_hash = _dir_hash(skill_src)
+            bundled_hash = dir_hash(skill_src)
             # Recoveries run BEFORE classification so a missing dest isn't misread as user-deleted.
             _recover_orphan_backup(dest)
             if not dest.exists() and skill_name in st.manifest and _recover_renamed_skill(st, skill_name, dest):
