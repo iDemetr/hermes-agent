@@ -489,12 +489,26 @@ def _nonempty_str(value: Any) -> bool:
 
 # ── Auth Store — persistence layer for ~/.hermes/auth.json ──────────────────────────────────────────
 
+# Transitional reader ladder for the auth store, new spelling first. ``auth.json`` is no longer a
+# PINNED identity name in ``hermes_home_layout``; the contract now carries its ``PROFILE_ROOT_ENTRIES``
+# row, which is what ``get_hermes_home_path("auth.json", category="state")`` resolves through. Read-first-new: a
+# home a migration pass has already moved is served from ``state/``, and a home it has not keeps
+# the root spelling it has always used -- including a fresh home, which must keep writing the
+# root copy served until the migration moves it.
+_AUTH_STORE_CANDIDATES: tuple[str, ...] = ("state/auth.json", "auth.json")
+
+
 def _auth_file_path() -> Path:
-    path = get_hermes_home() / "auth.json"
+    home = get_hermes_home()
+    path = next(
+        (candidate for rel in _AUTH_STORE_CANDIDATES if (candidate := home / rel).exists()),
+        home / _AUTH_STORE_CANDIDATES[-1],
+    )
     # Seat belt: under pytest, refuse to touch the real user's auth store (tests that forgot to
-    # monkeypatch HERMES_HOME or escaped the hermetic conftest). In production: one dict lookup.
+    # monkeypatch HERMES_HOME or escaped the hermetic conftest). Keyed on the HOME rather than the
+    # file so it covers every rung of the ladder. In production: one dict lookup.
     if (os.environ.get("PYTEST_CURRENT_TEST")
-            and _same_path(path, Path.home() / ".hermes" / "auth.json")):
+            and _same_path(home, Path.home() / ".hermes")):
         raise RuntimeError(
             f"Refusing to touch real user auth store during test run: {path}. "
             "Set HERMES_HOME to a tmp_path in your test fixture, or run "

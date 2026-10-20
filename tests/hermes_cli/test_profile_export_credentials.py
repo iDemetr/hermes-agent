@@ -206,6 +206,62 @@ class TestCredentialExclusion:
         assert [s.read_text() for s in live] == ["installer-credential"] * 2
 
 
+class TestMigratedHomeStateDbBackup:
+
+    def test_migrated_home_export_ships_relocated_state_db(self, tmp_path, monkeypatch):
+        """Migrated home: profile export is BACKUP, so state/state.db (+sidecars) ship.
+
+        The authors' original logic ships the unmigrated root state.db in
+        exports; the relocated state/state.db ships symmetrically — a migrated
+        backup without the session store restores a profile with no sessions.
+        state/.env + state/auth.json still never ship (name-keyed credential
+        exclusion); skills/ + memories/ ship; a skill's own state/state.db
+        (user data) and the pre-migration root state.db ship as before.
+        """
+        profiles_root = tmp_path / "profiles"
+        profile_dir = profiles_root / "migrated"
+        state_dir = profile_dir / "state"
+        state_dir.mkdir(parents=True)
+
+        (state_dir / "state.db").write_bytes(b"sqlite-session-store")
+        for suffix in ("-shm", "-wal", "-journal"):
+            (state_dir / f"state.db{suffix}").write_bytes(b"sidecar")
+        (state_dir / ".env").write_text("OPENROUTER_API_KEY=sk-secret-key\n")
+        (state_dir / "auth.json").write_text('{"tokens": "sk-secret"}')
+
+        (profile_dir / "config.yaml").write_text("model: gpt-4\n")
+        (profile_dir / "state.db").write_bytes(b"pre-migration root store")
+        (profile_dir / "memories").mkdir()
+        (profile_dir / "memories" / "MEMORY.md").write_text("# Memories\n")
+        (profile_dir / "skills" / "demo").mkdir(parents=True)
+        (profile_dir / "skills" / "demo" / "SKILL.md").write_text("# Demo\n")
+        skill_state = profile_dir / "skills" / "demo" / "state"
+        skill_state.mkdir()
+        (skill_state / "state.db").write_bytes(b"skill fixture scratch db")
+
+        _patch_named_profile(monkeypatch, profiles_root, profile_dir)
+
+        result = export_profile("migrated", str(tmp_path / "migrated.tar.gz"))
+
+        with tarfile.open(result, "r:gz") as tf:
+            names = tf.getnames()
+
+        top = "migrated/"
+        assert any(n == f"{top}state/state.db" for n in names)
+        for suffix in ("-shm", "-wal", "-journal"):
+            assert any(n == f"{top}state/state.db{suffix}" for n in names), (
+                f"state/state.db{suffix} must be in the backup export"
+            )
+        assert not any(n == f"{top}state/.env" for n in names)
+        assert not any(n == f"{top}state/auth.json" for n in names)
+
+        assert any(n == f"{top}skills/demo/SKILL.md" for n in names)
+        assert any(n == f"{top}memories/MEMORY.md" for n in names)
+        # No divergence: the relocated store ships exactly as the root spelling always did.
+        assert any(n == f"{top}skills/demo/state/state.db" for n in names)
+        assert any(n == f"{top}state.db" for n in names)
+
+
 class TestExportSecretScrub:
 
     def test_named_profile_export_redacts_secrets_in_text(self, tmp_path, monkeypatch):

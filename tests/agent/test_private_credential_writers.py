@@ -56,7 +56,11 @@ def _writers(home: Path, monkeypatch):
 
     photon_record = home / "runtime" / "photon.json"
     monkeypatch.setattr(photon_adapter, "_runtime_record_path", lambda: photon_record)
-    ledger = home / "spawn-ledger.json"
+    # The spawn ledger is a DATA-root artifact under the `state/` category
+    # (`hermes_home_layout.DATA_ROOT_ENTRIES`). This fixture stubs `_ledger_path`, so the directory
+    # only has to exist for the writer — but naming a spelling this tree does not write here would
+    # teach a second one.
+    ledger = home / "state" / "spawn-ledger.json"
     monkeypatch.setattr(process_identity, "_ledger_path", lambda: ledger)
     cache = DiskCache("probe.json", key_serializer=str)
     vault = VaultStore(home / "vault")

@@ -105,7 +105,8 @@ _STALL_FIELD_MAP = (("_stall_quiet_seconds", "stalled_after_quiet_seconds"),
 
 # ── Durable ledger (state.db / async_delegations) ───────────────────────────
 def _db_path():
-    return get_hermes_home() / "state.db"
+    from hermes_state import _default_db_path
+    return _default_db_path()
 
 
 def _connect() -> sqlite3.Connection:

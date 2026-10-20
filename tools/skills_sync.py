@@ -23,7 +23,9 @@ for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
         with suppress(ValueError, TypeError):
             _stream.reconfigure(encoding="utf-8", errors="replace")
-from hermes_constants import get_bundled_skills_dir, get_hermes_home, get_optional_skills_dir
+from hermes_constants import (
+    get_bundled_skills_dir, get_hermes_home, get_hermes_home_path, get_optional_skills_dir,
+)
 from agent.skill_utils import ESSENTIAL_SKILLS, is_excluded_skill_path
 from tools.skill_usage import read_skill_name
 from tools.skills_sync_optional import (
@@ -82,8 +84,15 @@ def _manifest_file() -> Path:
 
 
 # Written by `hermes profile create --no-skills` / installer `--no-skills`: sync seeds only
-# essential skills. Mirrors hermes_cli.profiles.NO_BUNDLED_SKILLS_MARKER (no CLI import here).
+# essential skills. Mirrors hermes_cli.profiles.NO_BUNDLED_SKILLS_MARKER (no CLI import here),
+# and both are a bare NAME the layout contract places under ``skills/`` -- resolve it with
+# ``_no_bundled_skills_marker()`` rather than joining it onto the home.
 NO_BUNDLED_SKILLS_MARKER = ".no-bundled-skills"
+
+
+def _no_bundled_skills_marker(home: Path | None = None) -> Path:
+    """The opt-out marker for *home* (ambient profile when omitted), per the layout contract."""
+    return get_hermes_home_path(NO_BUNDLED_SKILLS_MARKER, category="skills", home=home)
 
 
 def _get_bundled_dir() -> Path:  # HERMES_BUNDLED_SKILLS env first, then repo-relative
@@ -116,12 +125,12 @@ def _iter_active_skill_mds(sort: bool = False) -> Iterator[Path]:
     return _iter_skill_mds(_skills_dir(), sort)
 
 
-def _build_external_skill_index() -> set[str]:
+def _build_external_skill_index() -> Set[str]:
     """Names (directory and frontmatter) of every skill provided by external_dirs,
     so sync_skills never shadows an externally-delegated skill."""
     from agent.skill_utils import get_external_skills_dirs, _external_dirs_cache_clear
     _external_dirs_cache_clear()  # so a config edit (or a test patch) is seen
-    external_names: set[str] = set()
+    external_names: Set[str] = set()
     for ext_dir in get_external_skills_dirs():
         for skill_md in _iter_skill_mds(ext_dir):
             external_names.update({skill_md.parent.name, read_skill_name(skill_md, "")})
@@ -129,7 +138,7 @@ def _build_external_skill_index() -> set[str]:
     return external_names
 
 
-def _read_manifest() -> dict[str, str]:
+def _read_manifest() -> Dict[str, str]:
     """``{skill_name: origin_hash}``; v1 plain-name lines get an empty hash (migrates next sync)."""
     try:
         result = {}
@@ -145,7 +154,7 @@ def _read_manifest() -> dict[str, str]:
                 # v1 format: plain name — empty hash triggers migration
                 result[line] = ""
         return result
-    except OSError:
+    except (OSError, IOError):
         return {}
 
 
@@ -175,7 +184,7 @@ def _read_suppressed_names() -> set:
         return names
 
 
-def _write_manifest(entries: dict[str, str]):
+def _write_manifest(entries: Dict[str, str]):
     """Atomic v2 write, preserving an existing file's mode/owner (not mkstemp's 0600)."""
     from hermes_constants import mkdir_under_hermes_home
     mkdir_under_hermes_home(_manifest_file().parent)
@@ -186,7 +195,7 @@ def _write_manifest(entries: dict[str, str]):
         logger.debug("Failed to write skills manifest %s: %s", _manifest_file(), e, exc_info=True)
 
 
-def _discover_bundled_skills(bundled_dir: Path) -> list[tuple[str, Path]]:
+def _discover_bundled_skills(bundled_dir: Path) -> List[Tuple[str, Path]]:
     """``(skill_name, skill_dir)`` per SKILL.md under the bundled dir. Exclusions are evaluated
     relative to the bundled tree: the install prefix itself may contain ``venv``/``site-packages``
     (which once made wheel installs discover zero skills)."""
@@ -283,17 +292,17 @@ def _recover_renamed_skill(st: "_SyncState", skill_name: str, dest: Path) -> Opt
 @dataclass
 class _SyncState:
     """Mutable accumulator threaded through one sync_skills() run."""
-    manifest: dict[str, str]
+    manifest: Dict[str, str]
     quiet: bool
     skipped: int = 0
-    copied: list[str] = field(default_factory=list)
-    updated: list[str] = field(default_factory=list)
-    user_modified: list[str] = field(default_factory=list)
-    suppressed: list[str] = field(default_factory=list)
-    relocated: list[str] = field(default_factory=list)
-    shadowed_by_external: list[str] = field(default_factory=list)
-    active_index: Optional[dict[str, list[Path]]] = None  # rename-recovery indexes are expensive on
-    hub_paths: set[str] = field(default_factory=set)  # bind mounts: built lazily, only when needed
+    copied: List[str] = field(default_factory=list)
+    updated: List[str] = field(default_factory=list)
+    user_modified: List[str] = field(default_factory=list)
+    suppressed: List[str] = field(default_factory=list)
+    relocated: List[str] = field(default_factory=list)
+    shadowed_by_external: List[str] = field(default_factory=list)
+    active_index: Optional[Dict[str, List[Path]]] = None  # rename-recovery indexes are expensive on
+    hub_paths: Set[str] = field(default_factory=set)  # bind mounts: built lazily, only when needed
 
     def say(self, msg: str) -> None:
         if not self.quiet:
@@ -399,7 +408,7 @@ def _update_existing_skill(st: _SyncState, skill_name: str, skill_src: Path, des
     st.say(f"  ↑ {skill_name} (updated)")
 
 
-def _seed_category_descriptions(bundled_dir: Path, only_dirs: Optional[set[Path]]) -> None:
+def _seed_category_descriptions(bundled_dir: Path, only_dirs: Optional[Set[Path]]) -> None:
     """Copy category DESCRIPTION.md files not already present; ``only_dirs`` restricts
     seeding to categories that actually receive a skill (an empty set seeds nothing, so a
     category left without skills never gets a folder skeleton)."""
@@ -513,7 +522,7 @@ def sync_skills(quiet: bool = False) -> dict:
     """Sync bundled skills into ~/.hermes/skills/ using the manifest; returns the per-category
     result dict. Opted-out profiles seed ONLY ESSENTIAL_SKILLS (the system prompt always
     points at ``hermes-agent``)."""
-    essential_only = (_hermes_home() / NO_BUNDLED_SKILLS_MARKER).exists()
+    essential_only = _no_bundled_skills_marker(_hermes_home()).exists()
     if essential_only and not quiet:
         print("  (profile opted out of bundled skills via .no-bundled-skills — seeding essential skills only)")
     from agent.skill_utils import bundled_dest_validation  # lazy, like _bundled_dest
@@ -649,3 +658,39 @@ if __name__ == "__main__":
     if backfilled := result.get("optional_provenance_backfilled"):
         parts.append(f"{len(backfilled)} official optional backfilled")
     print(f"\nDone: {', '.join(parts)}. {result['total_bundled']} total bundled.")
+
+
+# ---- BEGIN PLUGIN-COMPAT (revert-scheduled; see COMPAT_MANIFEST.md) ----
+# Names external plugins imported from this module before the Sep 2026 decomposition.
+# Internal code MUST NOT use these (scripts/check_compat_pointers.py fails CI if it does).
+# The whole block is removed by reverting the commit that added it.
+from pathlib import PurePosixPath  # noqa: F401,E402
+from datetime import datetime  # noqa: F401,E402
+import json  # noqa: F401,E402
+from datetime import timezone  # noqa: F401,E402
+
+def is_bundled_skills_opt_out() -> bool:
+    """Return True if the active profile carries the opt-out marker."""
+    return _no_bundled_skills_marker(_hermes_home()).exists()
+
+
+_PLUGIN_COMPAT_LAZY = {
+    'atomic_replace': ('utils', 'atomic_replace'),
+    'diff_bundled_skill': ('tools.skills_sync_bundled_ops', 'diff_bundled_skill'),
+    'list_user_modified_bundled_skills': ('tools.skills_sync_bundled_ops', 'list_user_modified_bundled_skills'),
+    'remove_pristine_bundled_skills': ('tools.skills_sync_bundled_ops', 'remove_pristine_bundled_skills'),
+    'reset_bundled_skill': ('tools.skills_sync_bundled_ops', 'reset_bundled_skill'),
+    'restore_official_optional_skill': ('tools.skills_sync_optional', 'restore_official_optional_skill'),
+    'set_bundled_skills_opt_out': ('tools.skills_sync_bundled_ops', 'set_bundled_skills_opt_out'),
+}
+
+
+def __getattr__(name):  # PEP 562 — lazy so no import cycles
+    target = _PLUGIN_COMPAT_LAZY.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    import importlib
+    from hermes_cli.plugin_compat import warn_once
+    warn_once(__name__, name, *target)
+    return getattr(importlib.import_module(target[0]), target[1])
+# ---- END PLUGIN-COMPAT ----

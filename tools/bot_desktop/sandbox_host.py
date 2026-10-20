@@ -23,7 +23,6 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from hermes_constants import get_hermes_home
 from tools.environments import streams
 
 logger = logging.getLogger(__name__)
@@ -53,7 +52,9 @@ _RELAY = (
 
 
 def _marker() -> Path:
-    return get_hermes_home() / "bot-desktop" / "sandbox.json"
+    from tools.bot_desktop.runtime import state_dir
+
+    return state_dir() / "sandbox.json"
 
 
 def _read_marker() -> dict[str, Any]:

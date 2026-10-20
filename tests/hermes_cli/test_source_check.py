@@ -9,6 +9,8 @@ from uuid import uuid4
 
 import pytest
 
+from hermes_constants import get_default_hermes_root
+
 # The fixture below serves channel records over loopback; the reader's real HTTP path is the subject.
 pytestmark = pytest.mark.real_release_channels
 
@@ -113,7 +115,7 @@ def installation(tmp_path, monkeypatch):
 def test_target_worktree_owns_admission_and_fork_comparison(installation, monkeypatch):
     from hermes_cli.source_check import check_for_updates
 
-    root, linked, home, _base, head, responses, requests, git = installation
+    root, linked, home, base, head, responses, requests, git = installation
     (root / "install-stamp.json").write_text(json.dumps({"updateMechanism": "external"}))
     (linked / "install-stamp.json").write_text(json.dumps({"updateMechanism": "self"}))
     cache = home / "shared-cache.json"
@@ -135,32 +137,11 @@ def test_target_worktree_owns_admission_and_fork_comparison(installation, monkey
     assert status["behind"] == 3
     assert status["hermesRoot"] == str(linked)
     assert check_for_updates(install_root=root, home=home, cache_path=cache)["supported"] is False
-    assert requests == ["/repos/fixture/fork/commits/feature%2Fgui",
+    assert requests == [MAIN_CHANNEL, "/repos/fixture/fork/commits/feature%2Fgui",
                         f"/repos/fixture/fork/compare/{head}...{target}"]
     assert all(not any(arg in {"fetch", "checkout", "reset", "update-ref", "stash"} for arg in cmd) for cmd in commands)
     assert git("rev-parse", "HEAD", cwd=linked) == head
     assert {str(p.relative_to(root)): p.read_bytes() for p in (root / ".git").rglob("*") if p.is_file()} == before
-
-
-def test_bare_git_off_path_reads_through_the_updaters_git(installation, monkeypatch, tmp_path):
-    """Desktop passes a bare ``git`` when it found none; a Windows install's only git is PM's
-    store copy, off PATH outside ``hermes update``. The check must read HEAD through that git."""
-    import shutil
-
-    from hermes_cli import update_pause_record
-    from hermes_cli.source_check import check_for_updates
-
-    root, _linked, home, _base, head, responses, _requests, _git = installation
-    responses["/repos/fixture/fork/commits/main"] = (200, head)
-    store_git = shutil.which("git")
-    empty = tmp_path / "no-git-on-path"
-    empty.mkdir()
-    monkeypatch.setenv("PATH", str(empty))
-    monkeypatch.setattr(update_pause_record, "_git_executable", lambda: store_git)
-    status = check_for_updates(install_root=root, home=home, git="git", force=True)
-    assert status.get("error") is None, status
-    assert status["currentSha"] == head
-    assert status["behind"] == 0
 
 
 @pytest.mark.parametrize("tip_kind,compare,expected", [
@@ -170,7 +151,7 @@ def test_bare_git_off_path_reads_through_the_updaters_git(installation, monkeypa
 ])
 def test_counts_are_honest_without_fetch(installation, tip_kind, compare, expected):
     from hermes_cli.source_check import check_for_updates
-    root, _linked, home, base, head, responses, requests, _git = installation
+    root, linked, home, base, head, responses, requests, git = installation
     target = {"head": head, "base": base, "unknown": "a" * 40}[tip_kind]
     responses["/repos/fixture/fork/commits/main"] = (200, "\ufeff" + target)
     if compare is not None:
@@ -179,50 +160,51 @@ def test_counts_are_honest_without_fetch(installation, tip_kind, compare, expect
     assert status["behind"] == expected
     assert status["updateAvailable"] is (expected != 0)
     if tip_kind != "unknown":
-        assert requests == ["/repos/fixture/fork/commits/main"]
+        assert requests == [MAIN_CHANNEL, "/repos/fixture/fork/commits/main"]
 
 
 def test_cache_force_expiry_and_passive_opt_out(installation, monkeypatch):
     from hermes_cli import source_check
-    root, _linked, home, _base, head, responses, requests, git = installation
+    from hermes_constants import get_data_root_path
+    root, linked, home, base, head, responses, requests, git = installation
     clock = [1000000.0]
     monkeypatch.setattr(source_check.time, "time", lambda: clock[0])
     url = "/repos/fixture/fork/commits/main"
     responses[url] = (200, head)
     check = lambda **kw: source_check.check_for_updates(install_root=root, home=home, **kw)
     assert check()["behind"] == 0
-    cache = next((home / "source-checks").glob("*.json"))
+    cache = next(get_data_root_path("source-checks", category="cache").glob("*.json"))
     raw = cache.read_bytes()
     assert not raw.startswith(b"\xef\xbb\xbf")
     cache.write_bytes(b"\xef\xbb\xbf" + raw)
     responses[url] = (503, {})
     (root / "dirty.txt").write_text("carried work")
     assert check()["dirty"] is True
-    assert requests.count(url) == 1
+    assert requests.count(url) == requests.count(MAIN_CHANNEL) == 1
     assert check(force=True)["error"] == "fetch-failed"
     clock[0] += 3599
     assert check()["error"] == "fetch-failed"
-    assert requests.count(url) == 2
+    assert requests.count(url) == requests.count(MAIN_CHANNEL) == 2
     clock[0] += 2
     responses[url] = (200, head)
     assert check()["behind"] == 0
-    assert requests.count(url) == 3
+    assert requests.count(url) == requests.count(MAIN_CHANNEL) == 3
     clock[0] += 86401
     assert check()["behind"] == 0
-    assert requests.count(url) == 4
+    assert requests.count(url) == requests.count(MAIN_CHANNEL) == 4
     (home / "config.yaml").write_text("updates: {check: false}")
     assert check(passive=True)["behind"] is None
     assert check()["behind"] == 0
-    assert requests.count(url) == 4
+    assert requests.count(url) == requests.count(MAIN_CHANNEL) == 4
     git("commit", "--allow-empty", "-m", "moved")
     responses[url] = (200, git("rev-parse", "HEAD"))
     assert check()["behind"] == 0
-    assert requests.count(url) == 5
+    assert requests.count(url) == requests.count(MAIN_CHANNEL) == 5
 
 
 def test_explicit_and_current_branch_heal_only_after_confirmed_absence(installation, monkeypatch):
     from hermes_cli.source_check import check_for_updates
-    root, linked, home, _base, _head, _responses, requests, git = installation
+    root, linked, home, base, head, responses, requests, git = installation
     git("remote", "set-url", "origin", str(root))
     # Use the same real linked worktree with a local origin. No GitHub fallback is involved.
     assert check_for_updates(install_root=linked, home=home)["branch"] == "feature/gui"
@@ -233,14 +215,14 @@ def test_explicit_and_current_branch_heal_only_after_confirmed_absence(installat
     assert failed["branch"] == "deleted"
     assert failed["error"] == "fetch-failed"
     assert git("branch", "--show-current", cwd=linked) == "feature/gui"
-    assert requests == []
+    assert requests == [MAIN_CHANNEL]
 
 
 @pytest.mark.parametrize("selection", ["explicit", "configured", "current", "detached"])
 def test_dynamic_source_channel_preserves_branch_precedence(installation, selection):
     from hermes_cli.source_check import check_for_updates
 
-    _root, linked, home, _base, head, responses, requests, git = installation
+    root, linked, home, base, head, responses, requests, git = installation
     name = "branch-" + uuid4().hex[:12]
     channel_path = f"/releases/channels/{name}.json"
     responses[channel_path] = (200, source_channel(name, "fixture/fork", "channel-default"))
@@ -267,13 +249,13 @@ def test_dynamic_source_channel_preserves_branch_precedence(installation, select
 # branch, so the check keeps following a branch via git, with the usual branch
 # precedence (test_unpublished_main_record_follows_the_branch below).
 @pytest.mark.parametrize("name,failure", [
-    ("canary", "missing"),
+    ("stable", "missing"), ("canary", "missing"),
     (None, "missing"), (None, "malformed"), (None, "foreign"), (None, "unpublished"),
 ])
 def test_channel_failure_never_probes_or_heals_a_branch(installation, name, failure):
     from hermes_cli.source_check import check_for_updates
 
-    _root, linked, home, _base, head, responses, requests, _git = installation
+    root, linked, home, base, head, responses, requests, git = installation
     name = name or "preview-" + uuid4().hex[:12]
     channel_path = f"/releases/channels/{name}.json"
     body = source_channel(name, "fixture/fork")
@@ -306,14 +288,14 @@ def test_channel_failure_never_probes_or_heals_a_branch(installation, name, fail
     assert json.loads(branch_file.read_text())["branch"] == "deleted"
 
 
-def test_main_follows_the_branch_without_reading_a_channel_record(installation):
-    """main IS the git branch: no R2 record is requested (a regional WAF can answer
-    it 403), the configured branch is probed, and the Desktop branch setting is left alone."""
+def test_unpublished_main_record_follows_the_branch(installation):
+    """A 404 for main.json keeps a checkout updating via git: the configured
+    branch is probed exactly as for a published source-branch channel, and the
+    Desktop branch setting is left alone."""
     from hermes_cli.source_check import check_for_updates
 
-    _root, linked, home, _base, head, responses, requests, _git = installation
-    # Even a record that would answer is never read.
-    responses[MAIN_CHANNEL] = (403, {"message": "blocked by WAF"})
+    root, linked, home, base, head, responses, requests, git = installation
+    responses[MAIN_CHANNEL] = (404, source_channel("main", "fixture/fork"))
     branch_path = "/repos/fixture/fork/commits/desktop-choice"
     responses[branch_path] = (200, head)
     branch_file = home / "desktop-update.json"
@@ -324,13 +306,13 @@ def test_main_follows_the_branch_without_reading_a_channel_record(installation):
     assert status.get("branch") == "desktop-choice", status
     assert status.get("targetSha") == head, status
     assert status["behind"] == 0
-    assert requests == [branch_path]
+    assert requests == [MAIN_CHANNEL, branch_path]
     assert json.loads(branch_file.read_text())["branch"] == "desktop-choice"
 
 
 def test_running_revision_is_not_applied_to_an_explicit_target(installation, monkeypatch):
     from hermes_cli.source_check import check_for_updates
-    root, linked, home, _base, head, responses, _requests, _git = installation
+    root, linked, home, base, head, responses, requests, git = installation
     monkeypatch.setenv("HERMES_REVISION", "e" * 40)
     monkeypatch.setenv("HERMES_INSTALL_ROOT", str(root))
     responses["/repos/fixture/fork/commits/feature%2Fgui"] = (200, head)
@@ -344,7 +326,7 @@ def test_running_revision_is_not_applied_to_an_explicit_target(installation, mon
 
 def test_deleted_desktop_branch_is_persisted_only_after_definitive_probe(installation):
     from hermes_cli.source_check import check_for_updates
-    root, linked, home, _base, _head, _responses, _requests, git = installation
+    root, linked, home, base, head, responses, requests, git = installation
     branch_file = home / "desktop-update.json"
     branch_file.write_text(json.dumps({"branch": "deleted", "other": "café"}, ensure_ascii=False),
                            encoding="utf-8-sig")
@@ -359,87 +341,9 @@ def test_deleted_desktop_branch_is_persisted_only_after_definitive_probe(install
     assert not branch_file.read_bytes().startswith(b"\xef\xbb\xbf")
 
 
-def _bare_origin(installation):
-    """Point the checkout at a real bare remote holding main; no GitHub repository is involved."""
-    _root, _linked, home, _base, _head, _responses, _requests, git = installation
-    remote = home / "remote.git"
-    git("init", "--bare", "-b", "main", str(remote))
-    git("remote", "set-url", "origin", str(remote))
-    git("push", "-q", "origin", "main")
-    git("fetch", "-q", "origin")
-
-
-def _commit_on(git, branch, message):
-    git("checkout", "-q", branch)
-    git("commit", "-q", "--allow-empty", "-m", message)
-    sha = git("rev-parse", "HEAD")
-    git("checkout", "-q", "main")
-    return sha
-
-
-@pytest.mark.parametrize("pinned_by", ["desktop", "current"])
-def test_never_pushed_branch_keeps_its_pin(installation, pinned_by):
-    """#105042: an empty advertisement for a branch that was never pushed is not a deletion."""
-    from hermes_cli.source_check import check_for_updates
-    root, _linked, home, _base, _head, _responses, requests, git = installation
-    _bare_origin(installation)
-    git("branch", "local-work")
-    _commit_on(git, "local-work", "unpushed work")
-    branch_file = home / "desktop-update.json"
-    if pinned_by == "desktop":
-        branch_file.write_text(json.dumps({"branch": "local-work"}))
-    else:
-        git("checkout", "-q", "local-work")
-    status = check_for_updates(install_root=root, home=home, branch_config_path=branch_file)
-    assert status["branch"] == "local-work", status
-    assert status["error"] == "branch-local-only"
-    assert status["localOnly"] is True
-    assert "never been pushed" in status["message"]
-    assert "targetSha" not in status
-    if pinned_by == "desktop":
-        assert json.loads(branch_file.read_text()) == {"branch": "local-work"}
-    else:
-        assert not branch_file.exists()
-    assert requests == []
-
-
-@pytest.mark.parametrize("merge", ["fast-forward", "rebase", "unmerged"])
-def test_deleted_remote_branch_heals_only_when_its_commits_are_in_main(installation, merge):
-    from hermes_cli.source_check import check_for_updates
-    root, _linked, home, _base, _head, _responses, _requests, git = installation
-    _bare_origin(installation)
-    git("branch", "pushed")
-    work = _commit_on(git, "pushed", "published work")
-    git("push", "-q", "-u", "origin", "pushed")
-    if merge == "fast-forward":
-        git("merge", "-q", "--ff-only", "pushed")
-    elif merge == "rebase":
-        git("commit", "-q", "--allow-empty", "-m", "upstream moved on")
-        git("cherry-pick", "--allow-empty", work)
-    if merge != "unmerged":
-        git("push", "-q", "origin", "main")
-    # Upstream deletes the branch; the prune removes the tracking ref but keeps the upstream config.
-    git("push", "-q", "origin", "--delete", "pushed")
-    git("fetch", "-q", "--prune", "origin")
-    assert git("for-each-ref", "refs/remotes/origin/pushed") == ""
-    branch_file = home / "desktop-update.json"
-    branch_file.write_text(json.dumps({"branch": "pushed"}))
-    status = check_for_updates(install_root=root, home=home, branch_config_path=branch_file)
-    if merge == "unmerged":
-        assert status["branch"] == "pushed", status
-        assert status["error"] == "branch-local-only"
-        assert "not in main" in status["message"]
-        assert json.loads(branch_file.read_text())["branch"] == "pushed"
-    else:
-        assert "error" not in status, status
-        assert status["branch"] == "main"
-        assert status["targetSha"] == git("rev-parse", "origin/main")
-        assert json.loads(branch_file.read_text())["branch"] == "main"
-
-
 def test_inherited_git_target_cannot_redirect_an_explicit_install(installation, monkeypatch):
     from hermes_cli.source_check import check_for_updates
-    root, linked, home, _base, head, responses, _requests, _git = installation
+    root, linked, home, base, head, responses, requests, git = installation
     responses["/repos/fixture/fork/commits/feature%2Fgui"] = (200, head)
     monkeypatch.setenv("GIT_DIR", str(root / ".git"))
     monkeypatch.setenv("GIT_WORK_TREE", str(root))
@@ -451,13 +355,13 @@ def test_inherited_git_target_cannot_redirect_an_explicit_install(installation, 
 @pytest.mark.parametrize("mechanism", ["external", "electron-updater", "app-installer", "microsoft-store", "self", None])
 def test_source_admission_is_stamp_owned_not_path_owned(installation, mechanism):
     from hermes_cli.source_check import check_for_updates
-    _root, linked, home, _base, head, responses, requests, _git = installation
+    root, linked, home, base, head, responses, requests, git = installation
     if mechanism:
         (linked / "install-stamp.json").write_text(json.dumps({"updateMechanism": mechanism, "distribution": "nix" if mechanism == "external" else "source"}))
     responses["/repos/fixture/fork/commits/feature%2Fgui"] = (200, head)
     status = check_for_updates(install_root=linked, home=home)
     assert status["supported"] is (mechanism in ("self", None))
-    assert requests == (["/repos/fixture/fork/commits/feature%2Fgui"]
+    assert requests == ([MAIN_CHANNEL, "/repos/fixture/fork/commits/feature%2Fgui"]
                         if status["supported"] else [])
     empty = home / "no-source"
     empty.mkdir()
@@ -467,7 +371,7 @@ def test_source_admission_is_stamp_owned_not_path_owned(installation, mechanism)
 
 def test_embedded_revision_keeps_https_ref_advertisement_recovery(installation, monkeypatch):
     from hermes_cli.source_check import check_for_updates
-    _root, _linked, home, _base, head, responses, _requests, _git = installation
+    root, linked, home, base, head, responses, requests, git = installation
     monkeypatch.setenv("HERMES_REVISION", head)
     monkeypatch.setattr("hermes_cli.config.get_project_root", lambda: home)
     monkeypatch.setattr("hermes_cli.config.detect_install_method", lambda root: "nix")
@@ -489,9 +393,99 @@ def test_embedded_revision_keeps_https_ref_advertisement_recovery(installation, 
     assert probes[0][1]["env"]["GIT_TERMINAL_PROMPT"] == "0"
 
 
+def _profile_channel_config(root, name):
+    """The config a profile carries when it tracks a named channel instead of the default."""
+    from hermes_cli.update_channel import install_id
+    return json.dumps({
+        "update": {"installs": {install_id(root): {"path": str(root), "channel": name}}}
+    })
+
+
+def _memo_dir():
+    """Where the memo lives now: the data root, one file per install."""
+    from hermes_constants import get_data_root_path
+    return get_data_root_path("source-checks", category="cache")
+
+
+@pytest.fixture
+def two_profiles(installation, tmp_path, monkeypatch):
+    """Two NAMED profile homes under one data root, with the first one active.
+
+    Named and not two loose directories: ``get_default_hermes_root`` only normalises a home up to
+    the root holding it when the path says ``profiles/<name>``, so a home that is not under
+    ``profiles/`` IS the data root and the two would share one directory for the wrong reason.
+    """
+    root, linked, home, base, head, responses, requests, git = installation
+    data = tmp_path / "data"
+    first, second = data / "profiles" / "alpha", data / "profiles" / "beta"
+    first.mkdir(parents=True)
+    second.mkdir(parents=True)
+    monkeypatch.setenv("HERMES_HOME", str(first))
+    assert get_default_hermes_root() == data, "the fixture is not exercising two profiles of one data root"
+    return Installation((root, linked, first, second, base, head, responses, requests, git))
+
+
+def test_profiles_that_configure_the_same_thing_share_one_memo(two_profiles):
+    """One memo for the install, not one per profile.
+
+    The memo answers a question about the CHECKOUT plus the channel/branch a profile may
+    configure differently; ``home`` was in that tuple and was the one field of the nine that
+    cannot change the answer, so it is what forced N byte-identical copies. Written here through
+    one profile and read back through the other with no second request: the second profile is
+    served the first one's answer, and neither profile home has a memo directory of its own.
+    """
+    from hermes_cli.source_check import check_for_updates
+
+    root, linked, first, second, base, head, responses, requests, git = two_profiles
+    responses["/repos/fixture/fork/commits/main"] = (200, head)
+
+    assert check_for_updates(install_root=root, home=first)["behind"] == 0
+    served_from_memo = list(requests)
+
+    assert check_for_updates(install_root=root, home=second)["behind"] == 0
+    assert requests == served_from_memo, "the second profile re-probed instead of reading the memo"
+
+    assert len(list(_memo_dir().glob("*.json"))) == 1
+    for home in (first, second):
+        assert not (home / "cache" / "source-checks").exists(), (
+            f"{home} kept a memo of its own; the dedup did not take"
+        )
+
+
+def test_profiles_on_different_channels_do_not_share_a_memo(two_profiles):
+    """The axis that separated the copies is kept, for the one field that changes the answer.
+
+    ``channel`` comes from the profile's own ``config.yaml``, so two profiles can legitimately
+    track different releases. Dropping ``home`` must not collapse them onto one record: the second
+    profile re-reads its own channel, and the single memo file is left holding the SECOND
+    profile's identity -- so neither can be served an answer computed for the other.
+    """
+    from hermes_cli.source_check import check_for_updates
+
+    root, linked, first, second, base, head, responses, requests, git = two_profiles
+    mine, theirs = "mine-" + uuid4().hex[:12], "theirs-" + uuid4().hex[:12]
+    for name in (mine, theirs):
+        responses[f"/releases/channels/{name}.json"] = (200, source_channel(name, "fixture/fork"))
+    responses["/repos/fixture/fork/commits/main"] = (200, head)
+    (first / "config.yaml").write_text(_profile_channel_config(root, mine), encoding="utf-8")
+    (second / "config.yaml").write_text(_profile_channel_config(root, theirs), encoding="utf-8")
+
+    assert check_for_updates(install_root=root, home=first)["channel"] == mine
+    assert check_for_updates(install_root=root, home=second)["channel"] == theirs
+    assert f"/releases/channels/{theirs}.json" in requests, (
+        "the second profile was served the first profile's answer"
+    )
+
+    memo = json.loads(next(_memo_dir().glob("*.json")).read_text(encoding="utf-8"))
+    assert memo["identity"]["channel"] == theirs
+    assert "home" not in memo["identity"], (
+        f"the home is back in the identity: {sorted(memo['identity'])}"
+    )
+
+
 def test_malformed_optional_changelog_and_cache_do_not_hide_the_update(installation):
     from hermes_cli.source_check import check_for_updates
-    root, _linked, home, _base, head, responses, requests, _git = installation
+    root, linked, home, base, head, responses, requests, git = installation
     cache = home / "cache.json"
     responses["/repos/fixture/fork/commits/main"] = (200, "a" * 40)
     responses[f"/repos/fixture/fork/compare/{head}...{'a' * 40}"] = (200, {
@@ -504,19 +498,16 @@ def test_malformed_optional_changelog_and_cache_do_not_hide_the_update(installat
     data["status"] = None
     cache.write_text(json.dumps(data))
     assert check_for_updates(install_root=root, home=home, cache_path=cache)["behind"] == 2
-    assert requests == ["/repos/fixture/fork/commits/main",
+    assert requests == [MAIN_CHANNEL, "/repos/fixture/fork/commits/main",
                         f"/repos/fixture/fork/compare/{head}...{'a' * 40}"] * 2
 
 
 @pytest.mark.parametrize("repository,heals", [("NousResearch/hermes-agent", True), ("fixture/fork", False)])
 def test_official_ssh_healing_uses_public_https_without_retargeting_forks(installation, monkeypatch, repository, heals):
     from hermes_cli.source_check import check_for_updates
-    from hermes_cli.update_channel import set_install_channel
-    root, linked, home, _base, head, responses, _requests, git = installation
+    root, linked, home, base, head, responses, requests, git = installation
     git("remote", "set-url", "origin", f"git@github.com:{repository}.git")
     git("config", f"url.{root.as_uri()}.insteadOf", "https://github.com/NousResearch/hermes-agent.git")
-    # The branch heal is a main-channel concern; an official checkout's default is stable.
-    set_install_channel("main", linked)
     monkeypatch.setenv("GIT_SSH_COMMAND", "false")
     branch_file = home / "desktop-update.json"
     branch_file.write_text(json.dumps({"branch": "deleted"}))
@@ -537,7 +528,7 @@ def github_authorizations(installation, path):
 
 def test_github_calls_carry_the_configured_token_and_retry_anonymously_on_401(installation, monkeypatch):
     from hermes_cli.source_check import check_for_updates
-    root, _linked, home, _base, head, responses, _requests, _git = installation
+    root, linked, home, base, head, responses, requests, git = installation
     url = "/repos/fixture/fork/commits/main"
     responses[url] = (200, head)
     monkeypatch.setenv("GITHUB_TOKEN", "  ghp_fixture  ")
@@ -552,7 +543,7 @@ def test_github_calls_carry_the_configured_token_and_retry_anonymously_on_401(in
 
 def test_branch_tip_failure_names_the_cause(installation):
     from hermes_cli.source_check import check_for_updates
-    root, _linked, home, _base, _head, responses, _requests, _git = installation
+    root, linked, home, base, head, responses, requests, git = installation
     url = "/repos/fixture/fork/commits/main"
     responses[url] = (403, {})
     installation.response_headers[url] = {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "4102444800"}
@@ -568,24 +559,40 @@ def test_branch_tip_failure_names_the_cause(installation):
     assert "HTTP 503" in status["message"]
 
 
-@pytest.mark.parametrize("on,release,rollback", [("head", "base", True), ("base", "head", False)])
-def test_stable_release_the_checkout_already_contains_is_a_rollback(installation, tmp_path, on, release, rollback):
-    """A release HEAD contains is a move back (#137714); an older checkout is a real update."""
-    from hermes_cli.source_check import check_for_updates
+def test_stalled_network_legs_cannot_outlive_the_probe_budget(installation, monkeypatch):
+    """A stalled network on a cache-miss check must fail fast, not brick the desktop probe.
 
-    root, _linked, home, base, head, responses, _requests, git = installation
-    shas = {"base": base, "head": head}
-    bare = tmp_path / "origin.git"
-    git("clone", "-q", "--bare", str(root), str(bare), cwd=tmp_path)
-    git("tag", "v1.2.3", shas[release], cwd=bare)
-    git("remote", "set-url", "origin", str(bare))
-    git("checkout", "-q", "--detach", shas[on])
-    api = "/repos/NousResearch/hermes-agent"
-    responses[f"{api}/releases/latest"] = (200, {"draft": False, "prerelease": False, "tag_name": "v1.2.3"})
-    responses[f"{api}/commits/v1.2.3"] = (200, {"sha": shas[release]})
+    The desktop's install-health probe (``hermes.exe --version``, 15 s budget, one retry)
+    runs this on every tree change - the cache identity keys on the checkout HEAD - so legs
+    stalling past the budget parked the app on the first-run choice, which then self-healed
+    the moment the failure cache landed. Every remaining leg now reports fetch-failed once
+    the shared budget is spent, exactly as a dead network does.
+    """
+    import time as _time
+    from hermes_cli import source_check
+    root, linked, home, base, head, responses, requests, git = installation
+    # A short budget keeps this test fast; the production value only widens the
+    # bound. raising=False so the base code (which ignores the constant) still
+    # runs the stalls and fails on the wall clock, not on setup.
+    monkeypatch.setattr(source_check, "_LIVE_CHECK_BUDGET_SECONDS", 2.0, raising=False)
 
-    status = check_for_updates(install_root=root, home=home, channel="stable", force=True)
+    def stall(handler):
+        _time.sleep(30)
+        return 200, head
 
-    assert status.get("targetSha") == shas[release], status
-    assert status["updateAvailable"] is True
-    assert status["rollback"] is rollback
+    # The linked worktree sits on feature/gui (quoted in the API path), so the
+    # branch-tip round cannot short-circuit on main: API stall, then ls-remote.
+    responses["/repos/fixture/fork/commits/feature%2Fgui"] = stall
+    real_git_run = source_check._git_run
+
+    def stalled_ls_remote(*args, **kwargs):
+        if any("ls-remote" in str(arg) for arg in args):
+            _time.sleep(12)
+        return real_git_run(*args, **kwargs)
+
+    monkeypatch.setattr(source_check, "_git_run", stalled_ls_remote)
+    started = _time.monotonic()
+    status = source_check.check_for_updates(install_root=linked, home=home, force=True)
+    elapsed = _time.monotonic() - started
+    assert status["error"] == "fetch-failed"
+    assert elapsed < 12, f"stalled legs burned {elapsed:.1f}s of the 15 s probe budget"

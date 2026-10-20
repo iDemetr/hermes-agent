@@ -13,6 +13,11 @@ from collections.abc import Callable, Mapping, MutableMapping
 from contextvars import ContextVar, Token
 from pathlib import Path
 
+# Pure data, stdlib-only, and it imports nothing from here — so the dependency runs this
+# way and not the other. Read by :func:`get_hermes_home_path`, the one resolver whose
+# destination is a table row rather than a path a caller already knows.
+import hermes_home_layout as home_layout
+
 _profile_fallback_warned: bool = False
 _UNSET = object()
 _HERMES_HOME_OVERRIDE: ContextVar[str | object] = ContextVar("_HERMES_HOME_OVERRIDE", default=_UNSET)
@@ -41,6 +46,25 @@ def get_hermes_home_override() -> str | None:
     """Return the active context-local Hermes home override, if any."""
     override = _HERMES_HOME_OVERRIDE.get()
     return str(override) if override is not _UNSET and override else None
+
+
+def profile_home_for_store(store: Path) -> Path:
+    """The profile home a relocated store belongs to.
+
+    A profile home is ``<root>/profiles/<name>/``; the contract puts ``state.db``/``auth.json``
+    in the ``state`` category beneath it. So when a store's own directory is a declared
+    ``PROFILE`` category, the profile is one level ABOVE it — and reading the home off the
+    directory without stripping that level lands every path resolved against it a directory too
+    deep, in a place no table declares.
+
+    A store that belongs to no profile — a repair run against another install,
+    ``hermes sessions --db <other>`` — has no category above it and stays its own root, which
+    is what keeps an external copy beside its database.
+    """
+    parent = store.parent
+    if parent.name in home_layout.category_names(home_layout.PROFILE):
+        return parent.parent
+    return parent
 
 
 def _expand_hermes_home(path: str) -> Path:
@@ -265,7 +289,25 @@ _MIGRATED_PROFILE_MARKER = ".migrated-from-root.json"
 
 
 def _root_is_migrated(root: str | Path) -> bool:
-    """True when *root* went through the default-profile move (marker file present)."""
+    """True when *root* went through the default-profile move (marker file present).
+
+    A plain read of the PROFILE ROOT, deliberately. This runs on the earliest boot path there
+    is — ``_redirect_migrated_root`` asks it while ``get_hermes_home()`` is still deciding what
+    a home even is, before any layout resolution, let alone a contract row — so a raise here is
+    not a bug report, it is a machine that cannot start. It must not go through
+    ``get_hermes_home_path`` for the same reason that function exists at all: that resolver
+    deliberately ``KeyError``s on a name the contract does not place, which is the right
+    behaviour for a reader that should follow the table and the wrong behaviour for a marker
+    the table is not allowed to have an opinion about. The marker is OUR artefact
+    (``scripts/migrate_default_profile.py`` writes it) and the layout does not manage it, so
+    nothing in the contract may decide where this function looks — and nothing in the contract
+    can raise while this function is deciding whether a home is real.
+
+    The root spelling is the one the migration script writes and the one that has always been
+    here. A copy under ``state/`` from a run of the layout migration is not consulted, by
+    design rather than by oversight: the file is unmanaged, and an unmanaged file is read where
+    its owner puts it.
+    """
     home = Path(root)
     if (home / _MIGRATED_ROOT_POINTER).is_file():
         return True
@@ -318,9 +360,20 @@ CONNECTOR_DOWNLOADS_SUBDIR = Path("downloads", "connectors")
 # fresh when a test or plugin mutates either input; saves ~80us/call at 31+ sites.
 _default_hermes_root_memo: tuple[str, str, Path] | None = None
 
+# get_install_root_dir() memo keyed on (HERMES_INSTALL_DIR, expanded install_dir,
+# data root) so it stays fresh when a test or plugin mutates any of the three.
+_install_root_memo: "tuple[str, str, str, Path] | None" = None
+
 
 def get_default_hermes_root(*, home: str | Path | None = None) -> Path:
-    """Root of an explicit home, or the process home when none is supplied."""
+    """DATA root: the tree holding profiles, per-profile state and user content.
+
+    This is where ``HERMES_HOME`` points and where every profile lives. It is
+    NOT the machine root — executables and the tool store follow
+    :func:`get_install_root_dir`, so re-homing this tree never drags a payload
+    into user data. The two coincide unless an install declares a separate
+    install location via ``HERMES_INSTALL_DIR``.
+    """
     global _default_hermes_root_memo
     native_home = _get_platform_default_hermes_home()
     env_home = str(home).strip() if home is not None else os.environ.get("HERMES_HOME", "").strip()
@@ -334,12 +387,57 @@ def get_default_hermes_root(*, home: str | Path | None = None) -> Path:
     return result
 
 
+def get_install_root_dir() -> Path:
+    """INSTALL root: the tree holding this installation and its machine-wide payload.
+
+    Launchers, the PM tool store and per-install dependency state belong to the
+    installation, not to the user's data, so they anchor here rather than on
+    ``HERMES_HOME``. Keeping them on the data root made a re-homed
+    ``HERMES_HOME`` silently become the machine root — the launcher heal and
+    PATH migration both gate on the data root matching the checkout's parent,
+    so on a split install they never ran, and the payload was written into
+    user data on every update.
+
+    ``HERMES_INSTALL_DIR`` names the install location (the same spelling the
+    desktop's runtime resolver and ``scripts/install.sh`` read); the checkout
+    lives at ``<install root>/hermes-agent``. An unset variable keeps the
+    classic single-tree layout, so installs that never split are unchanged.
+    """
+    global _install_root_memo
+    raw = os.environ.get("HERMES_INSTALL_DIR", "").strip()
+    expanded = str(_expand_hermes_home(raw)) if raw else ""
+    data_root = get_default_hermes_root()
+    memo_key = (raw, expanded, str(data_root))
+    memo = _install_root_memo
+    if memo is not None and memo[:3] == memo_key:
+        return memo[3]
+    result = data_root
+    if expanded:
+        install_dir = Path(expanded)
+        # The install location is the parent of the checkout. install.sh has
+        # long spelled HERMES_INSTALL_DIR as the checkout itself, so accept that
+        # shape too rather than resolving the payload to <checkout>/bin — the
+        # in-checkout dir git can sweep. scripts/install.sh carries the
+        # canonical spelling.
+        if _is_hermes_checkout(install_dir):
+            install_dir = install_dir.parent
+        result = install_dir
+    _install_root_memo = (*memo_key, result)
+    return result
+
+
+def _is_hermes_checkout(path: Path) -> bool:
+    """Does *path* name a Hermes checkout root rather than its parent?"""
+    return (path / "hermes_constants.py").is_file() and (path / "hermes_cli").is_dir()
+
+
 def get_default_profile_home() -> Path:
     """Home dir of the built-in ``default`` profile: ``<root>/profiles/default``.
 
     The default profile lives alongside the named profiles under ``profiles/``; the
-    root itself (``get_default_hermes_root()``) only holds shared infrastructure
-    (``profiles/``, ``active_profile``, ``kanban.db``, ``shared/``, managed runtimes).
+    data root itself (``get_default_hermes_root()``) only holds shared user-facing
+    state (``profiles/``, ``active_profile``, ``kanban.db``, ``shared/``). Machine
+    payload follows :func:`get_install_root_dir`.
     """
     return get_default_hermes_root() / "profiles" / "default"
 
@@ -347,7 +445,7 @@ def get_default_profile_home() -> Path:
 # Tombstone lives beside the profile dir (not inside) so a stale mkdir or rmtree cannot erase it.
 _DELETED_PROFILES_DIR = ".deleted"
 # Files marking a real Hermes home; arbitrary dirs with a ``profiles`` segment lack them.
-_HERMES_HOME_MARKERS = ("config.yaml", ".env", "state.db")
+_HERMES_HOME_MARKERS = ("config.yaml",)
 
 
 def _is_hermes_profiles_root(profiles_dir: Path) -> bool:
@@ -426,7 +524,7 @@ def named_profile_is_deleted(profile_home: str | Path) -> bool:
 # Runtime side-effects (cron heartbeats, log rotation, caches) create dirs that carry
 # none of these; a pre-tombstone ghost shell or a stray infrastructure dir must never be
 # listed, served, ticked, or seeded with the default install's credentials.
-_PROFILE_IDENTITY_MARKERS = ("config.yaml", ".env", "SOUL.md", "profile.yaml", "auth.json", "state.db")
+_PROFILE_IDENTITY_MARKERS = ("config.yaml", "SOUL.md", "profile.yaml")
 # Canonical named-profile id grammar; every profile-directory gate imports this one object.
 PROFILE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
@@ -442,10 +540,9 @@ def named_profile_has_servable_identity(profile_home: str | Path) -> bool:
     """Stricter than :func:`named_profile_has_identity`: is this dir a profile a host should change
     its own posture for?
 
-    An EMPTY ``.env`` is all a crashed ``hermes profile create`` leaves behind, and it is enough for
-    ``named_profile_has_identity``. Listing such a shell is harmless; counting it as a second tenant
-    is not — it flips the whole host's credential reads fail-closed at the next boot. Every other
-    marker, and a non-empty or symlinked ``.env``, still counts.
+    An EMPTY ``.env`` shell is no longer listed at all (``.env`` left ``_PROFILE_IDENTITY_MARKERS``):
+    counting a marker-less shell as a second tenant flips the whole host's credential reads
+    fail-closed at the next boot.
     """
     home = Path(profile_home)
     for marker in _PROFILE_IDENTITY_MARKERS:
@@ -453,7 +550,8 @@ def named_profile_has_servable_identity(profile_home: str | Path) -> bool:
         if path.is_symlink():
             return True
         try:
-            if path.is_file() and (marker != ".env" or path.stat().st_size > 0):
+            # No ``.env`` size gate: an empty ``.env`` shell carries no marker any more.
+            if path.is_file():
                 return True
         except OSError:
             continue
@@ -543,6 +641,170 @@ def get_hermes_dir(new_subpath: str, old_name: str, *, home: Path | None = None)
     home = home or get_hermes_home()
     old_path = home / old_name
     return old_path if _legacy_path_has_content(old_path) else home / new_subpath
+
+
+# The category whose home-root entries a reader resolves by NAME rather than by spelling
+# its destination. Every other placement is a fixed subdirectory a reader already knows, or
+# a ``get_hermes_dir`` pair; the relocated home-root files each have a name the contract
+# maps somewhere new, and one reader per literal is exactly the drift the contract table
+# exists to prevent. Must stay a declared profile category. It is the ONLY category named
+# here: the resolver takes the category as an argument, so a new category is a call-site
+# argument and not a second constant in this module.
+_CACHE_CATEGORY = "cache"
+
+
+def _contract_home_path(side: str, name: str, *, category: str, base: Path) -> Path:
+    """The one body both sides' resolvers ask, so a name cannot resolve two ways.
+
+    *side* picks the table (``hermes_home_layout.PROFILE`` or ``DATA``) and *base* is the root
+    that table describes. Everything else — the root-while-populated fallback, the derived-row
+    check, the refusal to resolve an ADJACENT name — is the behaviour documented on
+    :func:`get_hermes_home_path`.
+    """
+    resolved = home_layout.classify(side, name)
+    if resolved is not None and resolved[0] == category and resolved[1] != name:
+        target = resolved[1]
+        # A declared SECOND-LEVEL grouping (``home_layout.SUBcategories``) gets the same
+        # root-while-populated treatment one level down, because the same pre-migration shape
+        # exists there: a file that was loose in ``cache/`` before the contract grouped it
+        # into ``cache/models/``. Without this, repointing the reader would silently orphan a
+        # populated 368 KB catalog and re-download it on a home whose migration has simply not
+        # run yet -- the one window this resolver exists to keep a home serving in.
+        #
+        # The probe is ``<base>/<category>/<name>``: the CATEGORY root under the name the entry
+        # had when it was loose. A renamed entry (``models_dev_cache.json`` ->
+        # ``models_dev.json``) never sat there under its own name, so the probe misses and the
+        # canonical path wins, which is right -- that one really was at the home root, and the
+        # probe below covers it.
+        if home_layout.classify_subcategory(side, name) is not None:
+            loose = base / category / name
+            if _legacy_path_has_content(loose):
+                return loose
+    else:
+        derived = home_layout.classify_derived(side, name)
+        if derived is None or derived[0] is None or derived[0] != category:
+            table = "PROFILE" if side == home_layout.PROFILE else "DATA_ROOT"
+            raise KeyError(
+                f"{name!r} is not a {category}-category home-root entry of the {side} home. "
+                f"Declare it in hermes_home_layout.{table}_ENTRIES (or _DERIVED_ENTRIES "
+                f"for a name the filesystem derives) before resolving it here. An ADJACENT "
+                f"derived name belongs beside its base and is never relocatable."
+            )
+        target = f"{category}/{name}"
+    legacy = base / name
+    return legacy if _legacy_path_has_content(legacy) else base / target
+
+
+def get_hermes_home_path(name: str, *, category: str, home: Path | None = None) -> Path:
+    """Resolve a home-root entry the contract places under *category* to the path a reader must use.
+
+    The destination is not written here: it is the row
+    ``hermes_home_layout.PROFILE_ROOT_ENTRIES`` gives *name*, so relocating an entry is a
+    one-line edit to that table and every reader follows it. This is the file-shaped twin of
+    :func:`get_hermes_dir` — the same emptiness rule, reached by NAME instead of by a
+    hand-written ``(new_subpath, old_name)`` pair, so a reader can no longer disagree with the
+    contract about where its own file lives.
+
+    A copy still sitting at the home ROOT wins while it has content, for the same reason
+    ``get_hermes_dir`` keeps one: an install whose migration has not run yet must go on
+    serving the state it has, and an empty stub must never shadow the canonical path with a
+    directory holding no data. For an entry inside a declared second-level grouping
+    (``hermes_home_layout.SUBcategories``) the same rule applies to a copy still loose in the
+    parent category, which is the shape that grouping replaced.
+
+    A name the FILESYSTEM derives is resolved through the same entry point, because a
+    derived name is a name like any other and its contract row says which category it
+    belongs to (``state.db.<kind>.lock`` is ``state/``). The one it must NOT resolve is an
+    ADJACENT one: ``state.db-wal`` and ``auth.lock`` are declared with category ``None``
+    precisely because they belong beside the base wherever its placement row resolves,
+    and a resolver that could hand one of them a new home would be the exact defect the
+    ADJACENT row exists to prevent. That is a ``KeyError``, not a guess.
+
+    Raises ``KeyError`` for a name the contract does not place under *category*, including a
+    pinned identity file. Falling back to a root-level guess would hide a reader that has
+    drifted from the table, which is the one thing the table is there to make impossible.
+
+    The DATA root's twin is :func:`get_data_root_path`; both ask
+    :func:`_contract_home_path`, so the two sides cannot drift apart.
+    """
+    return _contract_home_path(
+        home_layout.PROFILE, name, category=category, base=home or get_hermes_home()
+    )
+
+
+def get_data_root_path(name: str, *, category: str, root: Path | None = None) -> Path:
+    """``get_hermes_home_path`` for the DATA root (``get_default_hermes_root()``).
+
+    The data root holds a second, different set of names (``kanban.db``, ``shared-state.db``,
+    the cross-profile locks), and its readers were spelling those names
+    themselves until this resolver existed. Same behaviour, same contract row, same
+    root-while-populated fallback, same ``KeyError`` on drift — and, like its twin, an
+    ADJACENT derived name (``auth.lock``, ``kanban.db.init.lock``) resolves through neither:
+    those stay beside a base, which is what the migration has to move as a unit.
+
+    A *root* that is not the data root is a tree this contract does not describe — an
+    ``HERMES_KANBAN_HOME`` override, a relay root pinned somewhere else — and gets the plain
+    root spelling back rather than a category this table never placed anything under. Same
+    rule, and the same reason, as ``get_hermes_db_lock_path``'s "only a database this
+    profile's contract covers gets a relocated lock".
+    """
+    base = Path(root) if root is not None else get_default_hermes_root()
+    if base != get_default_hermes_root():
+        return base / name
+    return _contract_home_path(home_layout.DATA, name, category=category, base=base)
+
+
+def get_hermes_home_derived_path(name: str, *, category: str, home: Path | None = None) -> Path:
+    """``get_hermes_home_path`` for a name that must be a DERIVED one.
+
+    Split out only so a caller holding a filesystem-derived name says so at the call site: a
+    ``state.db.<kind>.lock`` reader and a ``gateway_state.json`` reader look identical from
+    the outside, and the difference is the whole reason the ADJACENT rows are checked first.
+    """
+    if home_layout.classify_derived(home_layout.PROFILE, name) is None:
+        raise KeyError(
+            f"{name!r} is not a name the profile home derives from a declared entry. "
+            f"Use get_hermes_home_path() for a declared home-root entry."
+        )
+    return get_hermes_home_path(name, category=category, home=home)
+
+
+def get_hermes_db_lock_path(db_path: Path, suffix: str, *, home: Path | None = None) -> Path:
+    """The cross-process lock ``<db><suffix>`` for *db_path*, wherever the contract puts it.
+
+    The one resolver that has to honour BOTH halves of the derived table, because a database
+    can be opened at any path: ``hermes sessions --db <other>``, a read-only scan of another
+    profile, an in-memory store. Only a database this profile's contract covers gets a
+    relocated lock, and only when the contract says its locks are RELOCATABLE — an ADJACENT
+    row keeps the lock beside the database whatever the path is, because that adjacency is
+    what the row means.
+
+    Callers pass their own ``<db>.<kind>.lock`` suffix rather than a category: the category
+    is a property of the contract row, and reading it off the row is the only way a new
+    ``.lock`` kind can be placed without editing a resolver.
+    """
+    base = home or get_hermes_home()
+    name = db_path.name + suffix
+    derived = home_layout.classify_derived(home_layout.PROFILE, name)
+    if (
+        db_path.parent == base
+        and derived is not None
+        and derived[0] is not None
+        and derived[1] == db_path.name
+    ):
+        return get_hermes_home_path(name, category=derived[0], home=base)
+    return db_path.with_name(name)
+
+
+def get_hermes_cache_path(name: str, *, home: Path | None = None) -> Path:
+    """Resolve a declared ``cache``-category home-root entry to the path a reader must use.
+
+    The thin ``cache``-category spelling of :func:`get_hermes_home_path`, kept because every
+    cache reader calls it and a reader that had to pass the category would be free to pass a
+    different one. The behaviour is the resolver's, unchanged: the same contract row, the
+    same root-while-populated fallback, the same ``KeyError`` on drift.
+    """
+    return get_hermes_home_path(name, category=_CACHE_CATEGORY, home=home)
 
 
 def iter_hermes_node_dirs(home: Path | None = None) -> list[Path]:
@@ -1321,9 +1583,61 @@ def get_skills_dir() -> Path:
     return get_hermes_home() / "skills"
 
 
+# Transitional reader ladder for the secrets file, new spelling first. ``.env`` is no longer a
+# PINNED identity name in ``hermes_home_layout`` (the profile liveness markers no longer read it
+# at the root, and ``named_profile_has_servable_identity`` treats an EMPTY one as no identity at
+# all); the contract now carries the placement row this resolves through. Read-first-new: a home a
+# migration pass has already moved is served from ``state/``, and a home it has not keeps the root
+# spelling -- including a fresh home, which keeps writing the root copy until the migration moves it.
+#
+# The one rung the auth-store ladder does not need: an EMPTY new spelling is not authoritative here.
+# An empty ``.env`` is a state Hermes itself produces (all a crashed ``hermes profile create`` leaves
+# behind) and it defines no keys, so honouring it would hide a populated root ``.env`` behind nothing.
+# Falling through instead is what makes an empty ``state/.env`` behave exactly as an empty root
+# ``.env`` does today: no keys, no identity claim. The size gate in this ladder is what keeps an
+# empty ``state/.env`` from shadowing populated root secrets.
+_ENV_FILE_CANDIDATES: tuple[str, ...] = ("state/.env", ".env")
+
+
+def _has_secrets(env_path: Path) -> bool:
+    """A ``.env`` worth reading. Unreadable counts as empty: the readers all fail soft to ``{}``,
+    so a stat this cannot take must not make the resolver raise for its ~30 callers."""
+    with contextlib.suppress(OSError):
+        return env_path.is_file() and env_path.stat().st_size > 0
+    return False
+
+
+def _resolve_env_path_for(home: Path) -> Path:
+    """The ``_ENV_FILE_CANDIDATES`` ladder against an explicit home: shared by the ambient
+    resolver below and the named-profile ``default_env_path_for`` (one ladder, not two).
+
+    The size gate is the whole point, not a copy of the db ladder's plain ``exists()``: an
+    empty ``state/.env`` is a state Hermes itself produces, so it falls through to the root
+    spelling rather than shadowing populated secrets behind nothing (the size gate in this
+    ladder is what keeps an empty ``state/.env`` from shadowing populated root secrets)."""
+    return next(
+        (candidate for rel in _ENV_FILE_CANDIDATES[:-1] if _has_secrets(candidate := home / rel)),
+        home / _ENV_FILE_CANDIDATES[-1],
+    )
+
+
 def get_env_path() -> Path:
-    """Return the path to the ``.env`` file under HERMES_HOME."""
-    return get_hermes_home() / ".env"
+    """Return the path to the ``.env`` file under HERMES_HOME.
+
+    Resolves ``_ENV_FILE_CANDIDATES``. This is the one answer -- ``hermes_cli.config.get_env_path``
+    delegates here rather than keeping a second copy of the same line, which is the drift this
+    ladder exists to prevent.
+    """
+    return _resolve_env_path_for(get_hermes_home())
+
+
+def default_env_path_for(home: str | Path) -> Path:
+    """Same ladder as ``get_env_path()``, for an EXPLICIT home instead of the ambient one.
+
+    Named-profile call sites resolve their profile home through this at call time (never from
+    ``os.environ``): a migrated profile reads ``state/.env``, an unmigrated or fresh one the
+    root spelling served until the migration moves it."""
+    return _resolve_env_path_for(Path(home))
 
 
 def apply_ipv4_preference(force: bool = False) -> None:

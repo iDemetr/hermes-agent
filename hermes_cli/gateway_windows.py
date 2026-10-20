@@ -25,6 +25,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 from xml.sax.saxutils import escape
 
+from hermes_constants import get_hermes_home_path
 from hermes_cli._subprocess_compat import (
     _WINDOWS_GATEWAY_BREAKAWAY_ENV,
     windows_detach_flags,
@@ -60,6 +61,19 @@ _TASK_RESTART_INTERVAL = "PT1M"
 _TASK_RESTART_COUNT = 999
 
 _GATEWAY_ENV = (("PYTHONIOENCODING", "utf-8"), ("HERMES_GATEWAY_DETACHED", "1"), ("HERMES_SUPERVISED_CHILD", "1"))
+
+
+def _install_dir_env() -> tuple[tuple[str, str], ...]:
+    """Carry ``HERMES_INSTALL_DIR`` into a detached service when it is set.
+
+    A supervisor starts its child from a bare environment, so every variable
+    the child needs in order to resolve the same install side has to be baked
+    in explicitly -- exactly as ``HERMES_HOME`` already is. Left unset on a
+    single-tree install, where the data root IS the install root and there is
+    nothing to say.
+    """
+    value = os.environ.get("HERMES_INSTALL_DIR", "").strip()
+    return (("HERMES_INSTALL_DIR", value),) if value else ()
 
 
 def _schtasks_encoding() -> str:
@@ -393,6 +407,7 @@ def _build_gateway_cmd_script(python_path: str, working_dir: str, hermes_home: s
         f"rem {_TASK_DESCRIPTION}",
         f"cd /d {_quote_cmd_script_arg(working_dir)}",
         f'set "HERMES_HOME={hermes_home}"',
+        *[f'set "{k}={v}"' for k, v in _install_dir_env()],
         *[f'set "{k}={v}"' for k, v in _GATEWAY_ENV],
         # VIRTUAL_ENV lets the gateway's own python detection find the venv.
         f'set "VIRTUAL_ENV={_preserve_hermes_home_path(venv_dir)}"',
@@ -432,6 +447,7 @@ def _build_gateway_vbs_script(python_path: str, working_dir: str, hermes_home: s
         'Set sh = CreateObject("WScript.Shell")',
         'Set env = sh.Environment("PROCESS")',
         f"env.Item({q('HERMES_HOME')}) = {q(hermes_home)}",
+        *[f"env.Item({q(k)}) = {q(v)}" for k, v in _install_dir_env()],
         *[f"env.Item({q(k)}) = {q(v)}" for k, v in _GATEWAY_ENV],
         f"env.Item({q('VIRTUAL_ENV')}) = {q(_preserve_hermes_home_path(venv_dir))}",
         # Mirror the cmd wrapper's ``PYTHONPATH=<static>;%PYTHONPATH%`` at runtime.
@@ -718,7 +734,12 @@ def _build_gateway_argv(home: Path | None = None) -> tuple[list[str], str, dict[
 
     python_path, working_dir, hermes_home, profile_arg = _launcher_settings(home)
     python_exe, venv_dir, extra_pythonpath = _resolve_detached_python(python_path)
-    env_overlay = {"HERMES_HOME": hermes_home, **dict(_GATEWAY_ENV), "VIRTUAL_ENV": _preserve_hermes_home_path(venv_dir)}
+    env_overlay = {
+        "HERMES_HOME": hermes_home,
+        **dict(_install_dir_env()),
+        **dict(_GATEWAY_ENV),
+        "VIRTUAL_ENV": _preserve_hermes_home_path(venv_dir),
+    }
     _prepend_pythonpath(env_overlay, [_preserve_hermes_home_path(p) for p in (PROJECT_ROOT, *extra_pythonpath)])
     return _gateway_run_argv(python_exe, profile_arg), working_dir, env_overlay
 
@@ -780,10 +801,15 @@ def _spawn_detached(script_path: Path | None = None, home: Path | None = None) -
     env = {**served_profile_child_env(target_home=target, inherit_credentials=True), **env_overlay}
 
     # Stray print()/native stderr goes to a sidecar log; real gateway logs still land in gateway.log
-    # via the logging FileHandler.
-    log_dir = _hermes_home() / "logs"
-    log_dir.mkdir(parents=True, exist_ok=True)
-    stray_log = log_dir / "gateway-stdio.log"
+    # via the logging FileHandler. The path comes from the contract (``gateway-stdio.log`` is a
+    # declared ``logs``-category entry) so a declared relocation moves both Windows detach paths
+    # at once — the two spellings were the only thing keeping them agreeing.
+    from hermes_constants import get_hermes_home_path
+
+    stray_log = get_hermes_home_path(
+        "gateway-stdio.log", category="logs", home=_hermes_home()
+    )
+    stray_log.parent.mkdir(parents=True, exist_ok=True)
 
     def _popen(breakaway: str, flags: int):
         with open(stray_log, "ab", buffering=0) as log_fh:
@@ -1009,7 +1035,9 @@ def _live_gateway_pids(
     if home is not None:
         from gateway.status import get_running_pid
 
-        pid = get_running_pid(home / "gateway.pid", cleanup_stale=False)
+        pid = get_running_pid(
+            get_hermes_home_path("gateway.pid", category="runtime", home=home), cleanup_stale=False
+        )
         pids = [pid] if pid else []
     else:
         from hermes_cli.gateway import find_gateway_pids
@@ -1071,12 +1099,21 @@ def _wait_for_gateway_ready(
 # means the earlier ✓ was a lie, and we say so — once — with the schtasks recovery hint.
 # ---------------------------------------------------------------------------
 
-_START_ATTESTATION_RELATIVE = ("state", "gateway.start-attestation.json")
-
-
 def _start_attestation_path(home: Path | None = None) -> Path:
-    """Marker path; ``home`` addresses another profile's marker (per-profile cold-start, #110959)."""
-    return (home if home is not None else _hermes_home()).joinpath(*_START_ATTESTATION_RELATIVE)
+    """Marker path; ``home`` addresses another profile's marker (per-profile cold-start, #110959).
+
+    Resolved by NAME through ``hermes_home_layout`` (``gateway.start-attestation.json`` is a
+    declared ``state``-category entry) rather than by joining ``state/`` here. The marker is
+    consumed by the NEXT CLI invocation and by the updater's cold-start resume, so a
+    relocation has to reach both from one declaration.
+    """
+    from hermes_constants import get_hermes_home_path
+
+    return get_hermes_home_path(
+        "gateway.start-attestation.json",
+        category="state",
+        home=home if home is not None else _hermes_home(),
+    )
 
 
 def _write_start_attestation(pids: list[int], via: str, home: Path | None = None) -> None:
@@ -1637,11 +1674,11 @@ def _print_deep_probes() -> None:
     with reality the user can see exactly which signal is wrong."""
     home = _hermes_home()
     print("\nDeep probes:")
-    pid_value = _probe_pid_file(home / "gateway.pid")
-    _probe_lock_file(home / "gateway.lock")
+    pid_value = _probe_pid_file(get_hermes_home_path("gateway.pid", category="runtime", home=home))
+    _probe_lock_file(get_hermes_home_path("gateway.lock", category="runtime", home=home))
     running_pid = _probe_running_pid()
     _probe_pid_exists(running_pid if running_pid is not None else pid_value)
-    _probe_state_file(home / "gateway_state.json")
+    _probe_state_file(get_hermes_home_path("gateway_state.json", category="state", home=home))
     _probe_exit_diag(home / "logs" / "gateway-exit-diag.log")
 
 

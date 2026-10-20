@@ -14,7 +14,7 @@ import re
 import shlex
 from pathlib import Path
 
-from hermes_constants import get_default_hermes_root, project_venv_dir
+from hermes_constants import get_install_root_dir, project_venv_dir
 
 
 def install_key(project_root: Path) -> str:
@@ -22,16 +22,56 @@ def install_key(project_root: Path) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
 
-def dependency_home_root() -> Path:
-    """Scope dependency state like a process launched in the active home."""
+def _scoped_data_root() -> Path:
+    """The data root the current process is scoped to, or the install root unscoped."""
     from hermes_constants import get_default_hermes_root, get_hermes_home_override
 
     override = get_hermes_home_override()
-    return get_default_hermes_root(home=override) if override else get_default_hermes_root()
+    return get_default_hermes_root(home=override) if override else get_install_root_dir()
+
+
+def plugin_profiles_root() -> Path:
+    """Root holding the profile homes whose plugin/memory selection PM resolves for.
+
+    Plugin discovery and dependency publication must agree on this root (see
+    ``pm.plugins_state._profiles_root``), so it is the one resolver: a bound profile
+    scope redirects it to that profile's data root.
+    """
+    return _scoped_data_root() / "profiles"
+
+
+def dependency_home_boundary() -> Path:
+    """Root under which a home counts as PM-managed, for ownership checks.
+
+    ``pm.publication`` and ``hermes_cli.runtime_state`` use this to answer "is this
+    path inside a home PM is answerable for" — a containment question, not a place
+    to read or write. Machine payload must NOT ride this resolver: ``installs`` is
+    declared install-side and anchors on the install root — see :func:`installs_root`.
+    """
+    return _scoped_data_root()
+
+
+def dependency_home_root() -> Path:
+    """Compat alias for :func:`dependency_home_boundary`. Kept because
+    ``tests/compat/old_updater_surface.json`` freezes the name. New callers should
+    pick the resolver for the question they are asking."""
+    return dependency_home_boundary()
 
 
 def installs_root() -> Path:
-    return dependency_home_root() / "installs"
+    """Per-install dependency payload, on the INSTALL root.
+
+    ``installs`` is machine payload: declared install-side in the layout contract
+    (``INSTALL_CATEGORIES``/``INSTALL_ROOT_ENTRIES``, absent from the data side),
+    and ``hermes_cli.layout_migration`` lists it in MACHINE_PAYLOAD, so the
+    migrator already moves it here. Deriving it from :func:`dependency_home_boundary`
+    instead sent it to the DATA root whenever a profile scope was bound, and the
+    process that ran under that scope staged a fresh install there -- an
+    undeclared residue beside a complete copy already on the install root.
+    Anchoring on the install root gives every process one location regardless of
+    which profile scope it is serving.
+    """
+    return get_install_root_dir() / "installs"
 
 
 def install_state_dir(project_root: Path) -> Path:
@@ -233,10 +273,10 @@ def store_root(project_root: Path, *, honor_runtime_override: bool = True) -> Pa
             try:
                 data = json.loads(stamp.read_text(encoding="utf-8-sig"))
             except (OSError, ValueError):
-                return _unstamped_store(root)
+                return get_install_root_dir() / "tools"
             value = data.get("runtimeDir") if isinstance(data, dict) else None
-            return Path(value).resolve() if value else _unstamped_store(root)
-    return get_default_hermes_root() / "tools"
+            return Path(value).resolve() if value else get_install_root_dir() / "tools"
+    return get_install_root_dir() / "tools"
 
 
 def _unstamped_store(project_root: Path) -> Path:

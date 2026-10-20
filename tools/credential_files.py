@@ -63,6 +63,37 @@ def _contained_host_path(rel: str, hermes_home: Path, abs_msg: str, traversal_ms
     return host_path.resolve()
 
 
+def _contract_spelling(rel: str, home: Path) -> str:
+    """The spelling that actually holds the home-root *name* *rel* on this home.
+
+    A frontmatter ``required_credential_files`` entry (and a ``terminal.credential_files`` entry) is
+    a NAME at the home root, and the contract table is what says where a name lives — so when the
+    literal join misses, ask the table instead of reporting the file missing. The miss is silent
+    (``logger.debug`` + ``False``), which is the wrong failure direction for a store that moved:
+    the sandbox would simply not receive the credential, and nothing says so. Going through the
+    resolver also keeps a populated root copy winning until its own home migrates, so an
+    unmigrated home still resolves to the file it actually has.
+
+    Only a bare NAME is asked about. A spelled subpath is the caller's own decision and is left
+    alone, and so is any name the contract does not place (a user-authored path, or a name that
+    resolves to itself) — the resolver's ``KeyError`` is caught rather than propagated.
+    """
+    if "/" in rel or "\\" in rel or (home / rel).is_file():
+        return rel
+
+    from hermes_constants import get_hermes_home_path
+    from hermes_home_layout import PROFILE, classify
+
+    placed = classify(PROFILE, rel)
+    if placed is None:
+        return rel
+    try:
+        resolved = get_hermes_home_path(rel, category=placed[0], home=home)
+        return resolved.relative_to(home).as_posix()
+    except (KeyError, ValueError):
+        return rel
+
+
 def register_credential_file(relative_path: str, container_base: str = "/root/.hermes") -> bool:
     """Register a HERMES_HOME-relative credential file for mounting; True if it exists and was registered.
 
@@ -71,8 +102,10 @@ def register_credential_file(relative_path: str, container_base: str = "/root/.h
     which are refused via the canonical read deny-list so the mount surface cannot hand a
     skill what the read surface denies. Fails CLOSED (logged) if the guard is unavailable or raises.
     """
+    home = get_hermes_home()
+    rel = _contract_spelling(relative_path, home)
     resolved = _contained_host_path(
-        relative_path, get_hermes_home(),
+        rel, home,
         "credential_files: rejected absolute path %r (must be relative to HERMES_HOME)",
         "credential_files: rejected path traversal %r (%s)")
     if resolved is None:
@@ -87,20 +120,20 @@ def register_credential_file(relative_path: str, container_base: str = "/root/.h
     # failures debuggable instead of silently swallowed (#67665).
     if get_read_block_error is None:
         logger.error("credential_files: refusing %r — agent.file_safety could not be "
-                     "imported, so the master-store deny-list cannot be consulted", relative_path)
+                     "imported, so the master-store deny-list cannot be consulted", rel)
         return False
     try:
         denied = get_read_block_error(str(resolved))
     except Exception:
-        logger.exception("credential_files: refusing %r — read guard raised", relative_path)
+        logger.exception("credential_files: refusing %r — read guard raised", rel)
         return False
     if denied:
         logger.warning("credential_files: refused %r — it is a credential store the agent "
                        "is denied from reading; a skill may mount its own service token, "
-                       "not the master key files", relative_path)
+                       "not the master key files", rel)
         return False
 
-    container_path = f"{container_base.rstrip('/')}/{relative_path}"
+    container_path = f"{container_base.rstrip('/')}/{rel}"
     _get_registered()[container_path] = str(resolved)
     logger.debug("credential_files: registered %s -> %s", resolved, container_path)
     return True
@@ -139,6 +172,7 @@ def _load_config_files() -> list[dict[str, str]]:
             rel = item.strip() if isinstance(item, str) else ""
             if not rel:
                 continue
+            rel = _contract_spelling(rel, hermes_home)
             resolved_path = _contained_host_path(
                 rel, hermes_home,
                 "credential_files: rejected absolute config path %r",

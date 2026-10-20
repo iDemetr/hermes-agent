@@ -197,10 +197,46 @@ _READ_ONLY_IOERR_RETRY_ATTEMPTS, _READ_ONLY_IOERR_RETRY_BACKOFF_S = 3, 0.05
 _READ_BUSY_TIMEOUT_S = 5.0
 
 
+# Transitional reader ladder for the session store, new spelling first. ``state.db`` is no longer a
+# PINNED identity name in ``hermes_home_layout`` (its three ADJACENT ``-wal``/``-shm``/``-journal``
+# rows stay beside the base wherever it resolves); the contract now carries its ``PROFILE_ROOT_ENTRIES``
+# row, which is what ``get_hermes_home_path("state.db", category="state")`` resolves through.
+# Read-first-new: a home a migration pass has already moved is served from ``state/``, and a home it
+# has not keeps the root spelling it has always used -- including a fresh home, which must keep
+# creating the root copy served until the migration moves it.
+#
+# The rung the ``.env`` ladder needs and this one does not: an empty new spelling is not
+# authoritative here, because a zero-byte or NUL-header ``state.db`` is the DAMAGE signature
+# ``is_zeroed_state_db`` / ``quarantine_invalid_state_db`` exist to own, not a state Hermes
+# produces. Honouring one would hide a populated root store behind a file every open path refuses.
+_STATE_DB_CANDIDATES: tuple[str, ...] = ("state/state.db", "state.db")
+
+
+def _resolve_db_path_for(home: Path) -> Path:
+    """The ``_STATE_DB_CANDIDATES`` ladder against an explicit home: shared by the ambient
+    resolver below and the named-profile ``default_db_path_for`` (one ladder, not two)."""
+    return next(
+        (candidate for rel in _STATE_DB_CANDIDATES[:-1] if (candidate := home / rel).exists()),
+        home / _STATE_DB_CANDIDATES[-1],
+    )
+
+
 def _default_db_path() -> Path:
     """Default state DB path at CALL time: a re-pointed ``DEFAULT_DB_PATH`` wins, else
-    ``get_hermes_home()`` is resolved fresh (a runtime HERMES_HOME redirect works regardless of import)."""
-    return DEFAULT_DB_PATH if DEFAULT_DB_PATH != _IMPORT_DEFAULT_DB_PATH else get_hermes_home() / "state.db"
+    ``_STATE_DB_CANDIDATES`` is resolved fresh against the home (a runtime HERMES_HOME redirect
+    works regardless of import)."""
+    if DEFAULT_DB_PATH != _IMPORT_DEFAULT_DB_PATH:
+        return DEFAULT_DB_PATH
+    return _resolve_db_path_for(get_hermes_home())
+
+
+def default_db_path_for(home: str | Path) -> Path:
+    """Same ladder as ``_default_db_path()``, for an EXPLICIT home instead of the ambient one.
+
+    Named-profile call sites resolve their profile home through this at call time (never from
+    ``os.environ``): a migrated profile reads ``state/state.db``, an unmigrated or fresh one the
+    root spelling served until the migration moves it."""
+    return _resolve_db_path_for(Path(home))
 
 
 # Live-DB guard knobs live HERE (not in hermes_state_guard): the hermetic conftest monkeypatches

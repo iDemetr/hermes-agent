@@ -46,6 +46,7 @@ _resolve_profile_dir = late("_resolve_profile_dir", "hermes_cli.web_server_profi
 _spawn_hermes_action = late("_spawn_hermes_action", "hermes_cli.web_server_gateway")
 _write_platform_enabled = late("_write_platform_enabled", "hermes_cli.web_server_messaging")
 get_hermes_home = late("get_hermes_home", "hermes_cli.config")
+get_hermes_home_path = late("get_hermes_home_path", "hermes_constants")
 load_config = late("load_config", "hermes_cli.config")
 save_config = late("save_config", "hermes_cli.config")
 
@@ -808,7 +809,7 @@ async def list_checkpoints(profile: Optional[str] = None):
     so the UI can show what a prune reclaims; pruning itself is a spawned CLI
     action so the confirmation logic stays in one place."""
     def _run():
-        cp_dir = get_hermes_home() / "checkpoints"
+        cp_dir = get_hermes_home_path("checkpoints", category="backups")
         sessions = []
         total_bytes = 0
         if cp_dir.is_dir():

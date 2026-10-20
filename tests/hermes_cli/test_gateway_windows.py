@@ -122,6 +122,57 @@ def test_schtasks_encoding_falls_back_to_utf8(monkeypatch):
 
 
 @pytest.mark.platforms("windows")
+def test_detached_gateway_inherits_the_declared_install_location(monkeypatch, tmp_path):
+    """A supervisor starts its child from a bare environment.
+
+    Everything the child needs to resolve the same install side must be baked
+    into the wrapper and the task env, exactly as HERMES_HOME already is. If
+    HERMES_INSTALL_DIR is not carried, a service on a machine that split
+    APP_DATA from USER_DATA silently re-anchors the payload onto the data root
+    and the migration and the launcher heal then fight each other.
+    """
+    project = tmp_path / "project"
+    scripts = project / "venv" / "Scripts"
+    base = tmp_path / "uv" / "python" / "cpython-3.11-windows-x86_64-none"
+    scripts.mkdir(parents=True)
+    base.mkdir(parents=True)
+    (scripts / "python.exe").write_text("", encoding="utf-8")
+    (project / "venv" / "pyvenv.cfg").write_text(
+        f"home = {base}\nimplementation = CPython\nuv = 0.11.14\nversion_info = 3.11.15\n",
+        encoding="utf-8",
+    )
+    install_dir = tmp_path / "appdata" / "hermes"
+    hermes_home = tmp_path / "userdata" / "current"
+    hermes_home.mkdir(parents=True)
+    import hermes_cli.gateway as gateway
+
+    monkeypatch.setattr(gateway, "PROJECT_ROOT", project)
+    monkeypatch.setenv("HERMES_INSTALL_DIR", str(install_dir))
+    assert gateway_windows._install_dir_env() == (("HERMES_INSTALL_DIR", str(install_dir)),)
+
+    python_path = str(scripts / "python.exe")
+    script = gateway_windows._build_gateway_cmd_script(
+        python_path, str(project), str(hermes_home), ""
+    )
+    assert f'set "HERMES_INSTALL_DIR={install_dir}"' in script
+    vbs = gateway_windows._build_gateway_vbs_script(
+        python_path, str(project), str(hermes_home), ""
+    )
+    assert "HERMES_INSTALL_DIR" in vbs
+
+    _, _, env_overlay = gateway_windows._build_gateway_argv(hermes_home)
+    assert env_overlay["HERMES_INSTALL_DIR"] == str(install_dir)
+
+    # Unset, the single-tree layout needs no statement: the data root is the
+    # install root, so an extra variable would only be noise in the wrapper.
+    monkeypatch.delenv("HERMES_INSTALL_DIR", raising=False)
+    assert gateway_windows._install_dir_env() == ()
+    assert "HERMES_INSTALL_DIR" not in gateway_windows._build_gateway_cmd_script(
+        python_path, str(project), str(hermes_home), ""
+    )
+
+
+@pytest.mark.platforms("windows")
 def test_build_gateway_argv_keeps_venv_console_python_for_uv_venv(monkeypatch, tmp_path):
     """No pythonw / base-interpreter detour: the venv console python.exe is
     launched hidden (CREATE_NO_WINDOW) so descendants inherit its hidden

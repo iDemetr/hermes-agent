@@ -34,11 +34,26 @@ MARKER_NAME = ".hermes-update-in-progress"
 
 
 def _process_home() -> Path:
-    """The marker and the shim's log live in the PROCESS home (update_lock.update_marker_path):
-    the shim resolved ``$HERMES_HOME`` or the platform default, never a profile override, and
-    the platform default (sudo invoker, data-dir suffix) is not ``~/.hermes`` everywhere."""
-    from hermes_constants import get_process_hermes_home
-    return get_process_hermes_home()
+    """The DATA root, where the update marker and the shim's log live.
+
+    ``$HERMES_HOME`` is what every owner of the marker reads -- the posix and windows
+    desktop-update shims export it verbatim, the Rust updater returns it verbatim, and the
+    Electron desktop's ``resolveDesktopHermesHome`` normalises a ``profiles/<name>`` spelling
+    back up to the root holding it -- so on this machine the data root is where all of them
+    look, and ``hermes_constants.get_default_hermes_root()`` is the Python spelling of that
+    same answer. This function used to resolve ``get_process_hermes_home()``, which on a
+    profile-mode install is ``<data root>/profiles/<launch profile>``: the marker was then read
+    out of a file no shim and no updater had ever written, so the progress UI silently
+    disappeared for exactly the installs that run behind a hand-off window.
+
+    The marker is read at ``<data root>/.hermes-update-in-progress`` and nowhere else: it is
+    pinned to that root by ``hermes_home_layout.DATA_ROOT_IDENTITY_FILES``, because nine owners
+    that are not Python look there. Resolving it through the relocation table would raise rather
+    than fall back, which is the contract working -- and is why this joins the name out by hand.
+    """
+    from hermes_constants import get_default_hermes_root
+
+    return get_default_hermes_root()
 
 
 def status_file() -> Path | None:
