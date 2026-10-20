@@ -4,7 +4,7 @@ Regression test for https://github.com/NousResearch/hermes-agent/issues/18594.
 
 When HERMES_HOME is unset but an active_profile file indicates a non-default
 profile is active, get_hermes_home() should:
-  1. STILL return ~/.hermes (raising would brick 30+ module-level callers)
+  1. STILL return the default profile home (raising would brick 30+ module-level callers)
   2. Emit a loud one-shot warning to stderr so operators can diagnose
      cross-profile data contamination after the fact.
 
@@ -13,9 +13,17 @@ function is called at module-import time from 30+ sites, often before the
 logging subsystem has been configured.
 """
 
+import sys
 from pathlib import Path
 
 import pytest
+
+
+def _platform_default_root(tmp_path: Path) -> Path:
+    """The platform-native Hermes root inside the sandbox (LOCALAPPDATA on win32)."""
+    if sys.platform == "win32":
+        return tmp_path / "AppData" / "Local" / "hermes"
+    return tmp_path / ".hermes"
 
 
 @pytest.fixture
@@ -25,6 +33,9 @@ def fresh_constants(monkeypatch, tmp_path):
     import hermes_constants
     importlib.reload(hermes_constants)
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    if sys.platform == "win32":
+        # _get_platform_default_hermes_home() keys off LOCALAPPDATA on Windows.
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "AppData" / "Local"))
     monkeypatch.delenv("HERMES_HOME", raising=False)
     return hermes_constants
 
@@ -34,9 +45,9 @@ class TestGetHermesHomeProfileWarning:
     def test_classic_mode_no_active_profile_no_warning(
         self, fresh_constants, tmp_path, capsys
     ):
-        """Classic mode: no active_profile file → silent, returns ~/.hermes."""
+        """Classic mode: no active_profile file → silent, returns the default profile home."""
         result = fresh_constants.get_hermes_home()
-        assert result == tmp_path / ".hermes"
+        assert result == _platform_default_root(tmp_path) / "profiles" / "default"
         assert "HERMES_HOME fallback" not in capsys.readouterr().err
 
 
@@ -45,14 +56,14 @@ class TestGetHermesHomeProfileWarning:
         self, fresh_constants, tmp_path, capsys
     ):
         """active_profile=coder + HERMES_HOME unset → warn loudly, still return fallback."""
-        hermes_dir = tmp_path / ".hermes"
-        hermes_dir.mkdir()
+        hermes_dir = _platform_default_root(tmp_path)
+        hermes_dir.mkdir(parents=True)
         (hermes_dir / "active_profile").write_text("coder\n")
 
         result = fresh_constants.get_hermes_home()
 
         # 1. Still returns the fallback — no import-time crash
-        assert result == tmp_path / ".hermes"
+        assert result == hermes_dir / "profiles" / "default"
         # 2. Stderr got the warning exactly once
         err = capsys.readouterr().err
         assert err.count("HERMES_HOME fallback") == 1
@@ -83,14 +94,14 @@ class TestGetHermesHomeProfileWarning:
         self, fresh_constants, tmp_path, capsys
     ):
         """active_profile that can't be decoded → fall through silently."""
-        hermes_dir = tmp_path / ".hermes"
-        hermes_dir.mkdir()
+        hermes_dir = _platform_default_root(tmp_path)
+        hermes_dir.mkdir(parents=True)
         # Write bytes that aren't valid utf-8
         (hermes_dir / "active_profile").write_bytes(b"\xff\xfe\x00\x00")
 
         result = fresh_constants.get_hermes_home()
 
-        assert result == tmp_path / ".hermes"
+        assert result == hermes_dir / "profiles" / "default"
         # Shouldn't crash; shouldn't warn either (can't tell what profile was intended)
         assert "HERMES_HOME fallback" not in capsys.readouterr().err
 

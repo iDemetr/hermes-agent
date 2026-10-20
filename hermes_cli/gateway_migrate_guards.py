@@ -143,7 +143,10 @@ def _guard_unix_user(plan: MigrationPlan, profile: ProfileGateway) -> Optional[s
 
 
 def _guard_home_tree(plan: MigrationPlan, profile: ProfileGateway) -> Optional[str]:
-    profiles_root = (plan.default_home / "profiles").resolve()
+    # The default home is <root>/profiles/default: the tree root is its grandparent.
+    root = plan.default_home.parent.parent \
+        if plan.default_home.parent.name == "profiles" else plan.default_home
+    profiles_root = (root / "profiles").resolve()
     runtime_home = (profile.runtime_home or profile.home).resolve()
     if runtime_home.is_relative_to(profiles_root):
         return None

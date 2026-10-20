@@ -231,13 +231,12 @@ def strip_cloned_single_use_oauth_grants(profile_dir: Path) -> dict[str, Any]:
     auth_path = profile_dir / "auth.json"
     if not auth_path.is_file():
         return stripped
-    # A profile auth.json that IS the shared root store (symlink / hardlink) is not a clone;
-    # stripping it would delete every profile's single-use grants. _is_same_auth_store swallows
-    # a samefile() OSError as "two stores", which here would fail OPEN — so resolve identity
-    # positively: same path, or samefile() says so; any error refuses.
+    # A profile auth.json that IS the default profile's store (symlink / hardlink) is not
+    # a clone; stripping it would delete the default profile's single-use grants. Resolve
+    # identity positively: same path, or samefile() says so; any error refuses (fail closed).
     try:
-        from hermes_constants import get_default_hermes_root
-        root_auth_path = get_default_hermes_root() / "auth.json"
+        from hermes_constants import get_default_profile_home
+        root_auth_path = get_default_profile_home() / "auth.json"
         if _same_path(auth_path, root_auth_path) or (
             root_auth_path.exists() and auth_path.samefile(root_auth_path)
         ):
