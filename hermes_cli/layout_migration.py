@@ -55,6 +55,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 import hermes_home_layout as layout
+import hermes_home_layout_safety as safety
 
 # Written once the payload has converged, so a later run can prove the work is
 # done instead of re-probing for a source that is already empty. It lives on
@@ -188,6 +189,13 @@ class MigrationReport:
     kept: list[str] = field(default_factory=list)
     conflicts: list[str] = field(default_factory=list)
     sources: list[Path] = field(default_factory=list)
+    # The refusals that came from the PROTECTED rules rather than from the
+    # filesystem (a locked file, a live handle). They are also in ``conflicts``
+    # -- the machine payload's receipt and the manual CLI both read that field
+    # and both must see a refusal -- and they are here as well so a caller can
+    # tell the two apart without parsing a sentence. Additive: a report that
+    # never sets it reads as empty.
+    blocked: list[str] = field(default_factory=list)
 
     @property
     def changed(self) -> bool:
@@ -203,6 +211,7 @@ class MigrationReport:
             "identical": sorted(self.identical),
             "kept": sorted(self.kept),
             "conflicts": sorted(self.conflicts),
+            "blocked": sorted(self.blocked),
         }
 
 
@@ -223,7 +232,13 @@ def _looks_like_uv_store(path: Path) -> bool:
         return False
 
 
-def merge_tree(src: Path, dst: Path, *, mode: str = "unit") -> tuple[str, list[str]]:
+def merge_tree(
+    src: Path,
+    dst: Path,
+    *,
+    mode: str = "unit",
+    policy: safety.CollisionPolicy | None = None,
+) -> tuple[str, list[str]]:
     """Merge *src* into *dst*. Returns (action, conflicts).
 
     ``moved``   -- the entry itself moved (dst did not exist)
@@ -244,26 +259,83 @@ def merge_tree(src: Path, dst: Path, *, mode: str = "unit") -> tuple[str, list[s
     name -- which is why a lock with no destination can simply move. But a date merge
     unlinks the destination and renames the source into its place, producing a NEW inode
     while the holder still holds the old one: two processes then each hold "the" lock and
-    neither is excluded. A lock's byte is a holder record that means nothing once its holder
-    is gone, so the destination's copy is authoritative and the source copy is dropped.
+    neither is excluded. A lock's byte is a holder record that means nothing once its
+    holder is gone, so the destination's copy is authoritative and the source copy is dropped.
+
+    ``policy`` is the PROTECTED pass: before anything is discarded or overwritten, the
+    policy decides whether these two paths may meet at all (``hermes_home_layout_safety``).
+    A refusal is a conflict -- both sides stay, the reason is reported -- and never an
+    exception, because a layout repair must not be able to fail a CLI start. It is None
+    for the machine payload, which is install-side, holds no user content, and is
+    governed by the unit rule above; a home's own categories always pass one.
     """
     conflicts: list[str] = []
     if not src.exists() and not src.is_symlink():
         return "absent", conflicts
     if src.is_symlink() or src.is_file():
+        decision = policy.decide(src, dst) if policy is not None else None
+        if decision is not None and decision.blocked:
+            conflicts.append(policy.conflict_text(src, dst, decision))
+            return "conflict", conflicts
+        if decision is not None and decision.action in (
+            safety.DESTINATION_WINS,
+            safety.IDENTICAL,
+        ):
+            _discard_file(src, conflicts)
+            return (
+                "merged" if decision.action == safety.DESTINATION_WINS else "identical"
+            ), conflicts
         if mode == "destination-wins" and (dst.exists() or dst.is_symlink()):
             _discard_file(src, conflicts)
             return "merged", conflicts
-        return _merge_file(src, dst, conflicts), conflicts
+        return _merge_file(src, dst, conflicts, policy=policy, decision=decision), conflicts
     if not dst.exists():
         _move_entry(src, dst, conflicts)
         return "moved", conflicts
+    decision = policy.decide(src, dst) if policy is not None else None
+    if decision is not None and decision.blocked:
+        conflicts.append(policy.conflict_text(src, dst, decision))
+        return "conflict", conflicts
+    if decision is not None and decision.action in (safety.DESTINATION_WINS, safety.IDENTICAL):
+        _discard_tree(src, conflicts)
+        return ("merged" if decision.action == safety.DESTINATION_WINS else "identical"), conflicts
     for child in sorted(src.iterdir()):
         target = dst / child.name
         if mode in ("unit", "destination-wins") and target.is_dir() and not target.is_symlink() and child.is_dir():
+            child_decision = policy.decide(child, target) if policy is not None else None
+            if child_decision is not None and child_decision.blocked:
+                conflicts.append(policy.conflict_text(child, target, child_decision))
+                continue
+            if child_decision is not None and child_decision.action in (
+                safety.DESTINATION_WINS,
+                safety.IDENTICAL,
+            ):
+                _discard_tree(child, conflicts)
+                continue
+            if child_decision is not None:
+                # The destination is empty and the source moves into it, which is the
+                # one case where a unit merge recurses instead of discarding.
+                _, sub = merge_tree(child, target, mode=mode, policy=policy)
+                conflicts.extend(sub)
+                continue
             _discard_tree(child, conflicts)
             continue
         if mode in ("unit", "destination-wins") and target.exists() and child.is_file():
+            child_decision = policy.decide(child, target) if policy is not None else None
+            if child_decision is not None and child_decision.blocked:
+                conflicts.append(policy.conflict_text(child, target, child_decision))
+                continue
+            if child_decision is not None and child_decision.action in (
+                safety.DESTINATION_WINS,
+                safety.IDENTICAL,
+            ):
+                _discard_file(child, conflicts)
+                continue
+            if child_decision is not None:
+                _merge_file(
+                    child, target, conflicts, policy=policy, decision=child_decision
+                )
+                continue
             # A unit's own files belong to the destination's copy. This matters
             # for facts.json in particular: it is the store's index, and a
             # timestamp merge would let an abandoned store's index -- newer,
@@ -273,9 +345,9 @@ def merge_tree(src: Path, dst: Path, *, mode: str = "unit") -> tuple[str, list[s
             _discard_file(child, conflicts)
             continue
         if child.is_symlink() or child.is_file():
-            _merge_file(child, target, conflicts)
+            _merge_file(child, target, conflicts, policy=policy)
         else:
-            _, sub = merge_tree(child, target, mode=mode)
+            _, sub = merge_tree(child, target, mode=mode, policy=policy)
             conflicts.extend(sub)
     try:
         src.rmdir()  # only succeeds once fully drained
@@ -335,8 +407,30 @@ def _discard_tree(path: Path, conflicts: list[str]) -> None:
         conflicts.append(f"{path} (in use: {exc.strerror or exc})")
 
 
-def _merge_file(src: Path, dst: Path, conflicts: list[str]) -> str:
-    """Move one file onto *dst* by modification time. Never guesses."""
+def _merge_file(
+    src: Path,
+    dst: Path,
+    conflicts: list[str],
+    *,
+    policy: safety.CollisionPolicy | None = None,
+    decision: safety.Decision | None = None,
+) -> str:
+    """Move one file onto *dst* by modification time. Never guesses.
+
+    With a *policy*, the two files are only merged when the policy says they
+    may meet: a protected pair that differs is a conflict, and a pair that
+    holds the same bytes is settled by dropping the source copy. The decision
+    is passed in when the caller already made it, so a large file is hashed
+    once rather than twice.
+    """
+    if policy is not None:
+        decision = decision if decision is not None else policy.decide(src, dst)
+        if decision.blocked:
+            conflicts.append(policy.conflict_text(src, dst, decision))
+            return "conflict"
+        if decision.action in (safety.DESTINATION_WINS, safety.IDENTICAL):
+            _discard_file(src, conflicts)
+            return "merged" if decision.action == safety.DESTINATION_WINS else "identical"
     if not (dst.exists() or dst.is_symlink()):
         before = len(conflicts)
         _move_entry(src, dst, conflicts)
@@ -688,7 +782,12 @@ def adjacent_companions(home: Path, base: str, side: str = layout.PROFILE) -> tu
 
 
 def _move_unit(
-    base_src: Path, base_dst: Path, companions: tuple[PayloadEntry, ...], base_merge: str
+    base_src: Path,
+    base_dst: Path,
+    companions: tuple[PayloadEntry, ...],
+    base_merge: str,
+    *,
+    policy: safety.CollisionPolicy | None = None,
 ) -> tuple[list[tuple[str, Path, Path]], list[str]]:
     """Move *base* and its ADJACENT companions as ONE unit. Return (actions, conflicts).
 
@@ -716,7 +815,7 @@ def _move_unit(
         dst = base_dst.parent / companion.relpath
         if not src.exists() and not src.is_symlink():
             continue
-        action, entry_conflicts = merge_tree(src, dst, mode=companion.merge)
+        action, entry_conflicts = merge_tree(src, dst, mode=companion.merge, policy=policy)
         conflicts.extend(entry_conflicts)
         if action not in ("moved", "merged", "identical"):
             _undo_companions(actions, conflicts)
@@ -725,7 +824,7 @@ def _move_unit(
             )
             return [], conflicts
         actions.append((action, src, dst))
-    action, entry_conflicts = merge_tree(base_src, base_dst, mode=base_merge)
+    action, entry_conflicts = merge_tree(base_src, base_dst, mode=base_merge, policy=policy)
     conflicts.extend(entry_conflicts)
     if action not in ("moved", "merged", "identical"):
         _undo_companions(actions, conflicts)
@@ -821,6 +920,11 @@ def migrate_category_root(
     if not base.is_dir():
         return report
 
+    # The protected rules for THIS home: what may meet what inside it. Built
+    # once and handed to every merge below, so a collision is judged the same
+    # way wherever in the home it is found.
+    policy = safety.CollisionPolicy(home=base, side=side)
+
     literal = category_relocations(side, category)
     relocating = {entry.relpath for entry in literal}
     # Home-wide, not category-wide: a sidecar is declared beside its BASE, so every category pass
@@ -838,10 +942,23 @@ def migrate_category_root(
         src, dst = base / entry.relpath, _category_destination(base, side, entry.relpath)
         if not src.exists() and not src.is_symlink():
             continue
+        if policy.classify(src) == safety.DB_UNIT:
+            # A database is its base AND its sidecars, so the verdict is about
+            # the whole unit and it is made BEFORE anything moves: a base that
+            # moved while a destination WAL stayed behind is a corrupted
+            # database, not a stray file.
+            decision = safety.decide_database_unit(src, dst)
+            if decision.blocked:
+                _record_refusal(report, policy.conflict_text(src, dst, decision))
+                continue
         actions, conflicts = _move_unit(
-            src, dst, adjacent_companions(base, entry.relpath, side), entry.merge
+            src,
+            dst,
+            adjacent_companions(base, entry.relpath, side),
+            entry.merge,
+            policy=policy,
         )
-        report.conflicts.extend(conflicts)
+        _extend_conflicts(report, conflicts)
         for action, moved, _destination in actions:
             getattr(report, action).append(str(moved))
 
@@ -849,8 +966,8 @@ def migrate_category_root(
         src, dst = base / entry.relpath, _category_destination(base, side, entry.relpath)
         if not src.exists() and not src.is_symlink():
             continue
-        action, conflicts = merge_tree(src, dst, mode=entry.merge)
-        report.conflicts.extend(conflicts)
+        action, conflicts = merge_tree(src, dst, mode=entry.merge, policy=policy)
+        _extend_conflicts(report, conflicts)
         if action in ("moved", "merged", "identical"):
             getattr(report, action).append(str(src))
 
@@ -858,7 +975,7 @@ def migrate_category_root(
     # home-root pass above cannot reach these: their source is ``<home>/<category>/<name>``,
     # not ``<home>/<name>``, and their destination is two segments deep. Both are the same
     # never-guess merge, and both are markerless no-ops once drained.
-    _move_subcategory_entries(base, side, report)
+    _move_subcategory_entries(base, side, report, policy=policy)
 
     for legacy, canonical in _legacy_dirs(side, category):
         path = base / legacy
@@ -871,8 +988,8 @@ def migrate_category_root(
             # name, and a merge never deletes a source file the destination lacks. The unit
             # merge is the same never-guess rule the home-root rows above use -- a screenshot
             # cache unpacked in both places is one cache, not two to interleave by timestamp.
-            actions, conflicts = _move_unit(path, base / canonical, (), "unit")
-            report.conflicts.extend(conflicts)
+            actions, conflicts = _move_unit(path, base / canonical, (), "unit", policy=policy)
+            _extend_conflicts(report, conflicts)
             for action, moved, _destination in actions:
                 getattr(report, action).append(str(moved))
             continue
@@ -948,7 +1065,13 @@ def subcategory_relocations(
     return tuple(groups)
 
 
-def _move_subcategory_entries(base: Path, side: str, report: MigrationReport) -> None:
+def _move_subcategory_entries(
+    base: Path,
+    side: str,
+    report: MigrationReport,
+    *,
+    policy: safety.CollisionPolicy | None = None,
+) -> None:
     """Gather every loose entry of every declared second-level grouping of *side* at *base*.
 
     Same never-guess rules as the category pass, because it is the same
@@ -966,8 +1089,8 @@ def _move_subcategory_entries(base: Path, side: str, report: MigrationReport) ->
             src, dst = base / entry.source, base / entry.target
             if not src.exists() and not src.is_symlink():
                 continue
-            action, conflicts = merge_tree(src, dst, mode=entry.merge)
-            report.conflicts.extend(conflicts)
+            action, conflicts = merge_tree(src, dst, mode=entry.merge, policy=policy)
+            _extend_conflicts(report, conflicts)
             if action in ("moved", "merged", "identical"):
                 getattr(report, action).append(str(src))
 
@@ -1005,10 +1128,34 @@ def _merge_category_report(report: MigrationReport, one: MigrationReport) -> Non
     a repeated entry there is a second attempt rather than a restatement, so they are extended
     as they are.
     """
-    for field in ("moved", "merged", "identical", "conflicts"):
+    for field in ("moved", "merged", "identical", "conflicts", "blocked"):
         getattr(report, field).extend(getattr(one, field))
     report.kept.extend(line for line in one.kept if line not in report.kept)
     report.kept.sort()
+
+
+def _record_refusal(report: MigrationReport, text: str) -> None:
+    """Record one protected refusal in BOTH report fields.
+
+    ``conflicts`` is the field every reader already knows -- the manual CLI
+    prints it and exits non-zero on it, and a protected refusal IS a conflict
+    -- so it belongs there. ``blocked`` says which refusals came from the
+    protected rules rather than from the filesystem, so a caller can act on
+    the two differently.
+    """
+    report.blocked.append(text)
+    report.conflicts.append(text)
+
+
+def _extend_conflicts(report: MigrationReport, conflicts: list[str]) -> None:
+    """Add one merge's conflicts to the report, and split out the protected ones.
+
+    A protected refusal is a conflict the rules made, not one the filesystem
+    made, and the report says which is which: the protected ones carry the
+    ``protected:`` marker, and only those land in ``blocked``.
+    """
+    report.conflicts.extend(conflicts)
+    report.blocked.extend(line for line in conflicts if f"{safety.BLOCK_PREFIX}:" in line)
 
 
 def migrate_profile_home(
@@ -1034,6 +1181,11 @@ def migrate_profile_home(
     for category in categories:
         _merge_category_report(report, migrate_category_root(base, category=category))
     report.sources.append(base)
+    if report.blocked:
+        # A refusal that leaves no trace is a refusal nobody learns about. The
+        # journal names the paths and the reasons and nothing else, and a home
+        # that has no refusals does not get a file.
+        safety.write_conflict_journal(base, report.blocked)
     return report
 
 
@@ -1140,6 +1292,8 @@ def migrate_data_root(
             report, migrate_category_root(base, category=category, side=layout.DATA)
         )
     report.sources.append(base)
+    if report.blocked:
+        safety.write_conflict_journal(base, report.blocked)
     if report.changed:
         write_layout_receipt(base)
     return report
