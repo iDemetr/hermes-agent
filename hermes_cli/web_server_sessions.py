@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, Optional
 
+from hermes_constants import profile_home_for_store
 from hermes_state_common import _RESET_CHILD_SQL, _sql_json_extract
 
 # Same logger the code used before extraction (record parity).
@@ -104,7 +105,7 @@ def _session_mutation_context(request, profile):
     else:
         raise HTTPException(status_code=401, detail='Unauthorized')
     authority = getattr(request.app.state, 'session_authority', None)
-    home = Path(_cron_profile_home(profile)[1]) if profile else Path(_default_db_path()).parent
+    home = Path(_cron_profile_home(profile)[1]) if profile else profile_home_for_store(Path(_default_db_path()))
     capabilities = frozenset({'session:read', 'session:control', 'session:create', 'session:operator'})
     if authority is None:
         if getattr(request.app.state, 'gateway_runner', None) is not None:
@@ -214,7 +215,7 @@ async def _mutate_via_gateway_owner(profile, actor, params):
     from hermes_cli.web_server_cron import _cron_profile_home
     from hermes_state import _default_db_path
 
-    home = Path(_cron_profile_home(profile)[1]) if profile else Path(_default_db_path()).parent
+    home = Path(_cron_profile_home(profile)[1]) if profile else profile_home_for_store(Path(_default_db_path()))
     # Discovery is read-only and never starts a gateway.
     discovery = await asyncio.to_thread(discover_gateway_endpoint, home, timeout=1.5)
     endpoint = getattr(discovery, 'endpoint', None)
@@ -309,7 +310,7 @@ def _with_session_maintenance(profile, operation, *args):
     from hermes_cli.web_server_cron import _cron_profile_home
     from hermes_state import _default_db_path
 
-    home = Path(_cron_profile_home(profile)[1]) if profile else Path(_default_db_path()).parent
+    home = Path(_cron_profile_home(profile)[1]) if profile else profile_home_for_store(Path(_default_db_path()))
     try:
         with exclusive_maintenance([home]):
             return operation(*args)

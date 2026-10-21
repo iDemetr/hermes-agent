@@ -615,6 +615,19 @@ def _contract_home_path(side: str, name: str, *, category: str, base: Path) -> P
     return legacy if _legacy_path_has_content(legacy) else base / target
 
 
+def get_gateway_lock_path(home: str | Path | None = None) -> Path:
+    """The runtime ownership lock of *home* — the profile's own gateway lock.
+
+    The contract places it in the runtime category, so every holder and every reader asks the
+    contract instead of joining the root spelling: a lock that two spellings disagree about is
+    two owners. The root copy is still honored while it has content (a home whose migration has
+    not run yet), and the migration retires it.
+    """
+    return get_hermes_home_path(
+        "gateway.lock", category="runtime", home=Path(home) if home is not None else None
+    )
+
+
 def get_hermes_home_path(name: str, *, category: str, home: Path | None = None) -> Path:
     """Resolve a home-root entry the contract places under *category* to the path a reader must use.
 

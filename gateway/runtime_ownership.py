@@ -16,6 +16,12 @@ import threading
 from hermes_dir_acl import make_user_dir
 
 
+def _lock_path(home: Path) -> Path:
+    """The contract's runtime lock for *home* (the profile's own gateway lock)."""
+    from hermes_constants import get_gateway_lock_path
+    return get_gateway_lock_path(home)
+
+
 class OwnershipConflict(RuntimeError):
     pass
 
@@ -160,7 +166,7 @@ class ProfileOwnership:
                     if home in self._handles:
                         continue
                     make_user_dir(home, mode=0o700, parents=True, exist_ok=True)
-                    path = home / 'gateway.lock'
+                    path = _lock_path(home)
                     fd = _open_lock(path)
                     handle = os.fdopen(fd, 'r+', encoding='utf-8')  # windows-footgun: ok — write-only
                     try:
@@ -222,7 +228,7 @@ def maintenance_holder(home: Path, purpose: str) -> dict | None:
     reservation (see :meth:`ProfileOwnership.reserve`), else None. Advisory only: it names the
     holder for a refusal or a short wait, it never grants the lock."""
     from gateway.status import _live_pid_from_record, _read_gateway_lock_record
-    record = _read_gateway_lock_record(canonical_home(home) / 'gateway.lock')
+    record = _read_gateway_lock_record(_lock_path(canonical_home(home)))
     if not record or record.get('purpose') != purpose or _live_pid_from_record(record) is None:
         return None
     return record
@@ -234,7 +240,7 @@ def lock_record_unpublished(home: Path) -> bool:
     so a contender that loses the flock in that window cannot tell maintenance from a gateway; it
     must retry (bounded) instead of reporting a runtime owner. Advisory only, never grants the lock."""
     from gateway.status import _live_pid_from_record, _read_gateway_lock_record
-    record = _read_gateway_lock_record(canonical_home(home) / 'gateway.lock')
+    record = _read_gateway_lock_record(_lock_path(canonical_home(home)))
     return not record or _live_pid_from_record(record) is None
 
 
@@ -243,7 +249,7 @@ def live_runtime_owner(home: Path) -> int | None:
     maintenance), else None. A purpose-marked maintenance holder is never an owner."""
     from gateway.status import _live_pid_from_record, _read_gateway_lock_record, get_running_pid
     home = canonical_home(home)
-    record = _read_gateway_lock_record(home / 'gateway.lock')
+    record = _read_gateway_lock_record(_lock_path(home))
     live = _live_pid_from_record(record) if record else None
     if live is not None and record.get('purpose'):
         return None  # the flock holder is maintenance, so no gateway can hold it too
