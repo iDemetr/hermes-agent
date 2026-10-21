@@ -407,24 +407,25 @@ def test_a_lock_travelling_with_its_base_is_not_reported_as_refused(tmp_path):
     ], report.kept
 
 
-def test_the_snapshot_tree_converges_into_backups_and_the_root_spelling_is_absent(tmp_path):
-    """``state-snapshots/`` is one category too many; the merge has to actually converge.
+def test_a_populated_snapshot_tree_is_kept_and_the_backups_merge_is_refused(tmp_path):
+    """``state-snapshots/`` is USER CONTENT, and a unit merge may not delete it.
 
-    Four things are pinned, and the merge is the only one that is not obvious from the tables:
+    The rule this test pins CHANGED on 2026-10-20, and the change is the point of it.
+    The old rule merged a populated ``state-snapshots/`` into ``backups/`` as a unit:
+    the destination's copy of a same-named snapshot won, the source's copy was dropped,
+    and the source tree was deleted. On a real home that deleted a pre-update snapshot
+    tree because ``backups/`` already existed -- the incident the Layout Migration
+    Policy v1 was written for.
 
-    * a POPULATED source tree lands under ``backups/`` -- the row points at the category root,
-      not at a renamed subdirectory, so each snapshot arrives as ``backups/<snapshot-id>/``;
-    * the source is GONE afterwards. A merge that copies leaves the old spelling behind, and
-      the old spelling is exactly what the validator reports as ``misplaced`` for ever after,
-      so "drained" is the condition the whole series uses as its convergence marker;
-    * it is IDEMPOTENT, because the second run must find a drained source and say nothing --
-      a pass that kept reporting the same move would be a pass nobody could turn on;
-    * a snapshot present in BOTH trees is the same snapshot, not two. This is merge mode
-      ``unit``, which ``category_relocations`` already derives from the entry having no
-      filename extension, and it is the right rule here for a reason a date merge would get
-      wrong: a snapshot is a ``state.db`` image plus the manifest that describes it, so
-      interleaving two copies by timestamp would leave a bundle whose database and whose
-      manifest disagree. The destination's copy is authoritative and the source's is dropped.
+    Policy v1 says a non-empty user directory collision KEEPS BOTH SIDES AND BLOCKS.
+    Only a human can say which copy of a snapshot is the right one, and the agent may
+    not choose a side silently. So what is pinned here is the refusal:
+
+    * the source tree is INTACT afterwards -- every snapshot, byte for byte;
+    * the destination is untouched, including the snapshot it already had;
+    * the report names the collision and says why;
+    * a second run says the same thing and moves nothing, because a refusal is not a
+      job that has been done.
     """
     from hermes_home_layout import PROFILE
     from hermes_home_layout_check import check_home
@@ -439,7 +440,7 @@ def test_the_snapshot_tree_converges_into_backups_and_the_root_spelling_is_absen
         (snapshot / "manifest.json").write_text(
             f'{{"id": "{name}", "label": "{label}"}}', encoding="utf-8"
         )
-    # A pre-update archive already in the destination must survive the move untouched, and a
+    # A pre-update archive already in the destination must survive untouched, and a
     # snapshot already merged by an earlier run must keep the destination's copy.
     _stamp(kept / "pre-update-2026-08-14-063400.zip", 0)
     merged = kept / "20260901-040000"
@@ -448,18 +449,20 @@ def test_the_snapshot_tree_converges_into_backups_and_the_root_spelling_is_absen
 
     report = migrate_profile_home(home, categories=("backups",))
 
-    assert (kept / "20260814-203829" / "state.db").is_file()
-    assert (kept / "20260814-203829" / "manifest.json").is_file()
+    # The source is untouched: no snapshot lost, no snapshot emptied.
+    assert (source / "20260814-203829" / "state.db").read_bytes() == b"20260814-203829"
+    assert (source / "20260901-040000" / "manifest.json").is_file()
+    # The destination is untouched too: the refusal is not a half-merge.
     assert (kept / "pre-update-2026-08-14-063400.zip").is_file()
-    assert (merged / "state.db").read_bytes() == b"destination copy", (
-        "a same-named snapshot on both sides is one snapshot; the destination's copy wins"
-    )
-    assert not source.exists(), "the source must be left absent, not merely emptied"
-    assert not report.conflicts, report.conflicts
+    assert (merged / "state.db").read_bytes() == b"destination copy"
+    assert not (kept / "20260814-203829").exists(), "nothing was carried over either"
+    assert report.blocked, report.conflicts
+    assert any(str(source) in line for line in report.conflicts), report.conflicts
 
     second = migrate_profile_home(home, categories=("backups",))
-    assert second.changed is False and second.conflicts == [], second.as_dict()
-    assert (kept / "20260814-203829" / "state.db").is_file(), "a drained source is never re-touched"
+    assert second.changed is False, second.as_dict()
+    assert second.conflicts == report.conflicts, "an unchanged home reports the same refusal"
+    assert (source / "20260814-203829" / "state.db").is_file(), "a refused source is never re-touched"
 
     # And the root spelling is what the validator calls out, which is the whole point of
     # keeping it a relocation rather than declaring it: a home that has not run this yet
@@ -727,7 +730,9 @@ def test_a_conflict_in_one_profile_does_not_stop_the_others_and_is_still_reporte
     results = migrate_all_profiles(data_root)
 
     by_home = dict(results)
-    assert str(source) in by_home[blocked].conflicts, by_home[blocked].conflicts
+    assert any(
+        str(source) in line for line in by_home[blocked].conflicts
+    ), by_home[blocked].conflicts
     assert source.is_file() and destination.is_file(), "neither side of a conflict is touched"
     # The homes BEFORE and AFTER the conflicting one both converged.
     for home in (homes[1], after):
@@ -1298,16 +1303,19 @@ def test_a_platforms_reader_is_served_the_root_copy_until_the_pass_has_moved_it(
     assert resolved.read_text(encoding="utf-8") == payload
 
 
-def test_a_populated_root_store_meets_its_destination_and_the_destination_survives(tmp_path):
-    """The ``unit`` merge rule, asserted on CONTENT because "no conflicts" would not test it.
+def test_a_populated_root_store_is_kept_and_its_destination_is_untouched(tmp_path):
+    """``google_chat_user_tokens`` is a directory row, and a directory row is USER CONTENT.
 
-    ``google_chat_user_tokens`` is a directory row, so it merges as a unit: a same-named entry on
-    both sides is one artifact already unpacked in both, the DESTINATION's copy is the
-    authoritative one, and the source's goes. A report free of conflicts is therefore the wrong
-    assertion twice over -- a pass that called every same-named entry a conflict would satisfy it,
-    and a pass that let the source win would satisfy it too. What the destination holds afterwards
-    is the only claim: the held file is still the destination's, and the source's UNIQUE file was
-    carried over rather than thrown away with the rest of the unit.
+    The rule CHANGED on 2026-10-20, and the change is the point of it. The old unit
+    merge treated a same-named entry on both sides as one artifact already unpacked in
+    both: the DESTINATION's copy won and the source's went, and the source tree was
+    dropped. For a directory of per-account token files that means deciding, silently,
+    which of two different files is the real one -- and policy v1 says the agent may not
+    choose a side silently.
+
+    So the pinned behaviour is the refusal: the source's UNIQUE file is still there (it
+    was not carried over and it was not deleted), the destination's own copy is still
+    the destination's, and the report says the collision was refused.
     """
     home = _profile_holding(
         tmp_path,
@@ -1322,13 +1330,14 @@ def test_a_populated_root_store_meets_its_destination_and_the_destination_surviv
     held.write_text('{"owner": "destination"}', encoding="utf-8")
     root_store = home / "google_chat_user_tokens"
 
-    migrate_profile_home(home)
+    report = migrate_profile_home(home)
 
     assert held.read_text(encoding="utf-8") == '{"owner": "destination"}', (
-        "the source's copy of a same-named entry displaced the destination's own"
+        "the destination's own copy was displaced by the source's"
     )
-    carried = destination / "grace@example.com.json"
-    assert carried.is_file() and carried.read_text(encoding="utf-8") == '{"owner": "root"}', (
+    kept = root_store / "grace@example.com.json"
+    assert kept.is_file() and kept.read_text(encoding="utf-8") == '{"owner": "root"}', (
         "the unit merge discarded a file the destination did not have"
     )
-    assert not root_store.exists(), "the source was left behind after the unit merge"
+    assert root_store.is_dir(), "a refused source tree is left where it was"
+    assert report.blocked, report.conflicts
