@@ -79,6 +79,16 @@ def liveness_clock(monkeypatch):
     return advance
 
 
+def test_detached_stdio_redacts_writes(monkeypatch):
+    """A detached gateway's stdout/stderr is a persisted log, so the wrapper must redact live."""
+    stream = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", stream)
+    hermes_logging.redact_detached_stdio()
+    print("OPENAI_API_KEY=sk-proj-" + "a" * 32)
+    assert "sk-proj-" not in stream.getvalue()
+    assert "OPENAI_API_KEY=" in stream.getvalue()
+
+
 @pytest.mark.parametrize("mode,component", [("cli", None), ("gateway", "gateway.log"), ("gui", "gui.log")])
 @pytest.mark.parametrize("configured,explicit,minimum", [(None, None, logging.INFO), ("DEBUG", "WARNING", logging.WARNING), ("DEBUG", None, logging.DEBUG)])
 def test_repeated_setup_routes_records_once(hermes_home, mode, component, configured, explicit, minimum):

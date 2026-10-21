@@ -391,10 +391,12 @@ def ensure_gateway_runtime(profile_home: str | Path, *, timeout: float = DEFAULT
                            idle_exit: bool = False) -> GatewayDiscovery:
     """Ensure once; pending remains pending at deadline.
 
-    Never installs anything. The one owner it replaces is a gateway an older Hermes left running on
-    this install's own home (``incompatible``/``runtime_protocol``, the upgrade case): it is stopped
-    the way ``hermes gateway stop`` stops it, once, and the current one started like any absent
-    owner. Another install's or a newer Hermes's gateway stays refused, with the reason in ``detail``
+    Never installs a new service. An existing registration that a layout move left disabled or
+    pointing at a moved launcher is repaired in place; a home with no registration still takes the
+    unmanaged path. The one owner it replaces is a gateway an older Hermes left running on this
+    install's own home (``incompatible``/``runtime_protocol``, the upgrade case): it is stopped the
+    way ``hermes gateway stop`` stops it, once, and the current one started like any absent owner.
+    Another install's or a newer Hermes's gateway stays refused, with the reason in ``detail``
     (``hermes_cli.gateway_runtime_replace``).
 
     A successful service command or Popen is not session readiness. After an

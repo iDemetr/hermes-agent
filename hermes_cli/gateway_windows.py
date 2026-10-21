@@ -968,7 +968,7 @@ def install(
             print("  Run in the foreground later with: hermes gateway run")
         return
 
-    task_name = get_task_name()
+    task_name = (_registered_task_names() or [get_task_name()])[0]
     script_path = _write_task_script()
     # A pre-fix install that failed its Startup-folder swap left `Hermes_Gateway.tmp` there, and the
     # Scheduled Task path below never touches that folder — sweep it so a re-run clears the debris.
@@ -1360,11 +1360,12 @@ def _print_next_steps() -> None:
 def uninstall() -> None:
     """Remove both the Scheduled Task and the Startup-folder fallback, if present."""
     _assert_windows()
-    task_name = get_task_name()
+    task_names = _registered_task_names()
+    task_name = task_names[0] if task_names else get_task_name()
     script_path = get_task_script_path()
 
     scheduled_task_removed = False
-    if is_task_registered():
+    for task_name in task_names:
         code, _out, err = _exec_schtasks(["/Delete", "/F", "/TN", task_name])
         detail = err.strip()
         if code == 0:
@@ -1406,9 +1407,20 @@ def uninstall() -> None:
 
 # ── Status / start / stop / restart
 
+def _task_names_for_current_home() -> tuple[str, ...]:
+    """All Scheduled Task spellings that can own the current home, current first."""
+    from hermes_cli.gateway_runtime_service import _windows_task_names
+
+    return _windows_task_names(_hermes_home())
+
+
+def _registered_task_names() -> list[str]:
+    return [name for name in _task_names_for_current_home()
+            if _exec_schtasks(["/Query", "/TN", name])[0] == 0]
+
+
 def is_task_registered() -> bool:
-    code, _out, _err = _exec_schtasks(["/Query", "/TN", get_task_name()])
-    return code == 0
+    return bool(_registered_task_names())
 
 
 def is_startup_entry_installed() -> bool:
@@ -1517,19 +1529,23 @@ def _print_scheduled_task_drift(task_name: str) -> None:
         print("  Repair: hermes gateway start  (or: hermes gateway install)")
 
 
-def reconcile_scheduled_task(task_name: str) -> bool:
-    """Re-register the task from the current template when it drifts (#113670) — the Windows sibling
+def reconcile_scheduled_task(task_name: str, *, force: bool = False, quiet: bool = False) -> bool:
+    """Re-register the task from the current template when it drifts (#113670) - the Windows sibling
     of ``gateway.py::refresh_systemd_unit_if_needed``. Template hardening (``RestartOnFailure``, logon
-    ``Delay``) otherwise only ever reaches fresh installs. False when aligned/unqueryable or when
-    ``schtasks`` refused (typically Access Denied — the elevating ``hermes gateway install`` is the fallback)."""
+    ``Delay``) otherwise only ever reaches fresh installs. ``force`` rebuilds even when the drift
+    check cannot see a missing launcher; ``quiet`` keeps JSON/CLI output clean. False when
+    aligned/unqueryable or when ``schtasks`` refused (typically Access Denied - the elevating
+    ``hermes gateway install`` is the fallback)."""
     drift = scheduled_task_drift(task_name)
-    if not drift:
+    if not drift and not force:
         return False
-    print(f"↻ Repairing outdated Scheduled Task registration ({'; '.join(drift)})")
+    if not quiet:
+        print(f"↻ Repairing outdated Scheduled Task registration ({'; '.join(drift)})")
     ok, detail = _install_scheduled_task(task_name, _write_task_script())
-    print(f"{'✓' if ok else '⚠'} {detail}")
-    if not ok:
-        print("  Repair manually: hermes gateway install")
+    if not quiet:
+        print(f"{'✓' if ok else '⚠'} {detail}")
+        if not ok:
+            print("  Repair manually: hermes gateway install")
     return ok
 
 
@@ -1540,7 +1556,10 @@ def is_installed() -> bool:
 
 def query_task_status() -> dict[str, str]:
     """Parse ``schtasks /Query /V /FO LIST`` and pull the interesting keys."""
-    code, out, _err = _exec_schtasks(["/Query", "/TN", get_task_name(), "/V", "/FO", "LIST"])
+    names = _registered_task_names()
+    if not names:
+        return {}
+    code, out, _err = _exec_schtasks(["/Query", "/TN", names[0], "/V", "/FO", "LIST"])
     if code != 0:
         return {}
     info: dict[str, str] = {}
