@@ -79,7 +79,8 @@ def _overlay_owner_home(home: Path) -> Path:
     if os.name == "nt":
         return home
     from hermes_cli.gateway_runtime_discovery import DiscoveryError, _private_lock, _private_node
-    lock = home / "gateway.lock"
+    from hermes_constants import get_gateway_lock_path
+    lock = get_gateway_lock_path(home)
     try:
         # An overlay home intentionally shares only the owner's lock.  Do not turn an arbitrary
         # link into a profile alias: both homes and the target lock must meet ordinary discovery's
@@ -306,7 +307,8 @@ def discover_gateway_endpoint(profile_home: str | Path, *, timeout: float = 2.0)
         state = missing_owner_state(home)
         if state == "inaccessible" and os.name != "nt":
             from gateway.runtime_ownership import unreadable_lock_recovery
-            if detail := unreadable_lock_recovery(home / "gateway.lock"):
+            from hermes_constants import get_gateway_lock_path
+            if detail := unreadable_lock_recovery(get_gateway_lock_path(home)):
                 return GatewayDiscovery(state, reason_code="foreign_stale_lock", detail=detail)
         return GatewayDiscovery(state)
     except TimeoutError:
