@@ -240,6 +240,18 @@ def get_process_hermes_home() -> Path:
     return _redirect_migrated_root(_expand_hermes_home(val))
 
 
+def default_profile_home_for_root(root: str | Path) -> Path:
+    """The home the install's DEFAULT gateway publishes its runtime identity under.
+
+    A gateway launched on a bare root runs as that root's default profile
+    (:func:`get_process_hermes_home`), so its control pipe, its lock and its runtime record live
+    under ``<root>/profiles/default`` — NOT at the root. A root without a live default profile (a
+    pre-move monolith, Docker's ``/opt/data``) keeps its own home. Same rule as the writer, so the
+    side that looks for that gateway cannot drift from the side that publishes it.
+    """
+    return _redirect_migrated_root(Path(root))
+
+
 def _redirect_migrated_root(env_home: Path) -> Path:
     """Resolve a bare-root home spelling to ``<root>/profiles/default`` on migrated installs.
 
