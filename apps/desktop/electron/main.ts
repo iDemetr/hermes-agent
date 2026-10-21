@@ -288,6 +288,8 @@ import { resolveGatewayVersion } from './gateway-version'
 import { probeGatewayWebSocket } from './gateway-ws-probe'
 import { windowsGitCandidates } from './git-binary-candidates'
 import { registerGitIpc } from './git-ipc'
+import { describeGitSpawnFailure, GIT_UNUSABLE } from './git-spawn-failure'
+import { readAndConsumeHandoffResult } from './handoff-result'
 import {
   assertExistingPathForOpen,
   ATTACHMENT_UPLOAD_DEFAULT_MAX_BYTES,
@@ -400,7 +402,7 @@ import {
 } from './native-oauth'
 import { runNativeLogin } from './native-oauth-login'
 import { loadNativeTokenSet, type NativeTokenStoreIo, persistNativeTokenSet } from './native-token-store'
-import { execGit, killTimedGitChildren, setNoConsoleGitRoots } from './no-console-git'
+import { execGit, killTimedGitChildren, planNoConsoleGitSpawn, setNoConsoleGitRoots, windowsGitHost } from './no-console-git'
 import { registerNativeNotifications } from './notification-ipc'
 import { loginFlightKey, OauthLoginFlights } from './oauth-login-flights'
 import { startOauthLoginWindow } from './oauth-login-window'
@@ -1445,7 +1447,9 @@ const DEFAULT_UPDATE_BRANCH = 'main'
 // NOT it -- that is the data root, or a profile, and this process is pooled above every profile.
 function resolveInstallRoot(): string {
   const override = process.env.HERMES_INSTALL_DIR
-  if (override) return override
+  if (override) {
+    return override
+  }
   return path.dirname(RUNTIME_ROOT)
 }
 
