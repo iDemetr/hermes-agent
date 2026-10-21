@@ -10,9 +10,11 @@ import copy
 import json
 import logging
 import os
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from hermes_cli.auth_constants import _decode_jwt_claims
+from hermes_constants import get_hermes_cache_path
 from utils import file_signature
 
 # Log-record parity with the origin module (caplog tests pin "hermes_cli.auth").
@@ -311,11 +313,27 @@ def _json_shape(fingerprint: tuple) -> list:
 
 
 def _oauth_heal_clean_mark_path() -> Optional[Path]:
-    """Where the persisted clean marks live, or None when unavailable."""
+    """Where the persisted clean marks live, or None when unavailable.
+
+    Resolved through the contract (``oauth_heal_clean.json`` is a declared ``cache``-category
+    entry) so this writer follows a declared relocation. The home is the auth store's own PROFILE
+    home, which is where the fingerprint has to be measured from: it records the CREDENTIAL
+    STORES, and a mark written under a different profile's home would vouch for the wrong one.
+
+    The store's own DIRECTORY is not that home. The contract moved ``auth.json`` under
+    ``state/``, so resolving against its directory treated ``state/`` as a profile and wrote the
+    mark to ``state/cache/oauth_heal_clean.json`` — a path no table declares, one level deeper
+    than the row above says it belongs.
+    """
     try:
         from hermes_cli.auth import _auth_file_path
 
-        return _auth_file_path().parent / "cache" / _OAUTH_HEAL_CLEAN_MARK_FILENAME
+        from hermes_constants import profile_home_for_store
+
+        return get_hermes_cache_path(
+            _OAUTH_HEAL_CLEAN_MARK_FILENAME,
+            home=profile_home_for_store(_auth_file_path()),
+        )
     except Exception:
         return None
 
@@ -782,8 +800,13 @@ def _heal_forked_single_use_oauth_grants(provider_id: str) -> Optional[dict[str,
     with _auth_store_lock():
         profile_store = (
             _load_auth_store(profile_path) if profile_path.exists() else {"providers": {}})
-        with _auth_store_lock(target_path=root_path):
-            root_store = _load_auth_store(root_path) if root_path.exists() else {"providers": {}}
+        # ``_file_lock`` CREATES ``<root>/auth.lock`` as a side effect of taking the lock, so a
+        # root store that is not there must not be locked: the profile would leave a lock file
+        # guarding a nonexistent store. Root's singleton grant can still be live without a root
+        # auth.json, so the pass runs either way — unlocked there.
+        root_exists = root_path.exists()
+        with (_auth_store_lock(target_path=root_path) if root_exists else nullcontext()):
+            root_store = _load_auth_store(root_path) if root_exists else {"providers": {}}
             run = _HealPass(profile_store, root_store, provider_id, root_singleton)
             run.heal_pool_rows()
             run.heal_provider_block()

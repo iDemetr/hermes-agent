@@ -738,6 +738,10 @@ def _deliver_to_bot_chat(job: dict, content: str, profile: str, *,
         from hermes_cli.config_effective import load_user_config_effective
         suppress_notification = for_failure and not warning_notifications_enabled(
             BOT_CHAT_POLICY_PLATFORM, load_user_config_effective(home / "config.yaml"))
+        if deferred is not None:
+            from hermes_state import default_db_path_for
+            if not default_db_path_for(home).is_file():
+                return f"bot-chat delivery target no longer exists: {home}; do not resend"
         # run_one_job/claim_fire attach the durable execution id before delivery. The
         # transient fallback supports direct helper callers, never deduping recurring
         # runs by their (potentially identical) output or previous last_run timestamp.

@@ -406,11 +406,11 @@ def _open_session_db_at_path(db_path: Path, *, read_only: bool):
 def _session_db_path_for_profile(profile: Optional[str]) -> Path:
     """state.db path for ``profile`` (None/empty = this process's own)."""
     from hermes_cli.web_server_cron import _cron_profile_home
-    from hermes_state import _default_db_path
+    from hermes_state import _default_db_path, default_db_path_for
 
     if profile:
         _name, home = _cron_profile_home(profile)
-        return Path(home) / "state.db"
+        return default_db_path_for(home)
     return Path(_default_db_path())
 
 
@@ -444,13 +444,20 @@ def _maybe_auto_archive_for_profile(profile: Optional[str]) -> None:
         _last_auto_archive_check[key] = now
 
         from hermes_cli.config import load_config as _load_full_config
-        from hermes_constants import reset_hermes_home_override, set_hermes_home_override
+        from hermes_constants import (
+            profile_home_for_store,
+            reset_hermes_home_override,
+            set_hermes_home_override,
+        )
 
         # The config that governs a store is the one in that store's OWN home. A zero-arg
         # load_config() resolves through the PROCESS HERMES_HOME, so the dashboard swept every
         # profile's sessions with the launch profile's sessions.auto_archive/auto_archive_days —
-        # one profile's retention silently decided another's.
-        profile_home = _session_db_path_for_profile(profile).parent
+        # one profile's retention silently decided another's. ``profile_home_for_store`` rather
+        # than ``.parent``: on a migrated store the parent is the ``state`` category directory, so
+        # ``<profile>/state/config.yaml`` was read (found nothing) and retention fell back to
+        # DEFAULT_CONFIG for every migrated profile.
+        profile_home = profile_home_for_store(_session_db_path_for_profile(profile))
         _home_token = set_hermes_home_override(str(profile_home))
         try:
             cfg = (_load_full_config().get("sessions") or {})

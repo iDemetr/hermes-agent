@@ -4,6 +4,7 @@ The implementation moved to ``pm.environments``; in-tree code imports it from th
 """
 from pm.environments import (
     activation_environment,
+    dependency_home_boundary,
     dependency_home_root,
     install_state_dir,
     runtime_facts_path,

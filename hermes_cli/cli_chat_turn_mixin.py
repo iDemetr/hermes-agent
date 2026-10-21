@@ -429,7 +429,13 @@ class CLIChatTurnMixin:
             self._clear_active_overlays_for_interrupt()
             # Debug log to file (stdout may be devnull under redirect_stdout).
             try:
-                with open(_hermes_home / "interrupt_debug.log", "a", encoding="utf-8") as _f:
+                from hermes_constants import get_hermes_home_path
+
+                with open(
+                    get_hermes_home_path("interrupt_debug.log", category="logs"),
+                    "a",
+                    encoding="utf-8",
+                ) as _f:
                     _f.write(f"{time.strftime('%H:%M:%S')} interrupt fired: msg={str(interrupt_msg)[:60]!r}, "
                              f"children={len(self.agent._active_children)}, "
                              f"parent._interrupt={self.agent._interrupt_requested}\n")

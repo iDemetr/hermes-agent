@@ -138,8 +138,9 @@ def _parse_efforts(items: Any) -> Optional[dict[str, list[str]]]:
 
 def _disk_path() -> Optional[Path]:
     try:
-        from hermes_constants import get_hermes_home
-        return get_hermes_home() / "cache" / "router_catalog.json"
+        from hermes_constants import get_hermes_cache_path
+
+        return get_hermes_cache_path("router_catalog.json")
     except Exception:
         return None
 

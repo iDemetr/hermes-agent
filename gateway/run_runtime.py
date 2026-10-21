@@ -19,6 +19,24 @@ import uuid
 logger = logging.getLogger(__name__)
 
 
+def _db_belongs_to_home(db_path: Path, home: Path) -> bool:
+    """Is *db_path* this profile's own store, under the home that owns it?
+
+    The store sits in the category the layout contract declares
+    (``state/state.db`` after the relocation, the home root before it), so the
+    test is CONTAINMENT in the profile home, not direct parenthood: a store
+    one directory below the home is still this profile's, and a store outside
+    it is not. A sibling profile's home is a different home, so a store there
+    is refused even though it is under the same root.
+    """
+    try:
+        resolved = db_path.resolve()
+        owner = home.resolve()
+    except OSError:
+        return False
+    return resolved == owner or resolved.is_relative_to(owner)
+
+
 def reserved_profile_homes(runner):
     """``(name, home)`` pairs this process reserved: launch home first, then served secondaries."""
     from hermes_constants import get_hermes_home
@@ -43,7 +61,10 @@ async def _build_profile_authority(runner, name, home, *, register):
     # the handle every later scoped read of that profile uses (one writer per state.db).
     with _profile_runtime_scope(home, hydrate_secrets=False):
         db = getattr(runner._session_db, '_db', runner._session_db)
-        if db is None or (await asyncio.to_thread(Path(db.db_path).resolve)).parent != home:
+        # The store lives INSIDE the profile home, in the category the layout contract
+        # declares (``state/state.db`` after the relocation; the home root before it).
+        # Direct parenthood was the pre-relocation spelling, so it is containment now.
+        if db is None or not _db_belongs_to_home(Path(db.db_path), home):
             raise RuntimeError(f'session authority database does not belong to the reserved profile {home}')
         registry.add(home, None, name=name)
         try:

@@ -17,10 +17,13 @@ _OWNER_STOP_HINTS = {
 def _drain_manual_gateway(home: Path) -> None:
     from gateway.control_socket import identify_gateway, launch_supervisor, pause_gateway_for_update
     from gateway.status import get_process_start_time, get_running_pid_identity_strict, _pid_exists
+    from hermes_constants import get_hermes_home_path
 
     identity = identify_gateway(home)
     if identity is None:
-        if get_running_pid_identity_strict(home / "gateway.pid") is not None:
+        if get_running_pid_identity_strict(
+            get_hermes_home_path("gateway.pid", category="runtime", home=home)
+        ) is not None:
             raise RuntimeError(f"gateway has no usable control socket for {home}; stop it through its owner and retry")
         return
     if not identity.get("hermes_home") or Path(identity["hermes_home"]).resolve() != home:
@@ -44,7 +47,9 @@ def _drain_manual_gateway(home: Path) -> None:
     while time.monotonic() < deadline:
         current = get_process_start_time(pid)
         original_gone = not _pid_exists(pid) or (current is not None and current != start)
-        if original_gone and identify_gateway(home) is None and get_running_pid_identity_strict(home / "gateway.pid") is None:
+        if original_gone and identify_gateway(home) is None and get_running_pid_identity_strict(
+            get_hermes_home_path("gateway.pid", category="runtime", home=home)
+        ) is None:
             return
         time.sleep(0.05)
     raise RuntimeError(f"gateway did not exit for {home}; no data removed")
@@ -102,7 +107,7 @@ def _refuse_cron_writers(home: Path) -> None:
 
 
 def _refuse_multiplexer(home: Path) -> None:
-    from hermes_constants import get_default_hermes_root
+    from hermes_constants import get_default_hermes_root, get_hermes_home_path
     from gateway.control_socket import identify_gateway
     from gateway.status import get_running_pid_identity_strict
 
@@ -113,7 +118,9 @@ def _refuse_multiplexer(home: Path) -> None:
     if identity is not None:
         if home.name in identity.get("served_profiles", []):
             raise RuntimeError(f"the default gateway serves {home}; stop the multiplexer explicitly before retrying")
-    elif get_running_pid_identity_strict(root / "gateway.pid") is not None:
+    elif get_running_pid_identity_strict(
+        get_hermes_home_path("gateway.pid", category="runtime", home=root)
+    ) is not None:
         raise RuntimeError("the default gateway's profile scope is unverified; stop it explicitly before retrying")
 
 
@@ -123,6 +130,7 @@ def quiescent_home(home: Path):
     from gateway.status import _release_file_lock, _try_acquire_file_lock
     from hermes_cli.active_sessions import _FileLock, _prune_dead, _read_entries
     from hermes_cli.runtime_state import _lock
+    from hermes_constants import get_hermes_home_path
     from tools.checkpoint_pruning import store_lock
 
     home = home.resolve()
@@ -130,8 +138,10 @@ def quiescent_home(home: Path):
     _refuse_multiplexer(home)
     _drain_manual_gateway(home)
     with ExitStack() as stack:
-        stack.enter_context(store_lock(home / "checkpoints"))
-        gateway_lock = stack.enter_context((home / "gateway.lock").open("a+", encoding="utf-8"))
+        stack.enter_context(store_lock(get_hermes_home_path("checkpoints", category="backups", home=home)))
+        gateway_lock = stack.enter_context(
+            get_hermes_home_path("gateway.lock", category="runtime", home=home).open("a+", encoding="utf-8")
+        )
         if not _try_acquire_file_lock(gateway_lock):
             raise RuntimeError(f"gateway is still active for {home}")
         stack.callback(_release_file_lock, gateway_lock)
@@ -140,7 +150,10 @@ def quiescent_home(home: Path):
         if sessions:
             pids = sorted({entry["pid"] for entry in sessions})
             raise RuntimeError(f"live chat sessions still own {home} (PIDs {pids}); close them before retrying")
-        for path in (home / ".backup.lock", home / "cron" / ".tick.lock"):
+        for path in (
+            get_hermes_home_path(".backup.lock", category="runtime", home=home),
+            home / "cron" / ".tick.lock",
+        ):
             path.parent.mkdir(parents=True, exist_ok=True)
             handle = stack.enter_context(path.open("a+b"))
             if not _lock(handle.fileno(), wait=False):

@@ -2,11 +2,14 @@
 
 from datetime import datetime, timedelta
 
+import pytest
+
 from hermes_cli.logs import (
     LOG_FILES,
     _extract_level,
     _extract_logger_name,
     _line_matches_component,
+    _log_dir,
     _matches_filters,
     _parse_line_timestamp,
     _parse_since,
@@ -158,6 +161,101 @@ class TestReadTail:
         assert read(since=since, component_prefixes=COMPONENT_PREFIXES["gateway"]) == new_failure
         # No time/level filter: the orphan lines before the first stamp stay visible.
         assert read(session_filter="orphan") == "orphan tail of a record that started before the window\n"
+
+# ---------------------------------------------------------------------------
+# Which home a log lives under
+# ---------------------------------------------------------------------------
+
+class TestLogDirSides:
+    """``desktop.log`` is a machine artefact; every other log belongs to one profile.
+
+    The Electron main process sits above every profile — the pooled backend serves five of them,
+    and the desktop log exists for the boot before any profile is established — so it resolves
+    under the install root while the rest resolve under the profile home. Those are the two sides
+    the layout contract declares, and this is the single resolver both readers share.
+    """
+
+    @pytest.fixture
+    def roots(self, tmp_path, monkeypatch):
+        """A profile home and an INSTALL root, deliberately separate trees with logs/ in each."""
+        home = tmp_path / "profile-home"
+        (home / "logs").mkdir(parents=True)
+        monkeypatch.setenv("HERMES_HOME", str(home))
+        install = tmp_path / "install-root"
+        (install / "logs").mkdir(parents=True)
+        monkeypatch.setenv("HERMES_INSTALL_DIR", str(install))
+        return home, install
+
+    def test_the_machine_log_resolves_under_the_install_root(self, roots):
+        from hermes_constants import get_install_root_dir
+
+        home, install = roots
+        assert _log_dir("desktop") == get_install_root_dir() / "logs" == install / "logs"
+        assert not _log_dir("desktop").is_relative_to(home), (
+            "the desktop log belongs to the machine, not to whichever profile is active"
+        )
+
+    def test_every_other_log_resolves_under_the_profile_home(self, roots):
+        from hermes_cli.logs import LOG_FILES
+
+        home, install = roots
+        per_profile = set(LOG_FILES) - {"desktop"}
+        assert per_profile, "LOG_FILES is empty, so this asserts nothing about the sides"
+        for name in sorted(per_profile):
+            assert _log_dir(name) == home / "logs", name
+            assert not _log_dir(name).is_relative_to(install), name
+
+    def test_listing_shows_a_profile_log_and_a_machine_log_from_different_directories(
+        self, roots, capsys
+    ):
+        """``list_logs`` walks BOTH directories — neither log may hide because of the other."""
+        from hermes_cli.logs import list_logs
+
+        home, install = roots
+        (home / "logs" / "agent.log").write_text("2026-04-12 17:00:00 INFO agent: started\n")
+        (install / "logs" / "desktop.log").write_text(
+            "2026-09-28 13:18:46,062 [hermes] [boot] ready\n")
+
+        list_logs()
+        out = capsys.readouterr().out
+
+        headers = [line for line in out.splitlines() if line.startswith("Log files in ")]
+        assert len(headers) == 2, f"expected one header per log directory:\n{out}"
+
+        # Each file is reported under the directory that actually holds it.
+        blocks: dict[str, list[str]] = {}
+        current = None
+        for line in out.splitlines():
+            if line.startswith("Log files in "):
+                current = line
+                blocks[current] = []
+            elif current is not None:
+                blocks[current].append(line)
+
+        def _header_listing(name: str) -> str:
+            matches = [h for h, rows in blocks.items() if any(name in row for row in rows)]
+            assert len(matches) == 1, f"{name} is not listed under exactly one header:\n{out}"
+            return matches[0]
+
+        profile_header = _header_listing("agent.log")
+        install_header = _header_listing("desktop.log")
+        assert profile_header != install_header, f"both logs claimed one directory:\n{out}"
+        assert str(home) in profile_header, profile_header
+        assert str(install) in install_header, install_header
+
+    def test_the_machine_log_is_listed_even_with_no_profile_logs(self, roots, capsys):
+        """The install-root walk must not be conditional on the profile directory having logs."""
+        from hermes_cli.logs import list_logs
+
+        home, install = roots
+        (install / "logs" / "desktop.log").write_text("2026-09-28 13:18:46,062 [hermes] [boot]\n")
+        assert not list(home.joinpath("logs").iterdir())
+
+        list_logs()
+        out = capsys.readouterr().out
+        assert "desktop.log" in out
+        assert str(install) in out
+
 
 # ---------------------------------------------------------------------------
 # LOG_FILES registry

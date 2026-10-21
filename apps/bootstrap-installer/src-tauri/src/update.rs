@@ -701,9 +701,14 @@ async fn resolve_hermes(install_root: &Path) -> Option<PathBuf> {
     // Earlier PM publication lived in user-bin only. The CLI's existing
     // version surface proves which source tree that command belongs to.
     if install_root.join("hermes_cli/_launchers.py").is_file() {
-        let mut directories = vec![crate::paths::hermes_home().join("bin")];
-        if let Some(home) = dirs::home_dir() { directories.push(home.join(".local/bin")); }
+        // Probe the INSTALL root, not the data root: launchers are machine
+        // payload, and a re-homed HERMES_HOME has no bin/ left to find.
+        // install_root IS <install root>/hermes-agent, so its parent is the
+        // install root — the same directory HERMES_INSTALL_DIR names, and on a
+        // single-tree install the same one HERMES_HOME would have given.
+        let mut directories = Vec::new();
         if let Some(parent) = install_root.parent() { directories.push(parent.join("bin")); }
+        if let Some(home) = dirs::home_dir() { directories.push(home.join(".local/bin")); }
         if let Some(local) = std::env::var_os("LOCALAPPDATA") { directories.push(PathBuf::from(local).join("hermes/bin")); }
         for directory in directories {
             for name in names {

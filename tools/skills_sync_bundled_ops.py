@@ -206,11 +206,11 @@ def set_bundled_skills_opt_out(enabled: bool) -> dict:
     """Toggle the .no-bundled-skills marker (on-disk half of ``hermes skills opt-out`` / ``opt-in``;
     removing present skills is ``remove_pristine_bundled_skills``)."""
     ss = _ss()
-    marker = ss._hermes_home() / ss.NO_BUNDLED_SKILLS_MARKER
+    marker = ss._no_bundled_skills_marker(ss._hermes_home())
     existed = marker.exists()
     try:
         if enabled:
-            ss._hermes_home().mkdir(parents=True, exist_ok=True)
+            marker.parent.mkdir(parents=True, exist_ok=True)
             marker.write_text(
                 "This profile opted out of bundled-skill seeding (`hermes skills opt-out`).\n"
                 "Delete this file to re-enable sync on the next `hermes update`.\n",
