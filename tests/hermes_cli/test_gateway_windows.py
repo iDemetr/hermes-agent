@@ -3,6 +3,7 @@
 import logging
 import os
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -697,7 +698,7 @@ def test_scheduled_task_drift_names_missing_hardening_leaves(monkeypatch):
 
     printed: list[str] = []
     monkeypatch.setattr(gateway_windows, "_exec_schtasks", lambda args: (0, _PRE_HARDENING_TASK_XML if "/XML" in args else "", ""))
-    monkeypatch.setattr(gateway_windows, "get_task_script_path", lambda: launcher.with_suffix(".cmd"))
+    monkeypatch.setattr(gateway_windows, "get_task_script_path", lambda home=None: launcher.with_suffix(".cmd"))
     monkeypatch.setattr(gateway_windows, "_resolve_task_user", lambda: r"PC\me")
     monkeypatch.setattr("builtins.print", lambda *a, **k: printed.append(" ".join(map(str, a))))
     gateway_windows._print_scheduled_task_drift("Hermes_Gateway")
@@ -741,8 +742,8 @@ def test_reconcile_scheduled_task_reregisters_only_on_drift(monkeypatch, tmp_pat
         return (0, "", "")
 
     monkeypatch.setattr(gateway_windows, "_exec_schtasks", fake_schtasks)
-    monkeypatch.setattr(gateway_windows, "_write_task_script", lambda: script_path)
-    monkeypatch.setattr(gateway_windows, "get_task_script_path", lambda: script_path)
+    monkeypatch.setattr(gateway_windows, "_write_task_script", lambda home=None: script_path)
+    monkeypatch.setattr(gateway_windows, "get_task_script_path", lambda home=None: script_path)
     monkeypatch.setattr(gateway_windows, "_resolve_task_user", lambda: r"PC\me")
     monkeypatch.setattr("builtins.print", lambda *a, **k: None)
 
@@ -919,3 +920,40 @@ def test_decode_schtasks_output_honours_a_utf16_bom():
     text = "Herm\u00e9s"
     assert gateway_windows._decode_schtasks_output(text.encode("utf-16")) == text
     assert gateway_windows._decode_schtasks_output(b"\xff\xfe<\x00?")
+
+
+def test_reconcile_renders_the_launcher_of_the_home_it_repairs(monkeypatch, tmp_path):
+    """A named-profile client repairs the default profile's multiplexer task, so the repair must
+    render THAT home's launcher. Rendering the caller's own home stamped `creator` into the
+    default profile's task; the next verification then read its own registration as a foreign
+    profile and answered a terminal `profile_mismatch`, which is what kept the Desktop off its
+    backend after every layout move/update."""
+    data_root = tmp_path / ".hermes"
+    default_home = data_root / "profiles" / "default"
+    creator_home = data_root / "profiles" / "creator"
+    default_home.mkdir(parents=True)
+    creator_home.mkdir(parents=True)
+
+    captured = {}
+    monkeypatch.setattr(gateway_windows, "_assert_windows", lambda: None)
+    monkeypatch.setattr(gateway_windows, "_hermes_home", lambda: creator_home)
+    monkeypatch.setattr(gateway_windows, "_query_scheduled_task_xml", lambda name: None)
+    # Interpreter/install-root discovery reads the live install manifest; this test pins the HOME
+    # the launcher is rendered for, not that resolution.
+    monkeypatch.setattr(gateway, "get_python_path", lambda: sys.executable)
+    monkeypatch.setattr(gateway_windows, "_install_dir_env", lambda: {})
+    monkeypatch.setattr(gateway_windows, "_resolve_detached_python", lambda path: (path, "", []))
+    monkeypatch.setattr(
+        gateway_windows, "_install_scheduled_task",
+        lambda name, path: captured.update(name=name, path=path) or (True, "created"),
+    )
+
+    assert gateway_windows.reconcile_scheduled_task(
+        "Hermes_Gateway_0f3ad37c", home=default_home, force=True, quiet=True
+    )
+
+    script = captured["path"]
+    assert script == default_home / "gateway-service" / "Hermes_Gateway.cmd"
+    launcher = script.with_suffix(".vbs").read_text(encoding="utf-8")
+    assert str(default_home) in launcher
+    assert "profiles\\creator" not in launcher
