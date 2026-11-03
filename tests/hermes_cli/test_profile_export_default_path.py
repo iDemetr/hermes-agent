@@ -28,6 +28,9 @@ def test_default_export_path_is_managed_and_outside_named_profiles(
     default_home = tmp_path / ".hermes"
     default_home.mkdir()
     monkeypatch.setattr(profiles, "_get_default_hermes_home", lambda: default_home)
+    monkeypatch.setattr(
+        "hermes_constants.get_default_hermes_root", lambda: default_home
+    )
 
     result = profiles.get_profile_export_path(
         "Research-Bot", timestamp="20260823-120000"
@@ -138,6 +141,9 @@ def test_slash_export_uses_the_same_managed_destination(
     default_home = tmp_path / ".hermes"
     default_home.mkdir()
     monkeypatch.setattr(profiles, "_get_default_hermes_home", lambda: default_home)
+    monkeypatch.setattr(
+        "hermes_constants.get_default_hermes_root", lambda: default_home
+    )
     monkeypatch.setattr(profiles, "get_active_profile_name", lambda: "default")
     calls = []
     monkeypatch.setattr(
@@ -190,6 +196,7 @@ def test_every_candidate_inside_a_checkout_fails_closed(
     (checkout / ".git").mkdir()
     monkeypatch.setattr(Path, "home", lambda: checkout / "home")
     monkeypatch.setattr(profiles, "_get_default_hermes_home", lambda: checkout)
+    monkeypatch.setattr("hermes_constants.get_default_hermes_root", lambda: checkout)
     monkeypatch.setattr(tempfile, "gettempdir", lambda: str(checkout / "tmp"))
 
     with pytest.raises(ValueError, match="No safe automatic export destination"):
@@ -206,6 +213,9 @@ def test_export_dir_symlink_is_rejected(tmp_path, monkeypatch, profiles):
     elsewhere.mkdir()
     (default_home / "profile-exports").symlink_to(elsewhere)
     monkeypatch.setattr(profiles, "_get_default_hermes_home", lambda: default_home)
+    monkeypatch.setattr(
+        "hermes_constants.get_default_hermes_root", lambda: default_home
+    )
 
     with pytest.raises(ValueError, match="symlink"):
         profiles.get_profile_export_path("default")

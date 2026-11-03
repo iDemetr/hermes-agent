@@ -197,13 +197,12 @@ def test_render_run_script_uses_replace_to_take_over_stale_holder() -> None:
     that never binds. ``--replace`` makes the supervised gateway reap the
     stale holder and win, so s6 is authoritative for the slot.
 
-    Covers both the default (root HERMES_HOME, no ``-p``) and named-profile
-    render paths.
+    Covers both the default (``profiles/default``, explicit ``-p default`` —
+    the bare root no longer hosts a profile) and named-profile render paths.
     """
     default_text = S6ServiceManager._render_run_script("default", {})
-    # Root profile: bare `hermes gateway run --replace` (no -p flag).
-    assert "hermes gateway run --replace" in default_text
-    assert "hermes -p default" not in default_text
+    # Default profile: explicit `hermes -p default gateway run --replace`.
+    assert "hermes -p default gateway run --replace" in default_text
     # Every exec line that launches the gateway must carry --replace, so
     # neither the non-root nor the privilege-drop branch can spin.
     gateway_execs = [

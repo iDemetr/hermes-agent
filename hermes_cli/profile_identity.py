@@ -93,18 +93,18 @@ def _purge_profile_identity(canon: str, live_mux: bool) -> bool:
     it. Never fatal to the delete, which has already happened by this point.
     """
     if live_mux:
-        from hermes_constants import get_default_hermes_root
-        root = get_default_hermes_root()
+        from hermes_constants import get_default_profile_home
+        default_home = get_default_profile_home()
         try:
             from gateway.control_socket import purge_gateway_profile_identity
-            answer = purge_gateway_profile_identity(root, canon)
+            answer = purge_gateway_profile_identity(default_home, canon)
         except Exception as exc:
             reason = f"{type(exc).__name__}: {exc}"
         else:
             if isinstance(answer, dict) and answer.get("ok") is True:
                 return True
             reason = _control_answer_failure(answer)
-            if answer is None and _gateway_accepts_profile_identity_verb(root):
+            if answer is None and _gateway_accepts_profile_identity_verb(default_home):
                 reason += (" — the gateway is running but does not implement "
                            "'purge-profile-identity' (an older process than this CLI)")
         print(
@@ -151,12 +151,12 @@ def _control_answer_failure(answer) -> str:
     return "no response from gateway control socket"
 
 
-def _gateway_accepts_profile_identity_verb(root: Path) -> bool:
-    """True when the gateway at *root* answers a verb it has always had. Distinguishes a failed
+def _gateway_accepts_profile_identity_verb(home: Path) -> bool:
+    """True when the gateway at *home* answers a verb it has always had. Distinguishes a failed
     migration verb caused by an older gateway process from one caused by no gateway at all."""
     try:
         from gateway.control_socket import identify_gateway
-        return identify_gateway(root) is not None
+        return identify_gateway(home) is not None
     except Exception:
         return False
 
@@ -193,18 +193,18 @@ def _migrate_profile_identity(old_canon: str, new_canon: str, live_mux: bool) ->
     checkpoint_migrated = _migrate_checkpoint_identity(old_canon, new_canon)
 
     if live_mux:
-        from hermes_constants import get_default_hermes_root
-        root = get_default_hermes_root()
+        from hermes_constants import get_default_profile_home
+        default_home = get_default_profile_home()
         try:
             from gateway.control_socket import migrate_gateway_profile_identity
-            answer = migrate_gateway_profile_identity(root, old_canon, new_canon)
+            answer = migrate_gateway_profile_identity(default_home, old_canon, new_canon)
         except Exception as exc:
             reason = f"{type(exc).__name__}: {exc}"
         else:
             if isinstance(answer, dict) and answer.get("ok") is True:
                 return checkpoint_migrated
             reason = _control_answer_failure(answer)
-            if answer is None and _gateway_accepts_profile_identity_verb(root):
+            if answer is None and _gateway_accepts_profile_identity_verb(default_home):
                 reason += (" — the gateway is running but does not implement "
                            "'migrate-profile-identity' (an older process than this CLI)")
         print(
