@@ -352,11 +352,11 @@ def _windows(home: Path, deadline: float) -> ExistingService | None:
             raise RuntimeStartError("service_disabled")
 
     launcher_missing = path is None or not _exists(path)
-    drift = scheduled_task_drift(name)
+    drift = scheduled_task_drift(name, home=home)
     if launcher_missing or drift:
         logger.info("repairing Hermes Scheduled Task %s (%s)", name,
                     "launcher missing" if launcher_missing else "; ".join(drift))
-        if not reconcile_scheduled_task(name, force=launcher_missing, quiet=True):
+        if not reconcile_scheduled_task(name, home=home, force=launcher_missing, quiet=True):
             raise RuntimeStartError("service_identity_unverified")
         definition = query(unverified, "schtasks.exe", "/Query", "/TN", name, "/XML")
 
@@ -368,7 +368,7 @@ def _windows(home: Path, deadline: float) -> ExistingService | None:
         # A disabled/nudged registration can verify differently after schtasks
         # normalizes it; one forced rebuild from the current template is the
         # repair an operator would run, and it stays inside this install's home.
-        if not reconcile_scheduled_task(name, force=True, quiet=True):
+        if not reconcile_scheduled_task(name, home=home, force=True, quiet=True):
             raise
         definition = query(unverified, "schtasks.exe", "/Query", "/TN", name, "/XML")
         _verify_binding(verify_windows_task, definition, home, account, sid)
