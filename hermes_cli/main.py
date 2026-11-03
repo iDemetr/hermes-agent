@@ -697,6 +697,34 @@ if sys.argv[1:2] == ["pm"]:
 # resolving in every new terminal (venv\Scripts itself must stay off PATH — it shadows the user's
 # ``python``, #83797). Costs a few stat calls when healthy; gates fail toward inaction so source checkouts
 # are untouched.
+# Converge a split layout before anything resolves against it. The payload now
+# lives on the install side, but a machine that accumulated it in its user data
+# still has it there. This runs BEFORE the launcher heal below so the heal sees
+# the relocated launchers and can replace the stale venv-bound ones, rather than
+# the two racing over the same files. Cross-platform because the payload move
+# is; a no-op on a single-tree install, and a drained source means every later
+# start costs one directory probe. The install root is machine-scoped, so it
+# resolves the same before and after the profile override.
+try:
+    from hermes_cli.layout_migration import migrate_data_root, migrate_machine_root, migrate_profile_home
+
+    migrate_machine_root()
+    # Same rule one scope over: a profile home's relocated categories (cache, state, runtime,
+    # logs, backups) hold their entries under their category directories now, and the readers
+    # resolve them from the contract. A home whose relocation has not run keeps its copies at
+    # the root until this does -- which is why it runs here, beside the machine payload, rather
+    # than as a separate repair nobody triggers. Sits AFTER the profile override, so
+    # `hermes -p <name>` converges that profile's own home.
+    migrate_profile_home()
+    # And one scope out again, on the tree that holds every profile: the data root's kanban
+    # database, the shared state database, the relay and the receipts move under their
+    # categories, with the paths derived from each database travelling beside it. The machine
+    # pass above runs first because it owns two of the data root's names outright
+    # (INSTALL_ROOT_OWNED_ENTRIES) — moving them here as well would give one name two homes.
+    migrate_data_root()
+except Exception:
+    pass  # never let a layout repair block a CLI start
+
 if sys.platform == "win32":
     try:
         from hermes_cli import _install_repair as _install_repair_mod

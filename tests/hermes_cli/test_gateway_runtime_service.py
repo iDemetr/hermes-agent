@@ -346,11 +346,6 @@ def test_native_task_query_uses_installed_xml_and_vendor_launcher(wrong, tmp_pat
     home = tmp_path / 'profile'
     home.mkdir()
     monkeypatch.setenv('HERMES_HOME', str(home))
-    script = home / 'gateway.vbs'
-    # newline='' mirrors the installer's _atomic_write: the template is already CRLF and
-    # Windows text mode would otherwise double it to \r\r\n, which is not the vendor template.
-    script.write_text(_build_gateway_vbs_script(sys.executable, str(home), str(home), ''), encoding='utf-8', newline='')
-    original = script.read_bytes()
     # whoami is read-only native account evidence; no task-manager mutation.
     identity = subprocess.run(['whoami.exe', '/USER', '/FO', 'CSV', '/NH'], stdin=subprocess.DEVNULL, capture_output=True, timeout=5, check=False)
     from hermes_cli.gateway_windows import _schtasks_encoding
@@ -358,6 +353,14 @@ def test_native_task_query_uses_installed_xml_and_vendor_launcher(wrong, tmp_pat
     _account, sid = next(csv.reader(identity.stdout.decode(_schtasks_encoding()).splitlines()))
     suffix = service.service_suffix(home)
     name = 'Hermes_Gateway' + ('_' + suffix if suffix else '')
+    # The task action must be the launcher the current template writes; otherwise
+    # discovery correctly treats it as drift and repairs it.
+    script = home / 'gateway-service' / f'{name}.vbs'
+    script.parent.mkdir(parents=True)
+    # newline='' mirrors the installer's _atomic_write: the template is already CRLF and
+    # Windows text mode would otherwise double it to \r\r\n, which is not the vendor template.
+    script.write_text(_build_gateway_vbs_script(sys.executable, str(home), str(home), ''), encoding='utf-8', newline='')
+    original = script.read_bytes()
     xml = _build_scheduled_task_xml(name, script, 'S-1-5-18' if wrong else sid)
     peer = tmp_path / 'supervisor.py'
     row = f'"\\{name}","N/A","Ready"'
@@ -369,7 +372,7 @@ def test_native_task_query_uses_installed_xml_and_vendor_launcher(wrong, tmp_pat
     def boundary(argv, **kw):
         if argv[0] == 'whoami.exe':
             return actual(argv, **kw)
-        assert argv[0] == 'schtasks.exe'
+        assert Path(argv[0]).name.lower() == 'schtasks.exe'
         calls.append(argv)
         return actual([sys.executable, str(peer), *argv[1:]], **kw)
     monkeypatch.setattr(subprocess, 'run', boundary)

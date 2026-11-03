@@ -1,13 +1,20 @@
-"""Tests for hermes_cli.process_identity — spawn tags, the machine spawn
+"""Tests for hermes_cli.process_identity — spawn tags, the install-wide spawn
 ledger, and the updater's ledger-identified reap rung.
 
 Layer context (Aug 2026, after the 12-minute Windows update hang): reapers
 previously inferred process lineage from PPIDs and cmdline shape. These
 primitives make identity positive instead: spawners stamp children
 (HERMES_SPAWN), long-lived processes self-register (pid, create_time,
-purpose, spawner) in spawn-ledger.json, and `hermes update` reaps holders the
-ledger PROVES are orphaned backends — in any update context, no hand-off
-contract needed.
+purpose, spawner) in ``<data root>/state/spawn-ledger.json``, and
+`hermes update` reaps holders the ledger PROVES are orphaned backends — in any
+update context, no hand-off contract needed.
+
+The ledger is a DATA-root artifact: ``_ledger_path`` joins ``state/`` onto
+``get_default_hermes_root()``, and the placement is asserted directly below rather
+than left to the patching tests, every one of which stubs ``_ledger_path`` and so
+cannot see it. Those tests are about the pruning and filtering RULES; this one is
+about where the file is, and it is the only assertion that would notice the
+resolver being repointed at a different root.
 
 Runs on any host: psutil interactions go through a fake module.
 """
@@ -99,6 +106,69 @@ def test_install_id_stable_and_path_scoped():
     assert a == pi.install_id(Path("/opt/hermes"))
     assert a != pi.install_id(Path("/opt/other"))
     assert len(a) == 12
+
+
+def test_the_ledger_lives_under_the_data_roots_state_not_a_profile_or_the_install_root(tmp_path, monkeypatch):
+    """The placement, asserted against the real resolver with three genuinely distinct roots.
+
+    The ledger is one install-wide file at ``<data root>/state/spawn-ledger.json``: both readers of
+    it (the updater's orphan-proof rung and the Electron attach ladder) resolve the DATA root, and
+    neither can enumerate ``profiles/``. This assertion is worth nothing unless the three roots
+    are actually different — on a single-tree install (no ``HERMES_INSTALL_DIR``) the install root
+    IS the data root, and "not the install root" would pass by accident. So the split is declared
+    FIRST, and every root that must NOT hold the file is checked against a real second path.
+    """
+    import hermes_constants as hc
+
+    root = tmp_path / ".hermes"
+    default = root / "profiles" / "default"
+    default.mkdir(parents=True)
+    (default / "config.yaml").write_text("telemetry: {}\n", encoding="utf-8")
+    profile = root / "profiles" / "research"
+    profile.mkdir()
+    install = tmp_path / "install"
+    install.mkdir()
+
+    monkeypatch.setenv("HERMES_HOME", str(root))
+    monkeypatch.setenv("HERMES_INSTALL_DIR", str(install))
+
+    # A bare root whose default profile is live redirects to it, so `HERMES_HOME=<root>` names a
+    # PROFILE home while `get_default_hermes_root()` is the root holding it — the three roots the
+    # assertions below separate are three distinct directories, not one path spelled three ways.
+    assert hc.get_hermes_home() == default
+    assert hc.get_default_hermes_root() == root
+    assert hc.get_install_root_dir() == install
+    assert len({default, root, install}) == 3
+
+    assert pi._ledger_path() == root / "state" / "spawn-ledger.json"
+
+    # A profile-pinned HERMES_HOME does not move it: the roster belongs to the install, and each
+    # entry names its own profile, so a per-profile copy would need a reader that enumerates them.
+    monkeypatch.setenv("HERMES_HOME", str(profile))
+    assert hc.get_hermes_home() == profile
+    assert pi._ledger_path() == root / "state" / "spawn-ledger.json"
+    assert not pi._ledger_path().is_relative_to(profile)
+    assert not pi._ledger_path().is_relative_to(install)
+
+
+def test_a_populated_data_root_copy_is_not_served_over_the_canonical_state_path(tmp_path, monkeypatch):
+    """The refusal to adopt a legacy ladder, which is the one behaviour the join has over
+    ``get_data_root_path``.
+
+    ``get_data_root_path`` returns the root spelling while a root copy still holds content. A
+    reader that adopted that would keep writing a second file indefinitely and the two would drift,
+    which is the failure the whole one-spelling argument exists to prevent. The contract row still
+    MOVES the stray copy (``category_relocations``/``migrate_data_root`` handle it) and the
+    validator still reports it ``misplaced``; what the writer does is mint one canonical file and
+    leave the stray to the migration rather than serving it forever.
+    """
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / ".hermes"))
+    (tmp_path / ".hermes").mkdir()
+    assert pi._ledger_path() == tmp_path / ".hermes" / "state" / "spawn-ledger.json"
+
+    legacy = tmp_path / ".hermes" / "spawn-ledger.json"
+    legacy.write_text("[]", encoding="utf-8")
+    assert pi._ledger_path() == tmp_path / ".hermes" / "state" / "spawn-ledger.json"
 
 
 # ---------------------------------------------------------------------------

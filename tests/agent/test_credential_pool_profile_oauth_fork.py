@@ -584,6 +584,23 @@ def test_heal_never_deletes_the_only_surviving_copy(fleet):
     assert "anthropic" not in (json.loads((fleet["root"] / "auth.json").read_text())["credential_pool"])
 
 
+def test_heal_does_not_lock_a_root_store_that_is_not_there(fleet):
+    """``_file_lock`` CREATES the lock file it takes, so a profile-mode heal with no root
+    auth.json must not leave ``<root>/auth.lock`` guarding a store that does not exist."""
+    from hermes_cli.auth import heal_forked_single_use_oauth_grants
+
+    kid = _fork(fleet, "kid")
+    (fleet["root"] / "auth.json").unlink()
+    root_lock = fleet["root"] / "auth.lock"
+    root_lock.unlink(missing_ok=True)
+    fleet["use"](kid)
+
+    assert heal_forked_single_use_oauth_grants("anthropic") is None
+    assert not root_lock.exists()
+    # An absent root store holds nothing to consolidate, so the profile keeps its only copy.
+    assert fleet["rows"](kid)[0]["refresh_token"] == "sk-ant-ort-RT0"
+
+
 @pytest.mark.parametrize("shape", ["pool", "provider"])
 @pytest.mark.parametrize("claims", [True, False])
 def test_heal_preserves_independent_grants_for_same_account(fleet, shape, claims):

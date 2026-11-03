@@ -45,7 +45,10 @@ def _enable_traces(tmp_path, monkeypatch):
     monkeypatch.setattr(
         cfg, "load_config", lambda: {"moa": {"save_traces": True}}, raising=False
     )
-    return hermes_home / "moa-traces"
+    # Ask the production reader where its traces go rather than spelling the path: the
+    # destination is declared by the layout contract, and a literal here would be a second
+    # answer to a question the contract owns.
+    return moa_trace._traces_enabled_and_dir()
 
 
 def _make_completions_with_pending(streamed: bool, inline_output):

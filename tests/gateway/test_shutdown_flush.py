@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+import hermes_home_layout as layout
 from gateway.shutdown_flush import (
     flush_overflow_to_file,
     flush_pending_to_file,
@@ -14,9 +15,25 @@ from gateway.shutdown_flush import (
 )
 
 
+def _contract_spool_dir(home: Path) -> Path:
+    """Where the layout contract puts the pending-message spool under *home*.
+
+    ``pending_messages`` is the home-root entry NAME the row relocates into the
+    ``pending-messages`` category; the directory it lands in is the contract's answer, so it is
+    asked for here the way ``shutdown_flush._canonical_flush_dir`` asks for it. Spelling the
+    destination in this file would leave a second copy of that answer for a contract change to
+    contradict.
+    """
+    resolved = layout.classify(layout.PROFILE, "pending_messages")
+    assert resolved is not None, (
+        "the pending_messages row is no longer declared; the expectation below would be vacuous"
+    )
+    return home / resolved[1]
+
+
 def _make_flush_dir(tmp_path: Path) -> Path:
     """Create a temp flush dir and monkeypatch _get_flush_dir to use it."""
-    flush_dir = tmp_path / "pending_messages"
+    flush_dir = _contract_spool_dir(tmp_path)
     flush_dir.mkdir(parents=True, exist_ok=True)
     return flush_dir
 
@@ -237,7 +254,9 @@ def test_get_flush_dir_uses_get_hermes_home(tmp_path, monkeypatch):
     )
     result = mod._get_flush_dir()
     assert captured.get("called") is True
-    assert result == tmp_path / "pending_messages"
+    # Created under the ACTIVE home, at the contract's destination for the spool.
+    assert result == _contract_spool_dir(tmp_path)
+    assert result.is_dir()
 
 
 

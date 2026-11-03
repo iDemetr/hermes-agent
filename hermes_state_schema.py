@@ -714,8 +714,8 @@ class SessionSchemaMixin:
         schema_hash = hashlib.sha256(schema_sql.encode("utf-8")).hexdigest()
         with contextlib.suppress(Exception):  # missing/corrupt cache → recompute below
             # Late import: resolves a test-patched hermes_constants.get_hermes_home.
-            from hermes_constants import get_hermes_home as _home
-            cache_path = _home() / "cache" / "schema_columns.json"
+            from hermes_constants import get_hermes_cache_path
+            cache_path = get_hermes_cache_path("schema_columns.json")
             blob = json.loads(cache_path.read_text(encoding="utf-8"))
             tables = blob.get("tables") if isinstance(blob, dict) and blob.get("schema_hash") == schema_hash else None
             if isinstance(tables, dict) and all(

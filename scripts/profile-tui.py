@@ -50,7 +50,6 @@ DEFAULT_TUI_DIR = Path(
     or str(Path(__file__).resolve().parent.parent / "ui-tui")
 )
 DEFAULT_LOG = Path(os.environ.get("HERMES_PERF_LOG", str(get_hermes_home() / "perf.log")))
-DEFAULT_STATE_DB = get_hermes_home() / "state.db"
 
 # Keystroke escape sequences.  Matches what xterm/VT220 send when the
 # terminal has bracketed-paste disabled and the key-repeat handler fires.
@@ -409,7 +408,11 @@ def run_once(args: argparse.Namespace) -> dict[str, Any]:
     if not entry.exists():
         sys.exit(f"{entry} missing — run `npm run build` in {tui_dir} first")
 
-    sid = args.session or pick_longest_session(DEFAULT_STATE_DB)
+    if not args.session:
+        from hermes_state import default_db_path_for  # ladder follows state.db across the relocation
+        sid = pick_longest_session(default_db_path_for(get_hermes_home()))
+    else:
+        sid = args.session
     print(f"• session: {sid}")
     print(f"• hold: {args.hold} x {args.rate}Hz for {args.seconds}s after {args.warmup}s warmup")
     print(f"• terminal: {args.cols}x{args.rows}")

@@ -171,8 +171,10 @@ def _check_mcp_security(should_fix: bool, f: Finding) -> None:
 def _check_env_file(should_fix: bool, f: Finding) -> None:
     """Managed scope plus ~/.hermes/.env presence and provider credentials."""
     from hermes_cli.doctor import HERMES_HOME, PROJECT_ROOT, _DHH
+    from hermes_constants import default_env_path_for
+
     managed_scope_check()
-    env_path = HERMES_HOME / '.env'
+    env_path = default_env_path_for(HERMES_HOME)
     if env_path.exists():
         check_ok(f"{_DHH}/.env file exists")
         # UTF-8 first; latin-1 fallback for Windows Notepad/cp1252 files (matches env_loader._load_dotenv_with_fallback).

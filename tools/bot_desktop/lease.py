@@ -75,8 +75,9 @@ _listeners: list[Callable[[str, Lease], None]] = []
 def _path(profile_key: Optional[str]) -> Path:
     """``profile_key`` is the HERMES_HOME path of the profile whose lease is meant (the RFB bridge
     serves several profiles from one process); ``None`` means the current profile."""
-    home = Path(profile_key) if profile_key else get_hermes_home()
-    return home / "bot-desktop" / "lease.json"
+    from tools.bot_desktop.runtime import state_dir
+
+    return state_dir(Path(profile_key) if profile_key else None) / "lease.json"
 
 
 def _read(path: Path) -> Lease:
@@ -249,7 +250,9 @@ def assert_agent_may_act(profile_key: Optional[str] = None) -> Lease:
 def _reset_for_tests() -> None:
     with _lock:
         _listeners.clear()
-    p = get_hermes_home() / "bot-desktop" / "lease.json"
+    from tools.bot_desktop.runtime import state_dir
+
+    p = state_dir() / "lease.json"
     for f in (p, p.with_suffix(".lock"), p.with_suffix(".json.tmp")):
         try:
             f.unlink()

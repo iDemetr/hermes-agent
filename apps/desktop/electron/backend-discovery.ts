@@ -6,7 +6,7 @@
 // backend: refusing it is what produced a second process per profile.
 //
 // Nothing new has to be published for this. The backend already writes a
-// machine-root `spawn-ledger.json` entry AFTER its socket binds
+// data-root `state/spawn-ledger.json` entry AFTER its socket binds
 // (`hermes_cli/process_identity.py::register_self`, called from
 // `web_server.py` with `detail={host, port, profile}`), and an ungated
 // loopback backend serves its session token at `GET /`
@@ -29,8 +29,14 @@ export interface HostBackendRecord {
   registeredAt: number
 }
 
-/** Filename the CLI writes under the machine Hermes root. */
+export type SpawnOrAttachDecision =
+  { action: 'attach'; record: HostBackendRecord } | { action: 'spawn'; reason: 'isolated' | 'no-running-backend' }
+
+/** Filename the CLI writes under the data root's `state/` directory. */
 export const SPAWN_LEDGER_FILENAME = 'spawn-ledger.json'
+
+/** Directory under the data root that holds the ledger: `state/spawn-ledger.json`. */
+export const SPAWN_LEDGER_DIR = 'state'
 
 /** Ledger purposes that denote a JSON-RPC/WebSocket backend we can attach to. */
 const ATTACHABLE_PURPOSES = new Set(['dashboard', 'serve'])
@@ -43,7 +49,7 @@ function asInteger(value: unknown): number | null {
 }
 
 /**
- * Attachable backend records from the raw `spawn-ledger.json` text.
+ * Attachable backend records from the raw `state/spawn-ledger.json` text.
  *
  * A record without a bound port predates the structured detail (or belongs to
  * a purpose that never binds) and is skipped: a port is the whole point.
@@ -105,4 +111,76 @@ export function parseSpawnLedger(contents: unknown): HostBackendRecord[] {
   }
 
   return records
+}
+
+/**
+ * The base URL a ledger record is reachable at.
+ *
+ * A wildcard bind (`0.0.0.0`, `::`, empty) is dialed back on loopback; any
+ * other recorded host is kept as written.
+ */
+export function recordBaseUrl(record: HostBackendRecord): string {
+  const host = record.host && record.host !== '0.0.0.0' && record.host !== '::' ? record.host : '127.0.0.1'
+
+  return `http://${host}:${record.port}`
+}
+
+/**
+ * Attach to the host's running backend, or spawn one.
+ *
+ * A backend that is already running on the HOST is THE backend - even one
+ * registered by another profile - and attaching to it is what keeps one host on
+ * one process. An isolated client (a Desktop on another machine, `serve
+ * --isolated`) owns its own backend and is never attached to, and a host with no
+ * backend at all is the only case that may start one.
+ */
+export function spawnOrAttach({
+  isolated,
+  records
+}: {
+  isolated: boolean
+  records: HostBackendRecord[]
+}): SpawnOrAttachDecision {
+  if (isolated) {
+    return { action: 'spawn', reason: 'isolated' }
+  }
+
+  if (!records.length) {
+    return { action: 'spawn', reason: 'no-running-backend' }
+  }
+
+  // Newest first: a stale record must not cost us a live one.
+  const record = [...records].sort(
+    (left, right) => right.registeredAt - left.registeredAt || (right.createTime ?? 0) - (left.createTime ?? 0)
+  )[0]
+
+  return { action: 'attach', record }
+}
+
+/** The gate record this launch read: null when nobody holds the gate. */
+export interface HostSpawnGateRecord {
+  ownerAlive: boolean
+  startedAt: number
+}
+
+/** Whether this launch waits for the gate holder or takes the gate. */
+export type HostSpawnGateVerdict = 'wait' | 'take'
+
+/**
+ * Whether the host spawn gate is still held by a live starter.
+ *
+ * A live holder inside the stale window is still starting a backend, so this
+ * launch waits for it: two apps starting at once must produce ONE backend. A
+ * dead owner, or one that has held the gate past the stale window, is taken
+ * over - a crashed spawner must not wedge every later launch.
+ */
+export function classifyHostSpawnGate(
+  record: HostSpawnGateRecord | null,
+  { now, staleAfterMs }: { now: number; staleAfterMs: number }
+): HostSpawnGateVerdict {
+  if (!record || !record.ownerAlive) {
+    return 'take'
+  }
+
+  return now - record.startedAt <= staleAfterMs ? 'wait' : 'take'
 }

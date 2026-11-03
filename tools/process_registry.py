@@ -30,7 +30,7 @@ from hermes_cli._subprocess_compat import windows_hide_flags
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Literal, NamedTuple, Optional
 
-from hermes_cli.config import get_hermes_home
+from hermes_constants import get_hermes_home_path
 
 from tools.process_registry_notifications import (
     format_process_notification, heartbeat_output_tail, is_child_process_notification, should_surface_notification)
@@ -44,7 +44,7 @@ from tools.process_registry_wsl import _is_wsl_launcher_command
 logger = logging.getLogger(__name__)
 
 # Crash-recovery checkpoint (gateway only)
-CHECKPOINT_PATH = get_hermes_home() / "processes.json"
+CHECKPOINT_PATH = get_hermes_home_path("processes.json", category="state")
 _CHECKPOINT_PATH_AT_IMPORT = CHECKPOINT_PATH
 
 
@@ -53,7 +53,11 @@ def _checkpoint_path() -> Path:
     changed it, else live profile-scoped HERMES_HOME — the multiplexed gateway serves every
     profile from one process, so the import-time constant would pin every profile's process
     checkpoint to the launch home."""
-    return CHECKPOINT_PATH if CHECKPOINT_PATH != _CHECKPOINT_PATH_AT_IMPORT else get_hermes_home() / "processes.json"
+    return (
+        CHECKPOINT_PATH
+        if CHECKPOINT_PATH != _CHECKPOINT_PATH_AT_IMPORT
+        else get_hermes_home_path("processes.json", category="state")
+    )
 
 MAX_OUTPUT_CHARS = 200_000      # rolling output buffer
 # Tail of the output a completion notification carries. Right for a build log; a spawner whose

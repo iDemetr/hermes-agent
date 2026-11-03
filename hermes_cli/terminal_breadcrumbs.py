@@ -25,8 +25,8 @@ _SANITIZE_RE = re.compile(r"[^A-Za-z0-9._-]")
 
 
 def _breadcrumbs_dir() -> Path:
-    from hermes_constants import get_hermes_home
-    return get_hermes_home() / "terminal-sessions"
+    from hermes_constants import get_hermes_home_path
+    return get_hermes_home_path("terminal-sessions", category="runtime")
 
 
 def _sanitize(raw: str) -> str:

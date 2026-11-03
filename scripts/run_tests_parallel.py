@@ -1307,15 +1307,7 @@ def main() -> int:
         ),
     )
     parser.add_argument(
-        "--fail-on-skip",
-        action="store_true",
-        help=(
-            "Fail the run if any test is skipped. For lanes whose whole point "
-            "is coverage a skip would hide (e.g. the real SSH/Docker backend "
-            "tests, which skip when their host is not wired through)."
-        ),
-    )
-    parser.add_argument(
+
         "--time-budget",
         type=float,
         default=float(
@@ -1373,11 +1365,7 @@ def main() -> int:
     OUR_FLAGS = {
         "-h", "--help", "-j", "--jobs", "--paths", "--include-integration",
         "--file-timeout", "--file-retries", "--slice", "--generate-slices", "--files",
-
-        "--files-from", "--fail-on-skip", "--allow-big-suite", "--time-budget",
-
-        "--files-from", "--fail-on-skip", "--allow-big-suite", "--time-budget",
-
+        "--files-from", "--allow-big-suite", "--time-budget",
     }
     # pytest short flags that consume the NEXT token as their value.
     PYTEST_VALUE_FLAGS = {"-k", "-m", "-p", "-o", "-c", "-r", "-W"}

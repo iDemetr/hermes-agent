@@ -54,7 +54,11 @@ c.close()
       }
     })
     assert.equal(child.exitCode, null)
-    const backups: string[] = fs.readdirSync(home).filter((name: string): boolean => name.endsWith('.bak'))
+    // The receipt follows the contract's backups category (hermes_home_layout declares
+    // `state.db.*.bak` under `backups/`), which is where the python snapshot writes it.
+    const backups: string[] = fs
+      .readdirSync(path.join(home, 'backups'))
+      .filter((name: string): boolean => name.endsWith('.bak'))
     assert.equal(backups.length, 1, logs.join('\n'))
 
     const verify = spawnSync(
@@ -68,7 +72,7 @@ import sqlite3, sys
 with sqlite3.connect(sys.argv[1]) as c:
     assert c.execute('SELECT body FROM messages').fetchall() == [('pending in WAL',)]
 `,
-        path.join(home, backups[0]!)
+        path.join(home, 'backups', backups[0]!)
       ],
       { encoding: 'utf8' }
     )
