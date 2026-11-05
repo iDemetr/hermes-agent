@@ -1573,7 +1573,9 @@ def _finish_profile_layout(profile_dir: Path, *, no_skills: bool, clone_all: boo
     # profile-scoped env writes (dashboard Channels/Keys pages, `hermes -p <name> auth add`)
     # had no file until first write and the profile silently inherited shell API keys —
     # read by users as "the new profile reads the root .env". Skipped when a clone copied one.
-    _seed_file_if_missing(profile_dir / ".env", _PLACEHOLDER_ENV, 0o600)
+    _seed_file_if_missing(
+        get_hermes_home_path(".env", category="state", home=profile_dir),
+        _PLACEHOLDER_ENV, 0o600)
 
     # Default SOUL.md to customize immediately (skipped when a clone already provided one).
     with contextlib.suppress(Exception):  # best-effort — don't fail profile creation over this
@@ -1671,9 +1673,9 @@ def backfill_profile_envs(quiet: bool = False) -> list[str]:
     environment). Users can then diverge per profile from there.
     """
     backfilled: list[str] = []
-    default_env = _get_default_hermes_home() / ".env"
+    default_env = get_hermes_home_path(".env", category="state", home=_get_default_hermes_home())
     for entry in _iter_named_profile_dirs():
-        env_path = entry / ".env"
+        env_path = get_hermes_home_path(".env", category="state", home=entry)
         if env_path.exists():
             continue
         try:
