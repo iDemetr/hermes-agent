@@ -3,6 +3,7 @@ import asyncio
 import logging
 import os
 from pathlib import Path
+from hermes_constants import profile_home_for_store
 import weakref
 
 from hermes_state_runtime import RuntimeStoreError
@@ -57,7 +58,7 @@ async def dispatch_group_control(connection, method, params):
         raise RuntimeStoreError('invalid_params')
     home = Path(authority.profile_id)
     db_path = await asyncio.to_thread(Path(authority.db.db_path).resolve)
-    if db_path.parent != await asyncio.to_thread(home.resolve):
+    if profile_home_for_store(db_path) != await asyncio.to_thread(home.resolve):
         raise RuntimeStoreError('profile_mismatch')
     from hermes_cli.profiles import profile_matches_home
     profile = params.get('profile')

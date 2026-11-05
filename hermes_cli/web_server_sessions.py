@@ -118,7 +118,7 @@ def _session_mutation_context(request, profile):
     from gateway.session_authorities import authority_for_home
     runner = getattr(request.app.state, 'gateway_runner', None)
     owner = authority_for_home(runner, home) if runner is not None else None
-    if owner is None and home.resolve() == Path(authority.db.db_path).parent.resolve():
+    if owner is None and home.resolve() == profile_home_for_store(Path(authority.db.db_path)).resolve():
         owner = authority
     if owner is None:
         raise HTTPException(status_code=403, detail='profile_mismatch')
