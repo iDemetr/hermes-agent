@@ -34,11 +34,12 @@ def recorded_served_profiles(default_root: Optional[Path] = None) -> Optional[li
     """``served_profiles`` the live default gateway recorded, or None when the key is absent (a record
     from before the multiplexer recorded it, or a stopped/absent gateway). Callers fall back to config
     derivation only on None: an empty list is an authoritative "serves nobody else"."""
-    from hermes_constants import get_default_hermes_root
+    from hermes_constants import get_default_hermes_root, get_hermes_home_path
     from gateway.status import read_runtime_status
     if live_default_gateway_pid() is None:
         return None
-    runtime = read_runtime_status((default_root or get_default_hermes_root()) / "gateway_state.json")
+    home = default_root or get_default_hermes_root()
+    runtime = read_runtime_status(get_hermes_home_path("gateway_state.json", category="state", home=home))
     served = (runtime or {}).get("served_profiles")
     return [str(p) for p in served] if isinstance(served, list) else None
 
@@ -56,7 +57,7 @@ def served_profile_unserved_platforms(profile: str) -> dict[str, str]:
     from gateway.status import read_runtime_status
     if not profile or live_default_gateway_pid() is None:
         return {}
-    runtime = read_runtime_status(get_default_hermes_root() / "gateway_state.json") or {}
+    runtime = read_runtime_status(get_hermes_home_path("gateway_state.json", category="state", home=get_default_hermes_root())) or {}
     platforms = runtime.get("platforms")
     if not isinstance(platforms, dict):
         return {}
@@ -77,7 +78,7 @@ def served_profile_ingress_urls(profile: Optional[str] = None) -> dict[str, dict
     from gateway.status import read_runtime_status, shared_listener_mirror_platforms
     if live_default_gateway_pid() is None:
         return {}
-    runtime = read_runtime_status(get_default_hermes_root() / "gateway_state.json") or {}
+    runtime = read_runtime_status(get_hermes_home_path("gateway_state.json", category="state", home=get_default_hermes_root())) or {}
     platforms = runtime.get("platforms")
     if not isinstance(platforms, dict):
         return {}

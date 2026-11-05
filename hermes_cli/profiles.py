@@ -369,8 +369,8 @@ def _get_default_hermes_home() -> Path:
     Machine-level files that must stay at the root (``active_profile``,
     ``profile-exports/``) anchor to ``get_default_hermes_root()`` directly.
     """
-    from hermes_constants import get_default_profile_home
-    return get_default_profile_home()
+    from hermes_constants import get_default_hermes_root
+    return get_default_hermes_root() / "profiles" / "default"
 
 
 def _get_active_profile_path() -> Path:

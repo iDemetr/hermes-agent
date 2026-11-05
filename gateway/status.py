@@ -1493,12 +1493,13 @@ def live_gateway_pid_for_home(home: Path) -> Optional[int]:
     and put phantom gateways into the update inventory (#109680) -- while a launch-service gateway whose
     ``gateway.pid`` was unlinked is still live (#110166). Never unlinks ``home``'s identity files."""
     home = Path(home)
+    from hermes_constants import get_hermes_home_path
     # Cached: dashboard surfaces poll this for every served profile; the cache invalidates on any
     # pid/lock file change, so a stopped or replaced gateway is seen at once.
-    pid = get_running_pid_cached(home / "gateway.pid", cleanup_stale=False)
+    pid = get_running_pid_cached(get_hermes_home_path("gateway.pid", category="runtime", home=home), cleanup_stale=False)
     if pid is not None:
         return pid
-    return get_runtime_status_running_pid(read_runtime_status(home / "gateway_state.json"), expected_home=home)
+    return get_runtime_status_running_pid(read_runtime_status(get_hermes_home_path("gateway_state.json", category="state", home=home)), expected_home=home)
 
 
 def remove_pid_file() -> None:
