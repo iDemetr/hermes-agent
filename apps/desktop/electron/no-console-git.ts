@@ -13,6 +13,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
+import { describeGitSpawnFailure, GIT_UNUSABLE } from './git-spawn-failure'
+
 export const CREATE_NO_WINDOW = 0x08000000
 
 export const NO_CONSOLE_GIT_SCRIPT = `import json, os, subprocess, sys
@@ -381,6 +383,11 @@ export function execGit(
 
     child.once('error', error => {
       timedChildren.delete(child)
+      const local = describeGitSpawnFailure(error, gitBin)
+      if (local) {
+        finish(Object.assign(new Error(local), { kind: GIT_UNUSABLE, cause: error }))
+        return
+      }
       finish(error)
     })
     child.once('close', code => {
