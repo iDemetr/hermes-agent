@@ -180,7 +180,8 @@ def _standalone_multiplexer_reason(root: Path) -> str | None:
     with the same liveness rules as ``hermes gateway status``'s standalone box.
     """
     from hermes_cli.gateway_multiplex_mode import recorded_standalone_reason
-    reason = recorded_standalone_reason(root / "gateway_state.json")
+    from hermes_constants import get_hermes_home_path
+    reason = recorded_standalone_reason(get_hermes_home_path("gateway_state.json", category="state", home=root))
     return reason[:500] if reason else None
 
 
