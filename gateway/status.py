@@ -1990,11 +1990,15 @@ def planned_stop_marker_targets_self() -> bool:
 
 
 def get_running_pid(
-    pid_path: Optional[Path] = None, *, cleanup_stale: bool = True
+    pid_path: Optional[Path] = None, *, cleanup_stale: bool = True,
+    expected_home: Optional[Path] = None,
 ) -> Optional[int]:
     """PID of a running gateway (lock + PID file verified against the live process), or None.
     An explicit ``pid_path`` is a scoped query into that home's identity files: records are
-    validated against the probed home (not the serve process's) (#106406). While the runtime lock
+    validated against the probed home (not the serve process's) (#106406). ``expected_home``
+    names that home when the file's parent is not it — the contract places ``gateway.pid``
+    under the home's ``runtime/`` category, and a record compared against ``<home>/runtime``
+    reads the profile's own gateway as another profile's. While the runtime lock
     is HELD, a live SAME-home record the identity matcher rejects is never cleanup-unlinked, scoped
     or not: the holder is a gateway whatever its command line reads as, and unlinking a held
     ``gateway.lock`` leaves it locking a deleted inode so the next starter double-runs (#125610,
@@ -2007,7 +2011,10 @@ def get_running_pid(
         records = (
             _read_pid_record(resolved_pid_path), _read_gateway_lock_record(resolved_lock_path),
         )
-        expected_home = pid_path.parent if pid_path is not None else None
+        probed_home = (
+            Path(expected_home) if expected_home is not None
+            else (pid_path.parent if pid_path is not None else None)
+        )
         saw_live_pid = False
         foreign_live_pid = False
         for record in records:
@@ -2015,18 +2022,18 @@ def get_running_pid(
             if pid is None:
                 continue
             home_ok = (
-                _pid_record_belongs_to_current_profile(record) if expected_home is None
-                else not recorded_gateway_home_conflicts(record, expected_home=expected_home)
+                _pid_record_belongs_to_current_profile(record) if probed_home is None
+                else not recorded_gateway_home_conflicts(record, expected_home=probed_home)
             )
             if home_ok and _record_matches_live_gateway_pid(
-                record, pid, expected_home=expected_home
+                record, pid, expected_home=probed_home
             ):
                 return pid
             # A same-home record the matcher could not adopt may still be a real gateway (an
             # identity matcher that lags a new launcher shape, a record written by an older
             # version): that rejection is not stale-file authority while the PID is alive and the
             # lock held. A scoped poll never unlinks the other home's files either (#106406).
-            if home_ok or expected_home is not None:
+            if home_ok or probed_home is not None:
                 saw_live_pid = True
             else:
                 foreign_live_pid = True

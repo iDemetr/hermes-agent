@@ -26,7 +26,9 @@ def wait_profile_unowned(profile_dir: Path, *, timeout: float | None = None) -> 
             pass
         except OSError:
             # A read-only copy (0555 home, 0444 lock) cannot host a reservation: probe it instead.
-            if _lock_unheld_read_only(profile_dir / 'gateway.lock'):
+            from hermes_constants import get_gateway_lock_path
+
+            if _lock_unheld_read_only(get_gateway_lock_path(profile_dir)):
                 return True
         if time.monotonic() >= deadline:
             return False

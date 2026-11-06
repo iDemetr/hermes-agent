@@ -1503,6 +1503,12 @@ def create_profile(
             # "Safe" is exactly why it goes through the link-aware removal — the branch below
             # fails closed precisely because a marker-less dir may hold user files, and a
             # ``pets``/``lsp`` link is user data pointing at a tree this profile does not own.
+            # A live owner's reservation still sits in that shell (runtime/gateway.lock): replacing
+            # it under the owner would hand the gateway a home it no longer owns.
+            from hermes_cli.profiles_remove import wait_profile_unowned
+            if not wait_profile_unowned(profile_dir):
+                raise RuntimeError(
+                    "a running gateway still owns this profile; retry the create once it settles")
             remove_tree_unless_link(profile_dir)
         else:
             # A live marker-less dir is invisible to ``profile list`` but may still hold user
@@ -2003,6 +2009,7 @@ def delete_profile(name: str, yes: bool = False) -> Path:
 
     # 4. Remove profile directory
     remove_error: Exception | None = None
+    from hermes_cli.profiles_remove import wait_profile_unowned
     try:
         # A multiplexer still tearing the profile down holds its gateway.lock: never remove a home
         # a live runtime owns (its writers would recreate the tree under the tombstone).
@@ -2548,6 +2555,7 @@ def rename_profile(old_name: str, new_name: str) -> Path:
 
     # 2. Rename directory. If the move fails (cross-device EXDEV, permissions, a racing writer),
     # undo the unroute so the profile is never stranded tombstoned-but-present.
+    from hermes_cli.profiles_remove import wait_profile_unowned
     try:
         if live_mux and not wait_profile_unowned(old_dir):  # same owner wait as delete_profile
             raise RuntimeError("a running gateway still owns this profile; retry the rename once it settles")

@@ -22,6 +22,16 @@ def _lock_path(home: Path) -> Path:
     return get_gateway_lock_path(home)
 
 
+def _pid_path(home: Path) -> Path:
+    """The contract's runtime PID file for *home* (the lock's sibling).
+
+    Asked by name like the lock: a reader that joins ``gateway.pid`` onto the home keeps
+    looking at a root spelling the migration has already emptied.
+    """
+    from hermes_constants import get_hermes_home_path
+    return get_hermes_home_path("gateway.pid", category="runtime", home=home)
+
+
 class OwnershipConflict(RuntimeError):
     pass
 
@@ -167,6 +177,10 @@ class ProfileOwnership:
                         continue
                     make_user_dir(home, mode=0o700, parents=True, exist_ok=True)
                     path = _lock_path(home)
+                    # The contract may place the lock in the home's ``runtime/`` category, which
+                    # does not exist until the first spawn writes there; without this the first
+                    # reservation dies with FileNotFoundError instead of creating its lock.
+                    make_user_dir(path.parent, mode=0o700, parents=True, exist_ok=True)
                     fd = _open_lock(path)
                     handle = os.fdopen(fd, 'r+', encoding='utf-8')  # windows-footgun: ok — write-only
                     try:
@@ -253,7 +267,7 @@ def live_runtime_owner(home: Path) -> int | None:
     live = _live_pid_from_record(record) if record else None
     if live is not None and record.get('purpose'):
         return None  # the flock holder is maintenance, so no gateway can hold it too
-    return get_running_pid(home / 'gateway.pid', cleanup_stale=False) or live
+    return get_running_pid(_pid_path(home), cleanup_stale=False, expected_home=home) or live
 
 
 @contextmanager
