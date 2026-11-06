@@ -14,6 +14,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
+from hermes_constants import default_env_path_for
+
 from hermes_cli.relay_plugin_cutover import (
     LEGACY_RELAY_EXPORT_ENV_VARS, RELAY_PLUGINS_CONFIG_ENV, configured_legacy_relay_env_vars)
 
@@ -154,7 +156,7 @@ def migrate_profile_relay_env(home: Path, *, validate: bool = True) -> RelayMigr
     leaves ``.env`` untouched and is reported in ``validation_error``."""
     from hermes_cli.config import _env_line_defines_key, _quote_env_value, _read_env_lines, _write_env_lines
     result = RelayMigrationResult(home=home)
-    env_path = home / ".env"
+    env_path = default_env_path_for(home)
     if not env_path.is_file():
         result.skipped_reason = "no .env"
         return result

@@ -28,7 +28,8 @@ import hermes_home_layout
 from hermes_home_layout_remove import remove_tree_unless_link
 from hermes_cli.home_data_layout import contract_relpaths
 from hermes_constants import (
-    LOCAL_RUNTIME_ROOT_DIRS, PROFILE_ID_RE, clear_named_profile_deleted, get_hermes_home_path,
+    LOCAL_RUNTIME_ROOT_DIRS, PROFILE_ID_RE, clear_named_profile_deleted, default_env_path_for,
+    get_hermes_home_path,
     mark_named_profile_deleted, named_profile_has_identity, named_profile_is_deleted,
     named_profile_is_live,
 )
@@ -1109,7 +1110,7 @@ def _profile_info(name: str, path: Path, *, is_default: bool, alias_name: Option
     skill_count = _cached_skill_count(path) if lazy_skill_count else _count_skills(path)
     return ProfileInfo(
         name=name, path=path, is_default=is_default, gateway_running=gateway_running, model=model,
-        provider=provider, has_env=(path / ".env").exists(), skill_count=skill_count,
+        provider=provider, has_env=default_env_path_for(path).exists(), skill_count=skill_count,
         alias_path=alias_path, alias_name=alias_name, distribution_name=dist_name,
         distribution_version=dist_version, distribution_source=dist_source,
         **meta,

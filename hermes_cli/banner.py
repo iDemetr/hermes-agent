@@ -10,7 +10,7 @@ from pathlib import Path
 from hermes_cli import source_check
 # Historical updater import (tests/compat/old_updater_surface.json). In-tree callers use the owner.
 from hermes_cli.source_check import _github_compare_behind
-from hermes_constants import get_hermes_home
+from hermes_constants import get_env_path, get_hermes_home
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 # rich and prompt_toolkit are imported lazily: this module sits on the TUI gateway's critical
@@ -411,7 +411,7 @@ def banner_snapshot_fingerprint() -> Optional[str]:
     import hashlib
     def _inputs():
         from hermes_cli.config import get_config_path
-        return (get_config_path(), get_hermes_home() / ".env")
+        return (get_config_path(), get_env_path())
     paths = _quiet(_inputs)
     if paths is None:
         return None

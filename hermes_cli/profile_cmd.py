@@ -374,6 +374,7 @@ def _profile_describe(args):
 
 def _profile_show(args):
     name = args.profile_name
+    from hermes_constants import default_env_path_for
     from hermes_cli.profiles import (
         get_profile_dir, profile_exists, _read_config_model, _check_gateway_running,
         _served_by_running_multiplexer, _count_skills, _read_distribution_meta, _wrapper_path,
@@ -393,7 +394,7 @@ def _profile_show(args):
         print(f"Model:   {model}" + (f" ({provider})" if provider else ""))
     print(f"Gateway: {'running' if gw else 'stopped'}")
     print(f"Skills:  {_count_skills(profile_dir)}")
-    print(f".env:    {'exists' if (profile_dir / '.env').exists() else 'not configured'}")
+    print(f".env:    {'exists' if default_env_path_for(profile_dir).exists() else 'not configured'}")
     print(f"SOUL.md: {'exists' if (profile_dir / 'SOUL.md').exists() else 'not configured'}")
     if dist_name:
         print(f"Distribution: {dist_name}@{dist_version or '?'}")

@@ -152,7 +152,8 @@ def _list_targets(platform_filter: Optional[str], *, json_mode: bool) -> int:
 
 
 def _load_hermes_env() -> None:
-    """Populate the credential environment from ``<HERMES_HOME>/.env`` AND bridge top-level ``config.yaml``
+    """Populate the credential environment from the home's ``.env`` (``state/.env`` on a migrated
+    home, the root spelling on a home no migration pass has reached) AND bridge top-level ``config.yaml``
     keys into it so the gateway config loader sees platform credentials and home channels.
 
     The target is ``os.environ`` for the standalone CLI. Inside a multi-profile host (dashboard console
@@ -166,6 +167,7 @@ def _load_hermes_env() -> None:
     import os
     try:
         from hermes_cli.config import get_hermes_home
+        from hermes_constants import get_env_path
         home = get_hermes_home()
     except Exception:
         return
@@ -175,7 +177,7 @@ def _load_hermes_env() -> None:
         target: dict = scope
     else:
         target = os.environ
-        env_path = home / ".env"
+        env_path = get_env_path()
         if env_path.exists():
             try:
                 from hermes_cli.env_loader import _load_dotenv_with_fallback
@@ -271,7 +273,7 @@ _SEND_ARGUMENTS = (
 
 def register_send_subparser(subparsers) -> argparse.ArgumentParser:
     """Create the ``send`` subparser and return it."""
-    from hermes_constants import get_hermes_home
+    from hermes_constants import get_hermes_home, get_env_path
     hermes_home = get_hermes_home()
     parser = subparsers.add_parser(
         "send",
@@ -279,7 +281,7 @@ def register_send_subparser(subparsers) -> argparse.ArgumentParser:
         description=(
             "Pipe text from any shell script to any messaging platform Hermes "
             "is already configured for. Reuses the gateway's platform "
-            f"credentials ({hermes_home / '.env'} + "
+            f"credentials ({get_env_path()} + "
             f"{hermes_home / 'config.yaml'}) — no LLM, "
             "no agent loop, no running gateway required for bot-token "
             "platforms like Telegram/Discord/Slack/Signal."
