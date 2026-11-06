@@ -160,7 +160,9 @@ def _root_store(home: Path) -> Any:
 
     with _root_stores_lock:
         if home not in _root_stores:
-            root = home / "telemetry" / "shared_metrics"
+            from hermes_constants import get_hermes_home_path
+
+            root = get_hermes_home_path("telemetry", category="state", home=home) / "shared_metrics"
             _root_stores[home] = SharedMetricsStore(root / "metrics.sqlite3", root / "outbox")
         return _root_stores[home]
 

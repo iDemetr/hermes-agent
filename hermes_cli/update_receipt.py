@@ -825,10 +825,10 @@ def _park_metric_receipt(data: dict[str, Any], enabled: Optional[bool]) -> None:
     """Keep the bounded fields for the next Hermes start (stdlib only): ``report_pending_updates``
     records them when collection is on, ``begin_process`` purges them when it is off. Collection
     known off: park nothing and purge what an earlier run parked."""
-    from hermes_constants import get_hermes_home
+    from hermes_constants import get_hermes_home_path
     from hermes_cli.runtime_state import _atomic_bytes
 
-    pending = get_hermes_home() / "telemetry" / "shared_metrics" / "pending_updates"  # = PENDING_DIRNAME
+    pending = get_hermes_home_path("telemetry", category="state") / "shared_metrics" / "pending_updates"  # = PENDING_DIRNAME
     if enabled is False:
         import shutil
 

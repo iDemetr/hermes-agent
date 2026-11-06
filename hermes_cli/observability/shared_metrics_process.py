@@ -89,7 +89,7 @@ def purge_pending_receipts(home: Path) -> None:
 def begin_process(kind: str) -> None:
     """Mark this process as a running ``kind`` and report dead predecessors. Once per process."""
     try:
-        from hermes_constants import get_hermes_home
+        from hermes_constants import get_hermes_home, get_hermes_home_path
 
         from .shared_metrics_desktop import ONBOARDING_LATCH_DIRNAME
         from .shared_metrics_setup import markers_dir as setup_markers_dir
@@ -101,7 +101,10 @@ def begin_process(kind: str) -> None:
         if not _collection_on():
             home = get_hermes_home()
             purge_pending_receipts(home)  # parked while on / left by the installer, never counted once off
-            latches = home / "telemetry" / "shared_metrics" / ONBOARDING_LATCH_DIRNAME  # an opt-out outside Desktop
+            latches = (  # an opt-out outside Desktop
+                get_hermes_home_path("telemetry", category="state", home=home)
+                / "shared_metrics" / ONBOARDING_LATCH_DIRNAME
+            )
             for directory in (markers_dir(home), setup_markers_dir(home), latches):  # likewise pending exits/setups
                 shutil.rmtree(directory, ignore_errors=True)
             return

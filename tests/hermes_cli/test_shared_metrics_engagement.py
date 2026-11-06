@@ -276,11 +276,18 @@ def _profile_store(home):
     return SharedMetricsStore(root / "metrics.sqlite3", root / "outbox")
 
 
-def _day_rows(home):
-    db = home / "telemetry" / "shared_metrics" / "metrics.sqlite3"
-    if not db.exists():
+def _day_rows(home, *, at_contract=False):
+    """Day rows of a profile's store; ``at_contract`` for the root profile, whose telemetry the
+    layout contract places under ``state/`` (the root rollup is written by ``_root_store``)."""
+    if at_contract:
+        from hermes_constants import get_hermes_home_path
+        root = get_hermes_home_path("telemetry", category="state", home=home) / "shared_metrics"
+        store = SharedMetricsStore(root / "metrics.sqlite3", root / "outbox")
+    else:
+        store = _profile_store(home)
+    if not store.database_path.exists():
         return []
-    return [(c["period_start"], c["dimensions"]) for c in _profile_store(home).counter_snapshot()
+    return [(c["period_start"], c["dimensions"]) for c in store.counter_snapshot()
             if c["metric_name"] == "hermes.engagement.day.count"]
 
 
@@ -303,7 +310,7 @@ def test_active_profiles_are_counted_once_per_host_day_on_the_root_profiles_row(
     assert _day_rows(a) == [("2026-09-27", zero)]
     assert _day_rows(b) == []  # B has not seen a later day yet; its row will carry 0 too
     if root_collects:
-        assert _day_rows(root) == [("2026-09-27", {
+        assert _day_rows(root, at_contract=True) == [("2026-09-27", {
             "active_minutes_bucket": "0", "active_profile_count_bucket": "2", "primary_model": "none",
             "primary_provider": "none", "surfaces_used_count": "0"})]
     else:
