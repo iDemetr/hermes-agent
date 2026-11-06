@@ -45,7 +45,61 @@ TESTS = ("tests/*", "*/tests/*", "tests-js/*", "*/conftest.py")
 # child with a scoped env, installers): the profile-scope rules don't apply to them.
 SINGLE_PROFILE = TESTS + ("scripts/*", "skills/*", "optional-skills/*", "evals/*", "setup.py")
 
-
+# Files that still join a relocatable home entry onto a home. HX014 is silent on them; every
+# entry must have at least one real site (asserted by tests/scripts/test_hx014_home_layout.py),
+# so the list can only shrink: remove the file when its last site is fixed.
+_HOME_LAYOUT_BURN_DOWN = (
+    "acp_adapter/entry.py",
+    "acp_adapter/gateway_server.py",
+    "acp_adapter/session.py",
+    "agent/auxiliary_client.py",
+    "agent/context_references.py",
+    "cron/bot_chat_legacy.py",
+    "gateway/platform_activation.py",
+    "gateway/run_bootstrap.py",
+    "gateway/runtime_ownership.py",
+    "gateway/session_tui_ops.py",
+    "gateway/shutdown_flush.py",
+    "gateway/status.py",
+    "hermes_cli/auth_oauth_grants.py",
+    "hermes_cli/backup.py",
+    "hermes_cli/banner.py",
+    "hermes_cli/env_loader.py",
+    "hermes_cli/gateway_runtime_multiplex.py",
+    "hermes_cli/gateway_session_store.py",
+    "hermes_cli/left_core_migration.py",
+    "hermes_cli/main.py",
+    "hermes_cli/main_agent_cmds.py",
+    "hermes_cli/main_tui_launch.py",
+    "hermes_cli/observability/shared_metrics_engagement.py",
+    "hermes_cli/observability/shared_metrics_process.py",
+    "hermes_cli/observability/shared_metrics_snapshot.py",
+    "hermes_cli/observability/shared_metrics_update.py",
+    "hermes_cli/profile_channels.py",
+    "hermes_cli/profile_cmd.py",
+    "hermes_cli/profiles_remove.py",
+    "hermes_cli/relay_plugin_migrate.py",
+    "hermes_cli/send_cmd.py",
+    "hermes_cli/sessions_cmd.py",
+    "hermes_cli/status.py",
+    "hermes_cli/terminal_breadcrumbs.py",
+    "hermes_cli/tui_worktree_resume.py",
+    "hermes_cli/uninstall.py",
+    "hermes_cli/update_receipt.py",
+    "hermes_cli/web_server_gateway.py",
+    "hermes_cli/web_server_profiles.py",
+    "hermes_cli/welcome_trial.py",
+    "hermes_constants_scratch.py",
+    "hermes_state.py",
+    "plugins/platforms/photon/auth.py",
+    "plugins/web/openai_native/provider.py",
+    "tools/kanban_tools.py",
+    "tools/managed_tool_gateway.py",
+    "tools/session_search_tool.py",
+    "tools/xai_http.py",
+    "tui_gateway/methods_onboarding.py",
+    "ui-tui/scripts/native_canonical_probe.py",
+)
 @dataclass(frozen=True)
 class Rule:
     id: str
@@ -107,6 +161,14 @@ RULES: tuple[Rule, ...] = (
          " takes `# health: allow HX001 -- <why>`", "ast",
          blocking=WARN_UNTIL_REPLAYED,
          exclude=SINGLE_PROFILE + ("hermes_constants.py",)),
+    # The contract relocates the name (its destination differs from the name), so joining it
+    # onto a home root reads the path the migration left behind.
+    Rule("HX014", "relocatable home entry joined onto a home",
+         "`get_hermes_home_path(\"<name>\", category=\"<cat>\", home=...)`"
+         " (`hermes_constants`): the contract relocates this name -- its destination differs"
+         " from the name -- while `home / \"<name>\"` stays the home-root path the rest of the"
+         " process no longer reads", "ast",
+         exclude=SINGLE_PROFILE + ("hermes_constants.py",) + _HOME_LAYOUT_BURN_DOWN),
     Rule("HX002", "new HERMES_* environment variable", "behavioural settings go in"
          " config.yaml, secrets through the secret scope; `.env` is for credentials only",
          "ast", exclude=SINGLE_PROFILE),
