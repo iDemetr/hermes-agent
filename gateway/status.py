@@ -49,8 +49,8 @@ _gateway_lock_handle = None
 _WINDOWS_LOCK_OFFSET = 1024 * 1024
 _GATEWAY_RUNNING_PID_CACHE_TTL_SECONDS = 1.0
 _gateway_running_pid_cache_lock = threading.Lock()
-# key: (pid_path, cleanup_stale, include_runtime_status) -> (cached_at, file signature, pid)
-_gateway_running_pid_cache: dict[tuple[str, bool, bool], tuple[float, tuple, Optional[int]]] = {}
+# key: (pid_path, cleanup_stale, include_runtime_status, expected_home) -> (cached_at, signature, pid)
+_gateway_running_pid_cache: dict[tuple[str, bool, bool, Optional[str]], tuple[float, tuple, Optional[int]]] = {}
 
 logger = logging.getLogger(__name__)
 
@@ -1496,7 +1496,10 @@ def live_gateway_pid_for_home(home: Path) -> Optional[int]:
     from hermes_constants import get_hermes_home_path
     # Cached: dashboard surfaces poll this for every served profile; the cache invalidates on any
     # pid/lock file change, so a stopped or replaced gateway is seen at once.
-    pid = get_running_pid_cached(get_hermes_home_path("gateway.pid", category="runtime", home=home), cleanup_stale=False)
+    pid = get_running_pid_cached(
+        get_hermes_home_path("gateway.pid", category="runtime", home=home),
+        cleanup_stale=False, expected_home=home,
+    )
     if pid is not None:
         return pid
     return get_runtime_status_running_pid(read_runtime_status(get_hermes_home_path("gateway_state.json", category="state", home=home)), expected_home=home)
@@ -2105,12 +2108,18 @@ def get_running_pid_identity_strict(pid_path: Path) -> Optional[tuple[int, float
 
 def get_running_pid_cached(
     pid_path: Optional[Path] = None, *, cleanup_stale: bool = True,
+    expected_home: Optional[Path] = None,
     ttl_seconds: float = _GATEWAY_RUNNING_PID_CACHE_TTL_SECONDS,
 ) -> Optional[int]:
     """Cached ``get_running_pid()`` for dashboard polling: short TTL, invalidated on PID/lock/
-    runtime-status file changes, so status endpoints do not re-flock ``gateway.lock`` constantly."""
+    runtime-status file changes, so status endpoints do not re-flock ``gateway.lock`` constantly.
+
+    ``expected_home`` is forwarded verbatim and is part of the cache key: two probed homes share
+    the same PID file path only by coincidence of spelling, and a cached verdict for one must
+    never answer the other's poll."""
+    resolved_expected_home = str(Path(expected_home)) if expected_home is not None else None
     if ttl_seconds <= 0:
-        return get_running_pid(pid_path, cleanup_stale=cleanup_stale)
+        return get_running_pid(pid_path, cleanup_stale=cleanup_stale, expected_home=expected_home)
     resolved_pid_path = pid_path or _get_pid_path()
     include_runtime_status = pid_path is None
     # The signature covers the PID file, its sibling lock and (unscoped) the runtime status file.
@@ -2118,13 +2127,13 @@ def get_running_pid_cached(
     if include_runtime_status:
         watched.append(_get_runtime_status_path())
     signature = tuple(_file_cache_signature(p) for p in watched)
-    key = (str(resolved_pid_path), bool(cleanup_stale), include_runtime_status)
+    key = (str(resolved_pid_path), bool(cleanup_stale), include_runtime_status, resolved_expected_home)
     now = time.monotonic()
     with _gateway_running_pid_cache_lock:
         cached = _gateway_running_pid_cache.get(key)
         if cached is not None and now - cached[0] <= ttl_seconds and cached[1] == signature:
             return cached[2]
-    pid = get_running_pid(pid_path, cleanup_stale=cleanup_stale)
+    pid = get_running_pid(pid_path, cleanup_stale=cleanup_stale, expected_home=expected_home)
     refreshed_signature = tuple(_file_cache_signature(p) for p in watched)
     with _gateway_running_pid_cache_lock:
         _gateway_running_pid_cache[key] = (time.monotonic(), refreshed_signature, pid)
