@@ -1699,9 +1699,11 @@ def _cron_profile_gate(name: str, home: Path) -> bool:
     from gateway.status import get_running_pid, resolve_gateway_liveness
 
     try:
+        profile_dir = Path(home)
         liveness = resolve_gateway_liveness(
-            profile_dir=Path(home), use_cache=False,
-            pid_probe=lambda path: get_running_pid(path, cleanup_stale=False, expected_home=Path(home)))
+            profile_dir=profile_dir, use_cache=False,
+            pid_probe=lambda path: get_running_pid(
+                path, cleanup_stale=False, expected_home=profile_dir))
     except Exception as exc:
         logger.debug("Cron profile gate probe failed for %s (ticking it): %s", name, exc)
         return True

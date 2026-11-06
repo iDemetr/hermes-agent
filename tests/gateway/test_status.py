@@ -354,7 +354,11 @@ class TestScopedPidQueryContractPath:
             status, "get_runtime_status_running_pid",
             lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("fallback rung reached")),
         )
-        assert status.live_gateway_pid_for_home(profile_dir) == 4242
+        status._clear_running_pid_cache()
+        try:
+            assert status.live_gateway_pid_for_home(profile_dir) == 4242
+        finally:
+            status._clear_running_pid_cache()
 
 
 class TestGatewayRuntimeStatus:

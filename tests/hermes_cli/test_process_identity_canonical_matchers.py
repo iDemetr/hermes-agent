@@ -61,8 +61,10 @@ def test_profile_liveness_is_the_shared_ladder(tmp_path, monkeypatch):
 
     monkeypatch.setattr(gw_status, "resolve_gateway_liveness", fake_resolve)
     calls: list = []
-    monkeypatch.setattr(gw_status, "get_running_pid",
-                        lambda path, cleanup_stale=True, **_kw: calls.append((path, cleanup_stale, _kw.get("expected_home"))))
+    monkeypatch.setattr(
+        gw_status, "get_running_pid",
+        lambda path, cleanup_stale=True, *, expected_home=None:
+            calls.append((path, cleanup_stale, expected_home)))
     assert _check_gateway_running(tmp_path) is True
     assert seen["profile_dir"] == tmp_path
     seen["pid_probe"](tmp_path / "gateway.pid")

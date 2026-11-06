@@ -2117,9 +2117,9 @@ def get_running_pid_cached(
     ``expected_home`` is forwarded verbatim and is part of the cache key: two probed homes share
     the same PID file path only by coincidence of spelling, and a cached verdict for one must
     never answer the other's poll."""
-    resolved_expected_home = str(Path(expected_home)) if expected_home is not None else None
     if ttl_seconds <= 0:
         return get_running_pid(pid_path, cleanup_stale=cleanup_stale, expected_home=expected_home)
+    resolved_expected_home = str(Path(expected_home)) if expected_home is not None else None
     resolved_pid_path = pid_path or _get_pid_path()
     include_runtime_status = pid_path is None
     # The signature covers the PID file, its sibling lock and (unscoped) the runtime status file.
