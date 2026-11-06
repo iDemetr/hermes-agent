@@ -22,6 +22,8 @@ logger = logging.getLogger(__name__)
 # under `python -I -S` from the desktop updater, so the resolver itself is not
 # importable here (stdlib only). Removing the duplication belongs to a future
 # where this file can import the resolver.
+# Drift gate: tests/hermes_state/test_state_db_ladder.py pins this tuple to the
+# contract row hermes_state derives its own ladder from.
 _STATE_DB_CANDIDATES = ("state/state.db", "state.db")
 
 

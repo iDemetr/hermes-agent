@@ -9,7 +9,7 @@ import re
 import shutil
 import stat
 import sys
-from collections.abc import Callable, Mapping, MutableMapping
+from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from contextvars import ContextVar, Token
 from pathlib import Path
 
@@ -561,6 +561,36 @@ def get_hermes_dir(new_subpath: str, old_name: str, *, home: Path | None = None)
     home = home or get_hermes_home()
     old_path = home / old_name
     return old_path if _legacy_path_has_content(old_path) else home / new_subpath
+
+
+def first_existing_home_entry(
+    candidates: Sequence[Path],
+    *,
+    accept: Callable[[Path], bool] | None = None,
+    fallback: Path | None = None,
+) -> Path:
+    """The first candidate the caller's predicate accepts, else ``fallback``.
+
+    One parameterised walk for the relocatable-home ladders (``state.db`` today; ``.env`` and
+    ``auth.json`` as their lanes land): the destination spelling first, the pre-move one as the
+    legacy fallback, so a name's location stays a table row and a caller cannot grow a second
+    spelling of the walk.
+
+    ``accept`` is the predicate the name's semantics need — ``Path.exists`` by default. The
+    ``.env`` ladder passes a non-empty regular file because a generated empty stub must not win
+    over the real secret store; ``state.db`` keeps plain existence because a zeroed database is
+    a damage signature the store has to open and quarantine, not a state to skip past.
+
+    ``fallback`` is what a home holding NEITHER copy resolves. For the current ladders that is
+    still the root spelling: a fresh home must create the file the rest of the tree reads there
+    until a migration moves it. It defaults to ``candidates[0]`` (the destination) only for a
+    ladder whose fresh homes really do start at the destination.
+    """
+    accepts = accept or Path.exists
+    for candidate in candidates:
+        if accepts(candidate):
+            return candidate
+    return fallback if fallback is not None else candidates[0]
 
 
 # The category whose home-root entries a reader resolves by NAME rather than by spelling

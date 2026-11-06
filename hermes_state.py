@@ -24,8 +24,9 @@ from collections import deque
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from hermes_dir_acl import make_user_dir
+import hermes_home_layout as home_layout
 
-from hermes_constants import get_hermes_home, mkdir_under_hermes_home
+from hermes_constants import first_existing_home_entry, get_hermes_home, mkdir_under_hermes_home
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, TypeVar, cast
 
 from hermes_state_common import (
@@ -197,28 +198,29 @@ _READ_ONLY_IOERR_RETRY_ATTEMPTS, _READ_ONLY_IOERR_RETRY_BACKOFF_S = 3, 0.05
 _READ_BUSY_TIMEOUT_S = 5.0
 
 
-# Transitional reader ladder for the session store, new spelling first. ``state.db`` is no longer a
-# PINNED identity name in ``hermes_home_layout`` (its three ADJACENT ``-wal``/``-shm``/``-journal``
+# Transitional reader ladder for the session store, destination spelling first. ``state.db`` is no
+# longer a PINNED identity name in ``hermes_home_layout`` (its three ADJACENT ``-wal``/``-shm``/``-journal``
 # rows stay beside the base wherever it resolves); the contract now carries its ``PROFILE_ROOT_ENTRIES``
-# row, which is what ``get_hermes_home_path("state.db", category="state")`` resolves through.
+# row, and the destination below is read off that row rather than spelled again here.
 # Read-first-new: a home a migration pass has already moved is served from ``state/``, and a home it
-# has not keeps the root spelling it has always used -- including a fresh home, which must keep
-# creating the root copy served until the migration moves it.
+# has not keeps the root spelling it has always used. The fallback (neither copy exists) is the ROOT
+# spelling too: a fresh home must keep creating the copy the rest of the tree reads there until the
+# migration moves it.
 #
-# The rung the ``.env`` ladder needs and this one does not: an empty new spelling is not
-# authoritative here, because a zero-byte or NUL-header ``state.db`` is the DAMAGE signature
-# ``is_zeroed_state_db`` / ``quarantine_invalid_state_db`` exist to own, not a state Hermes
-# produces. Honouring one would hide a populated root store behind a file every open path refuses.
-_STATE_DB_CANDIDATES: tuple[str, ...] = ("state/state.db", "state.db")
+# The predicate is plain existence, and deliberately not the ``.env`` ladder's size gate: a zero-byte
+# or NUL-header ``state.db`` is the DAMAGE signature ``is_zeroed_state_db`` /
+# ``quarantine_invalid_state_db`` exist to own, not a state Hermes produces. Skipping it to reach a
+# populated root copy would hide a store every open path refuses.
+_STATE_DB_CANDIDATES: tuple[str, ...] = (
+    home_layout.classify(home_layout.PROFILE, "state.db")[1], "state.db",
+)
 
 
 def _resolve_db_path_for(home: Path) -> Path:
     """The ``_STATE_DB_CANDIDATES`` ladder against an explicit home: shared by the ambient
     resolver below and the named-profile ``default_db_path_for`` (one ladder, not two)."""
-    return next(
-        (candidate for rel in _STATE_DB_CANDIDATES[:-1] if (candidate := home / rel).exists()),
-        home / _STATE_DB_CANDIDATES[-1],
-    )
+    candidates = [home / rel for rel in _STATE_DB_CANDIDATES]
+    return first_existing_home_entry(candidates, fallback=candidates[-1])
 
 
 def _default_db_path() -> Path:
