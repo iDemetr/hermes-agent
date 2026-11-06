@@ -43,8 +43,10 @@ def s6_host(tmp_path, monkeypatch):
     for sub in ("profiles/alpha", "profiles/beta"):
         (root / sub).mkdir(parents=True)
         (root / sub / "SOUL.md").write_text("x", encoding="utf-8")
-    (root / "config.yaml").write_text("# my config\nmodel:\n  default: x\n", encoding="utf-8")
-    (root / ".env").write_text("TELEGRAM_BOT_TOKEN=111111:default-token\n", encoding="utf-8")
+    default_home = root / "profiles" / "default"
+    default_home.mkdir(parents=True)
+    (default_home / "config.yaml").write_text("# my config\nmodel:\n  default: x\n", encoding="utf-8")
+    (default_home / ".env").write_text("TELEGRAM_BOT_TOKEN=111111:default-token\n", encoding="utf-8")
     (root / "profiles/alpha/.env").write_text("TELEGRAM_BOT_TOKEN=222222:alpha-token\n", encoding="utf-8")
     (root / "profiles/beta/.env").write_text("DISCORD_BOT_TOKEN=beta-discord-333333\n", encoding="utf-8")
     monkeypatch.setenv("HERMES_HOME", str(root))
@@ -85,7 +87,7 @@ def test_migrate_folds_an_up_named_slot_in_process_and_boot_shares_the_rule(s6_h
     assert ("stop", "gateway-alpha") in fake.calls and ("restart", "gateway-default") in fake.calls
     assert (fake.scandir / "gateway-alpha" / "down").exists()
     assert "gateway-alpha" not in fake.up and "gateway-default" in fake.up
-    assert mode.explicit_multiplex_flag(root) is True
+    assert mode.explicit_multiplex_flag(root / "profiles" / "default") is True
     # Boot and migration fold through the same function: a running named intent moves to the root.
     fold = s6.fold_named_slot_intent(None, [("alpha", "running"), ("beta", "stopped")])
     assert fold == s6.FoldDecision(folded=("alpha",), root_should_start=True)
@@ -106,23 +108,24 @@ def test_standalone_box_names_unserved_profiles_and_is_silent_for_single_profile
 
 def test_resolved_default_is_written_once_and_never_on_a_guard(s6_host):
     root, _fake = s6_host
+    cfg_home = root / "profiles" / "default"
     guard = mode.MultiplexDecision(False, "guard", "profile(s) 'alpha' still run their own gateway")
-    assert mode.persist_resolved_default(guard, root) is False
-    assert mode.explicit_multiplex_flag(root) is None
+    assert mode.persist_resolved_default(guard, cfg_home) is False
+    assert mode.explicit_multiplex_flag(cfg_home) is None
     on = mode.MultiplexDecision(True, "default", "unset; default applies")
-    assert mode.persist_resolved_default(on, root) is True
-    text = (root / "config.yaml").read_text(encoding="utf-8")
+    assert mode.persist_resolved_default(on, cfg_home) is True
+    text = (cfg_home / "config.yaml").read_text(encoding="utf-8")
     assert "# my config" in text and "multiplex_profiles: true" in text  # comment-preserving writer
-    assert mode.persist_resolved_default(on, root) is False  # already explicit: once
+    assert mode.persist_resolved_default(on, cfg_home) is False  # already explicit: once
     # A retired ``false`` is rewritten in place, never silently: the one-time notice reaches the
     # gateway start (log_multiplex_decision prints it) and the next ``hermes update`` summary.
-    (root / "config.yaml").write_text("# my config\ngateway:\n  multiplex_profiles: false\n", encoding="utf-8")
+    (cfg_home / "config.yaml").write_text("# my config\ngateway:\n  multiplex_profiles: false\n", encoding="utf-8")
     from gateway.config import GatewayConfig
     decision = mode.resolve_multiplex_mode(GatewayConfig.from_dict({"gateway": {"multiplex_profiles": False}}))
     assert decision.source == "retired-opt-out"
     mode.log_multiplex_decision(decision)
-    text = (root / "config.yaml").read_text(encoding="utf-8")
+    text = (cfg_home / "config.yaml").read_text(encoding="utf-8")
     assert "# my config" in text and "multiplex_profiles: true" in text and "false" not in text
-    notice = mode.consume_rewritten_notice(root)
+    notice = mode.consume_rewritten_notice(cfg_home)
     assert any("rewritten to true" in line for line in notice) and notice[0].startswith("┌")
-    assert mode.consume_rewritten_notice(root) == []  # one-time
+    assert mode.consume_rewritten_notice(cfg_home) == []  # one-time
