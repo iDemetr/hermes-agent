@@ -86,8 +86,8 @@ def _print_tui_exit_summary(session_id: Optional[str], active_session_file: Opti
     db = None
     try:
         from hermes_state import SessionDB
-        from hermes_cli.config import get_hermes_home
-        db = SessionDB(db_path=get_hermes_home() / "state.db", read_only=True)
+        from hermes_constants import get_hermes_home_path
+        db = SessionDB(db_path=get_hermes_home_path("state.db", category="state"), read_only=True)
         session = db.get_session(target)
         if not session:
             return
@@ -386,10 +386,10 @@ def _setup_tui_worktree() -> dict:
 
             _threading.Thread(
                 target=_maintain_pack_health, args=(repo,), name="pack-maintenance", daemon=True).start()
-        from hermes_cli.config import get_hermes_home
+        from hermes_constants import get_hermes_home_path
         # The session's frozen cwd keeps this checkout; name the store from creation so a
         # launcher killed with its terminal still leaves the tree to its sessions.
-        wt_info = _setup_worktree(retain_db=get_hermes_home() / "state.db")
+        wt_info = _setup_worktree(retain_db=get_hermes_home_path("state.db", category="state"))
     except Exception as exc:
         print(f"✗ Failed to create TUI worktree: {exc}", file=sys.stderr)
     if not wt_info:
@@ -406,7 +406,7 @@ def _remove_idle_clean_tui_worktree(wt_info: dict) -> bool:
     still works in it; and by ``_cleanup_worktree`` when it is dirty, holds unpushed commits or
     something no branch keeps.
     """
-    from hermes_cli.config import get_hermes_home
+    from hermes_constants import get_hermes_home_path
     from hermes_cli.worktree_exit import _still_in_use
     from hermes_cli.worktree_ops import _retained_tree_is_live, _tree_still_served
 
@@ -414,7 +414,7 @@ def _remove_idle_clean_tui_worktree(wt_info: dict) -> bool:
     if not path or not Path(path).is_dir():
         return False
     try:
-        db_path = str(get_hermes_home() / "state.db")
+        db_path = str(get_hermes_home_path("state.db", category="state"))
         if _retained_tree_is_live(db_path, path, pending_only=True):
             return False
         if _still_in_use(path):
@@ -591,10 +591,10 @@ def _launch_tui(
             if attached_session:
                 # The launch lock names this (exiting) pid; hand it to the session so a later
                 # launch's stale prune keeps the tree while the session is resumable.
-                from hermes_cli.config import get_hermes_home
+                from hermes_constants import get_hermes_home_path
                 from hermes_cli.worktree_ops import _retain_worktree_for_session
                 _retain_worktree_for_session(wt_info["repo_root"], wt_info["path"], attached_session,
-                                             get_hermes_home() / "state.db")
+                                             get_hermes_home_path("state.db", category="state"))
             print(f"Worktree retained for this session: {wt_info['path']}", file=sys.stderr)
 
     # Exit code 42 = TUI requested an update. Relaunch as `hermes update`;

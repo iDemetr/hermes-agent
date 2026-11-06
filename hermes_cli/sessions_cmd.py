@@ -1284,7 +1284,7 @@ def cmd_sessions(args, sessions_parser=None):
     if pre is not None:
         return pre(args)
     from hermes_state import SessionDB
-    from hermes_constants import get_hermes_home
+    from hermes_constants import get_hermes_home_path
     # Verified deletion is an explicit mutation, not a read-only export.
     deleting_export = (
         action == "export" and getattr(args, "delete_after_verified", False)
@@ -1299,7 +1299,7 @@ def cmd_sessions(args, sessions_parser=None):
         args.owner_endpoint = live_owner()
         observational = args.owner_endpoint is not None
     # A served-profile process has no single default home: pass the store path explicitly.
-    path = get_hermes_home() / "state.db"
+    path = get_hermes_home_path("state.db", category="state")
     try:
         db = SessionDB(db_path=path, read_only=observational)
     except Exception as e:

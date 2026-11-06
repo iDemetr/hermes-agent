@@ -122,8 +122,8 @@ def cmd_insights(args):
     try:
         from hermes_state import SessionDB
         from agent.insights import InsightsEngine
-        from hermes_cli.config import get_hermes_home
-        path = get_hermes_home() / "state.db"
+        from hermes_constants import get_hermes_home_path
+        path = get_hermes_home_path("state.db", category="state")
         if not path.exists():
             from agent.i18n import t
             print(f"  {t('cli.insights.no_session_data')}")

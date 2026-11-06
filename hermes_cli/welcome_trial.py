@@ -138,10 +138,13 @@ def grandfather_existing_guest() -> bool:
     state = anon_auth.current_nous_state()
     if not anon_auth.is_guest_state(state) or anon_auth.WELCOME_CLAIM_FLAG in state:
         return False
-    from hermes_constants import get_default_hermes_root, get_hermes_home
+    from hermes_constants import get_default_hermes_root, get_hermes_home, get_hermes_home_path
 
     homes = dict.fromkeys((get_hermes_home(), get_default_hermes_root()))
-    if not any(_chatted_on_welcome(home / "state.db") for home in homes):
+    if not any(
+        _chatted_on_welcome(get_hermes_home_path("state.db", category="state", home=home))
+        for home in homes
+    ):
         return False
     from hermes_cli.install_state import mark_machine_used
 
