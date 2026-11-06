@@ -28,6 +28,8 @@ import os
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
+from hermes_constants import default_env_path_for
+
 logger = logging.getLogger(__name__)
 
 
@@ -51,7 +53,7 @@ def _env_names(home: Optional[Path]) -> set[str]:
         if scope is not None:
             names.update(k for k, v in scope.items() if str(v).strip())
         if home is not None:
-            names.update(k for k, v in load_env_file(home / ".env").items() if str(v).strip())
+            names.update(k for k, v in load_env_file(default_env_path_for(home)).items() if str(v).strip())
             # Values an external secret source (Bitwarden, 1Password) resolved for this home, and
             # the administrator-managed .env: both feed the profile scope the adapters read.
             from hermes_cli.env_loader import get_secret_source_values

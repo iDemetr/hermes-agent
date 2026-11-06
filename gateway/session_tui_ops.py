@@ -17,6 +17,7 @@ from pathlib import Path
 
 from gateway.session_busy_controls import authorize
 from gateway.session_tui_reads import context_breakdown
+from hermes_constants import default_env_path_for
 from hermes_state_runtime import RuntimeStoreError
 
 
@@ -157,7 +158,7 @@ async def reload_env(connection, ref, params):
         from hermes_cli.env_loader import hydrate_profile_secret_sources, reset_secret_source_cache
         home = _profile_home(authority)
         before = build_profile_secret_scope(home)
-        invalidate_env_file_cache(home / '.env')
+        invalidate_env_file_cache(default_env_path_for(home))
         reset_secret_source_cache(home)
         hydrate_profile_secret_sources(home)
         after = build_profile_secret_scope(home)
