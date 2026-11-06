@@ -1329,10 +1329,10 @@ def _session_db():
     callers fall through to their ``return None``."""
     db = None
     try:
-        from hermes_state import SessionDB
-        from hermes_constants import get_hermes_home_path
+        from hermes_constants import get_hermes_home
+        from hermes_state import SessionDB, default_db_path_for
 
-        db = SessionDB(db_path=get_hermes_home_path("state.db", category="state"), read_only=True)
+        db = SessionDB(db_path=default_db_path_for(get_hermes_home()), read_only=True)
     except Exception:
         pass
     try:

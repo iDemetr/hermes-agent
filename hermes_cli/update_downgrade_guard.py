@@ -91,13 +91,14 @@ def downgrade_refusal(git_cmd, root: Path, target_ref: str, home: Path | None = 
     """Why the update must not move to ``target_ref``, or ``None``: refuses only a pre-runtime target
     while this profile's or a sibling profile's state.db holds runtime ledger rows."""
     from hermes_cli.backup import _sibling_profile_homes
-    from hermes_constants import get_hermes_home, get_hermes_home_path
+    from hermes_constants import get_hermes_home
+    from hermes_state import default_db_path_for
 
     home = Path(home or get_hermes_home())
     profiles = [(_named_profile(home), home), *_sibling_profile_homes(home)]
     ledgered = []
     for name, h in profiles:
-        store = get_hermes_home_path("state.db", category="state", home=h)
+        store = default_db_path_for(h)
         if _has_ledger_rows(store):
             ledgered.append((name, h, store))
     if not ledgered or not target_predates_runtime(git_cmd, root, target_ref):

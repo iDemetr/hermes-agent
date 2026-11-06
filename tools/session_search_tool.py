@@ -604,8 +604,8 @@ def session_search(query: str = "", role_filter: str | None = None, limit: int =
                    after: str | None = None, before: str | None = None, exclude_session_ids: Optional[list[str]] = None) -> str:
     """Run session search, closing DBs opened here. Positional order is frozen for old callers;
     new parameters are appended after ``detail``."""
-    from hermes_constants import get_hermes_home_path
-    from hermes_state import SessionDB, format_session_db_unavailable
+    from hermes_constants import get_hermes_home
+    from hermes_state import SessionDB, default_db_path_for, format_session_db_unavailable
     from hermes_state_registry import release_or_close
     owned_dbs: list[Any] = []
     # A raw `@session:<profile>/<id>` link as session_id: ids never contain "/", so
@@ -628,7 +628,7 @@ def session_search(query: str = "", role_filter: str | None = None, limit: int =
         owned_dbs.append(profile_db)
     if db is None:
         db = _quiet(
-            lambda: SessionDB(db_path=get_hermes_home_path("state.db", category="state"), read_only=True),
+            lambda: SessionDB(db_path=default_db_path_for(get_hermes_home()), read_only=True),
             None, "SessionDB unavailable for session_search",
         )
         if db is None:

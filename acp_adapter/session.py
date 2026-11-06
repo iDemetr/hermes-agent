@@ -245,11 +245,12 @@ class SessionManager:
 
     def _catalog_rows(self) -> dict[str, dict[str, Any]]:
         from acp_adapter.catalog import read_catalog_rows
-        from hermes_constants import get_hermes_home_path
+        from hermes_constants import get_hermes_home
+        from hermes_state import default_db_path_for
         from pathlib import Path
 
         path = (Path(self._db_instance.db_path) if self._db_instance is not None
-                else get_hermes_home_path("state.db", category="state"))
+                else default_db_path_for(get_hermes_home()))
         return read_catalog_rows(path)
 
     def update_cwd(self, session_id: str, cwd: str) -> Optional[SessionState]:

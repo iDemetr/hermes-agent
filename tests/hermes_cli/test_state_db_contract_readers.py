@@ -6,9 +6,14 @@ creates the pre-move file. These tests pin one MIGRATED home per touched reader
 (``state/state.db`` exists, the root ``state.db`` does not) and assert the path
 handed to the consumer is the canonical one.
 
-The resolver's own sanctioned nuance -- a populated root copy still wins while a
-home's migration has not run (HX014) -- is not exercised here; it is pinned by
-the ``hermes_constants`` tests.
+The store's own ladder (``hermes_state.default_db_path_for(get_hermes_home())``,
+the ambient twin of ``_default_db_path()``) is what these readers must use:
+destination ``state/state.db`` first, and the ROOT spelling only when there is no
+destination copy (fresh home, before the migration moves it).
+``hermes_constants.get_hermes_home_path`` is the wrong resolver here -- its
+root-copy-wins rule is a migration fallback that fires on ANY populated root file,
+migrated or not, so a home holding both copies would be read from the stale root
+store. That both-copies case is pinned below by one representative reader.
 """
 
 from __future__ import annotations
@@ -70,6 +75,18 @@ def migrated_home(tmp_path, monkeypatch):
 
 
 @pytest.fixture
+def both_copies_home(tmp_path, monkeypatch):
+    """A home holding BOTH copies: the stale root spelling and the destination."""
+    home = tmp_path / "profile"
+    (home / "state").mkdir(parents=True)
+    destination = home / "state" / "state.db"
+    destination.write_bytes(b"")
+    (home / "state.db").write_bytes(b"ROOT-COPY")
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    return home, destination
+
+
+@pytest.fixture
 def recording_db(monkeypatch):
     _RecordingSessionDB.instances = []
     monkeypatch.setattr(hermes_state, "SessionDB", _RecordingSessionDB)
@@ -83,6 +100,16 @@ def test_gateway_session_store_reads_contract_path(migrated_home, recording_db):
     store._db()
 
     assert recording_db.instances[-1].db_path == db
+
+
+def test_reader_prefers_destination_when_both_copies_exist(both_copies_home, recording_db):
+    """A populated ROOT copy must not win for a store reader: destination first."""
+    _, destination = both_copies_home
+    store = gateway_session_store.GatewaySessionStore(connection=object())
+
+    store._db()
+
+    assert recording_db.instances[-1].db_path == destination
 
 
 def test_main_session_db_reads_contract_path(migrated_home, recording_db):

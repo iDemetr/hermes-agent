@@ -87,8 +87,8 @@ def _home(home: Optional[Path]) -> Path:
 
 def disk_snapshot(home: Optional[Path] = None) -> Optional[DiskSnapshot]:
     """``state.db`` size plus free/total bytes of its filesystem; None when either is unreadable."""
-    from hermes_constants import get_hermes_home_path
-    db = get_hermes_home_path("state.db", category="state", home=_home(home))
+    from hermes_state import default_db_path_for
+    db = default_db_path_for(_home(home))
     try:
         size = os.stat(db).st_size
         usage = shutil.disk_usage(db.parent)
@@ -168,10 +168,9 @@ def advise(home: Optional[Path] = None) -> Optional[Advice]:
     prunable = total = prunable_bytes = total_bytes = 0
     estimate_ok = True
     try:
-        from hermes_constants import get_hermes_home_path
-        from hermes_state import SessionDB
+        from hermes_state import SessionDB, default_db_path_for
         db = SessionDB(
-            db_path=get_hermes_home_path("state.db", category="state", home=_home(home)),
+            db_path=default_db_path_for(_home(home)),
             read_only=True,
         )
         try:

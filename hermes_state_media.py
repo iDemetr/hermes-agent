@@ -39,7 +39,7 @@ def collect_retired_spillover(db):
         rows = conn.execute('SELECT key,value FROM state_meta WHERE key>=? AND key<?',
                             prefix_range(SPILLOVER_PREFIX)).fetchall()
     spill_dir = db.db_path.parent / 'cache' / 'spillover'
-    if not rows or (referenced := referenced_spillover_names(spill_dir)) is None:
+    if not rows or (referenced := referenced_spillover_names(spill_dir, db_path=db.db_path)) is None:
         return
     done = []
     for key, raw in rows:

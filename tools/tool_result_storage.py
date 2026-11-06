@@ -16,6 +16,7 @@ import sqlite3
 import tempfile
 import threading
 import time
+from pathlib import Path
 
 from tools.budget_config import DEFAULT_PREVIEW_SIZE_CHARS, BudgetConfig, DEFAULT_BUDGET
 
@@ -98,21 +99,22 @@ def spillover_names_in_text(*texts) -> set:
     return names
 
 
-def referenced_spillover_names(spill_dir) -> set | None:
-    """Basenames under *spill_dir* still referenced by any message in the home's ``state.db``.
+def referenced_spillover_names(spill_dir, db_path=None) -> set | None:
+    """Basenames under *spill_dir* still referenced by any message in the owning ``state.db``.
 
     ``set()`` when no database exists (no sessions → nothing references anything), ``None``
     when the reference set is UNKNOWN (unreadable / truncated query) so callers fail closed
-    and keep the files; a plain read-only connection is enough, the write path owns the locks."""
-    from hermes_constants import get_hermes_home_path
-    # Callers hand either the profile's spill dir (``<home>/cache/spillover``) or one derived
-    # from the store itself (``<db_dir>/cache/spillover``, hermes_state_media), whose grandparent
-    # is the ``state/`` category rather than the home. Resolve the home first; when the base is
-    # already the category, the store sits directly in it.
-    base = spill_dir.parent.parent
-    db_path = get_hermes_home_path("state.db", category="state", home=base)
-    if not db_path.is_file() and (base / "state.db").is_file():
-        db_path = base / "state.db"
+    and keep the files; a plain read-only connection is enough, the write path owns the locks.
+
+    *db_path* is the store that owns the transcript when the caller already holds it
+    (``hermes_state_media`` derives the spill dir from the store). Otherwise *spill_dir* is
+    the profile's ``<home>/cache/spillover`` and the store is resolved through the session
+    store's own ladder — destination (``state/state.db``) first, root spelling on a fresh home.
+    """
+    if db_path is None:
+        from hermes_state import default_db_path_for
+        db_path = default_db_path_for(spill_dir.parent.parent)
+    db_path = Path(db_path)
     if not db_path.exists():
         return set()
     try:

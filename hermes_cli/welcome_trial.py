@@ -138,13 +138,23 @@ def grandfather_existing_guest() -> bool:
     state = anon_auth.current_nous_state()
     if not anon_auth.is_guest_state(state) or anon_auth.WELCOME_CLAIM_FLAG in state:
         return False
-    from hermes_constants import get_default_hermes_root, get_hermes_home, get_hermes_home_path
+    from hermes_constants import get_default_hermes_root, get_hermes_home
+    from hermes_state import default_db_path_for
 
-    homes = dict.fromkeys((get_hermes_home(), get_default_hermes_root()))
-    if not any(
-        _chatted_on_welcome(get_hermes_home_path("state.db", category="state", home=home))
-        for home in homes
-    ):
+    # ``get_hermes_home()`` is a profile HOME, so its store is read through the session store's
+    # own ladder (destination ``state/state.db`` first, root spelling on a fresh home) -- not
+    # through ``get_hermes_home_path``, whose root-copy-wins rule is a migration fallback.
+    # The second entry is the DATA root, which was a home only in the pre-``profiles/default``
+    # layout: ``state.db`` is a PROFILE_ROOT_ENTRIES name with no DATA_ROOT_ENTRIES row (so
+    # ``get_data_root_path`` would KeyError), so probe that legacy home's two spellings here,
+    # destination first like the store it used to hold.
+    root = get_default_hermes_root()
+    legacy_home_db = next(
+        (p for p in (root / "state" / "state.db", root / "state.db") if p.is_file()),
+        root / "state.db",
+    )
+    candidates = (default_db_path_for(get_hermes_home()), legacy_home_db)
+    if not any(_chatted_on_welcome(path) for path in dict.fromkeys(candidates)):
         return False
     from hermes_cli.install_state import mark_machine_used
 

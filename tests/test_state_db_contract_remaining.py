@@ -10,9 +10,14 @@ The sites span ``acp_adapter/``, ``tools/`` and ``cron/``, so this module sits a
 the root of ``tests/`` rather than under one source-tree directory (tests/AGENTS.md
 placement rule: it mirrors no single top-level source dir).
 
-The resolver's own sanctioned nuance -- a populated root copy still wins while a
-home's migration has not run (HX014) -- is not exercised here; it is pinned by
-the ``hermes_constants`` tests.
+The store's own ladder (``hermes_state.default_db_path_for(get_hermes_home())``,
+the ambient twin of ``_default_db_path()``) is what these readers must use:
+destination ``state/state.db`` first, and the ROOT spelling only when there is no
+destination copy (fresh home, before the migration moves it).
+``hermes_constants.get_hermes_home_path`` is the wrong resolver here -- its
+root-copy-wins rule is a migration fallback that fires on ANY populated root file,
+migrated or not, so a home holding both copies would be read from the stale root
+store. That both-copies case is pinned below by one representative reader.
 """
 
 from __future__ import annotations
@@ -61,6 +66,18 @@ def migrated_home(tmp_path, monkeypatch):
     db.write_bytes(b"")
     monkeypatch.setenv("HERMES_HOME", str(home))
     return home, db
+
+
+@pytest.fixture
+def both_copies_home(tmp_path, monkeypatch):
+    """A home holding BOTH copies: a junk root spelling and the destination store."""
+    home = tmp_path / "profile"
+    (home / "state").mkdir(parents=True)
+    destination = home / "state" / "state.db"
+    destination.write_bytes(b"")
+    (home / "state.db").write_bytes(b"ROOT-COPY")  # plausible-but-stale bytes
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    return home, destination
 
 
 @pytest.fixture
@@ -149,11 +166,11 @@ def test_spillover_sweep_reads_contract_path(migrated_sqlite_home):
 def test_spillover_sweep_accepts_db_derived_spill_dir(migrated_sqlite_home):
     home, db = migrated_sqlite_home
     _create_messages_db(db, ["spillover/b.txt"])
-    # hermes_state_media derives the dir from the store itself: <db_dir>/cache/spillover.
+    # hermes_state_media derives the dir from the store itself and hands the store too.
     spill_dir = db.parent / "cache" / "spillover"
     spill_dir.mkdir(parents=True)
 
-    assert tool_result_storage.referenced_spillover_names(spill_dir) == {"b.txt"}
+    assert tool_result_storage.referenced_spillover_names(spill_dir, db_path=db) == {"b.txt"}
 
 
 def test_parent_live_home_strips_the_category(migrated_home):
@@ -195,6 +212,19 @@ def test_install_age_reads_contract_path(migrated_sqlite_home):
     shared_metrics._first_session_at.pop(str(home), None)
 
     assert shared_metrics._first_session_started_at(home) == 1234.0
+
+
+def test_install_age_prefers_destination_when_both_copies_exist(both_copies_home):
+    """A populated ROOT copy must not win for a store reader: destination first.
+
+    The destination is a real store; the root copy is junk. Reading the root would
+    either raise (``sqlite3.Error``) or miss the row, so only the ladder choice passes.
+    """
+    home, destination = both_copies_home
+    _create_sessions_db(destination, 4321.0, ledger=False)
+    shared_metrics._first_session_at.pop(str(home), None)
+
+    assert shared_metrics._first_session_started_at(home) == 4321.0
 
 
 def test_prune_disk_snapshot_measures_contract_path(migrated_home):

@@ -15,7 +15,7 @@ from itertools import islice
 from pathlib import Path
 from typing import Any
 
-from hermes_constants import get_hermes_home, get_hermes_home_path
+from hermes_constants import get_hermes_home
 
 from . import shared_metrics_contract as contract
 
@@ -95,7 +95,8 @@ def _first_session_started_at(home: Path | None = None) -> float | None:
     home = home or get_hermes_home()
     if str(home) in _first_session_at:
         return _first_session_at[str(home)]
-    database = get_hermes_home_path("state.db", category="state", home=home)
+    from hermes_state import default_db_path_for
+    database = default_db_path_for(home)
     if not database.exists():
         return time.time()
     with contextlib.closing(
