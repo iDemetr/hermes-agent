@@ -331,7 +331,8 @@ DATA_ROOT_CATEGORIES: tuple[Category, ...] = (    Category("profiles", "Every pr
     Category(
         "logs",
         "Install-wide diagnostics with no single profile owner: the update and pm receipts "
-        "under logs/update_receipts/, read by the CLI (hermes pm status) and the desktop.",
+        "under logs/update_receipts/, read by the CLI (hermes pm status) and the desktop. "
+        "The per-profile logs/update_receipts/ spelling is legacy; nothing writes it.",
         True,
     ),
     Category("runtimes", "Downloaded local runtimes (llama.cpp and friends).", True),

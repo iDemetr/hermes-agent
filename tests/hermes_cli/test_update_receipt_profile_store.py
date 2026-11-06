@@ -1,4 +1,5 @@
-"""Under a named profile the updater (root store) and pm (profile store) still see each other's receipts."""
+"""The receipt store is install-wide: a named profile cannot split the updater and pm."""
+
 from __future__ import annotations
 
 import json
@@ -52,8 +53,8 @@ def test_named_profile_sees_update_and_pm_receipts_in_both_directions(tmp_path):
     assert done.returncode == 0, done.stdout + done.stderr
     result = json.loads((tmp_path / "result.json").read_text(encoding="utf-8"))
 
-    # The updater still writes the root store the Desktop and hand-off scripts read.
+    # Both writers share the data-root store; the profile directory is never created.
     assert any(result["update_id"] in name for name in result["root_archives"])
     assert result["pm_sees_update"] == result["update_id"]  # `hermes -p foo pm status`
     assert result["updater_sees_pm"] == "sync"  # read_latest_receipt() consumers
-    assert result["old_archive"] == "old"  # receipts written to the profile store before the move
+    assert result["old_archive"] == "old"  # legacy profile archive: read-only fallback
