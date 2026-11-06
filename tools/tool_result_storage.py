@@ -104,7 +104,15 @@ def referenced_spillover_names(spill_dir) -> set | None:
     ``set()`` when no database exists (no sessions → nothing references anything), ``None``
     when the reference set is UNKNOWN (unreadable / truncated query) so callers fail closed
     and keep the files; a plain read-only connection is enough, the write path owns the locks."""
-    db_path = spill_dir.parent.parent / "state.db"
+    from hermes_constants import get_hermes_home_path
+    # Callers hand either the profile's spill dir (``<home>/cache/spillover``) or one derived
+    # from the store itself (``<db_dir>/cache/spillover``, hermes_state_media), whose grandparent
+    # is the ``state/`` category rather than the home. Resolve the home first; when the base is
+    # already the category, the store sits directly in it.
+    base = spill_dir.parent.parent
+    db_path = get_hermes_home_path("state.db", category="state", home=base)
+    if not db_path.is_file() and (base / "state.db").is_file():
+        db_path = base / "state.db"
     if not db_path.exists():
         return set()
     try:

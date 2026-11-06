@@ -1,0 +1,244 @@
+"""Every remaining state.db reader outside the CLI opens the profile store through the contract.
+
+The store lives at ``<home>/state/state.db`` under the contract, but a reader that
+joins the home root spells ``<home>/state.db``: on a migrated home it reads (or
+creates) the pre-move file. These tests pin one MIGRATED home per touched reader
+(``state/state.db`` exists, the root ``state.db`` does not) and assert the path the
+consumer actually receives is the canonical one.
+
+The sites span ``acp_adapter/``, ``tools/`` and ``cron/``, so this module sits at
+the root of ``tests/`` rather than under one source-tree directory (tests/AGENTS.md
+placement rule: it mirrors no single top-level source dir).
+
+The resolver's own sanctioned nuance -- a populated root copy still wins while a
+home's migration has not run (HX014) -- is not exercised here; it is pinned by
+the ``hermes_constants`` tests.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sqlite3
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import acp_adapter.catalog as acp_catalog
+import acp_adapter.gateway_server as gateway_server
+import acp_adapter.session as acp_session
+import cron.bot_chat_legacy as bot_chat_legacy
+import hermes_state
+import hermes_state_registry
+import hermes_cli.observability.shared_metrics_snapshot as shared_metrics
+import hermes_cli.prune_advisor as prune_advisor
+import hermes_cli.update_downgrade_guard as guard
+import tools.session_search_tool as session_search_tool
+import tools.tool_result_storage as tool_result_storage
+from tools import delegate_tool
+
+
+class _RecordingSessionDB:
+    """Stand-in for ``SessionDB`` that records the ``db_path`` a reader chose."""
+
+    instances: list["_RecordingSessionDB"] = []
+
+    def __init__(self, db_path=None, read_only=False, **_kwargs):
+        self.db_path = Path(db_path) if db_path is not None else None
+        self.read_only = read_only
+        type(self).instances.append(self)
+
+    def close(self) -> None:
+        pass
+
+
+@pytest.fixture
+def migrated_home(tmp_path, monkeypatch):
+    """A migrated profile home: only ``state/state.db`` exists."""
+    home = tmp_path / "profile"
+    (home / "state").mkdir(parents=True)
+    db = home / "state" / "state.db"
+    db.write_bytes(b"")
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    return home, db
+
+
+@pytest.fixture
+def migrated_sqlite_home(tmp_path, monkeypatch):
+    """A migrated home whose ``state/state.db`` is a real, queryable SQLite file."""
+    home = tmp_path / "profile"
+    (home / "state").mkdir(parents=True)
+    db = home / "state" / "state.db"
+    return home, db
+
+
+def _create_messages_db(db: Path, contents: list[str]) -> None:
+    conn = sqlite3.connect(db)
+    try:
+        conn.execute("CREATE TABLE messages (content TEXT, api_content TEXT)")
+        conn.executemany("INSERT INTO messages VALUES (?, NULL)", [(c,) for c in contents])
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _create_sessions_db(db: Path, started_at: float, *, ledger: bool) -> None:
+    conn = sqlite3.connect(db)
+    try:
+        conn.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, started_at REAL)")
+        conn.execute("INSERT INTO sessions VALUES ('s1', ?)", (started_at,))
+        if ledger:
+            conn.execute("CREATE TABLE session_admissions (id TEXT PRIMARY KEY)")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+# ---- acp_adapter -----------------------------------------------------------
+
+
+def test_acp_catalog_rows_reads_contract_path(migrated_home, monkeypatch):
+    _, db = migrated_home
+    seen = []
+    monkeypatch.setattr(acp_catalog, "read_catalog_rows", lambda path: seen.append(Path(path)) or {})
+
+    # No injected db: the reader resolves the ambient profile's store itself.
+    assert acp_session.SessionManager()._catalog_rows() == {}
+    assert seen == [db]
+
+
+def test_gateway_list_sessions_reads_contract_path(migrated_home, monkeypatch):
+    home, db = migrated_home
+    seen = []
+    monkeypatch.setattr(acp_catalog, "catalog_sessions", lambda path, cwd=None: seen.append(Path(path)) or [])
+
+    agent = object.__new__(gateway_server.GatewayACPAgent)
+    # ``_home`` is the profile HOME ROOT (gateway_profile_home -> "the home itself"),
+    # not a category dir; the three state.db joins in this class must resolve from it.
+    agent._home = home
+
+    reply = asyncio.run(agent.list_sessions())
+    assert seen == [db]
+    assert reply.sessions == []
+
+
+# ---- tools -----------------------------------------------------------------
+
+
+def test_session_search_opens_contract_path(migrated_home, monkeypatch):
+    _, db = migrated_home
+    _RecordingSessionDB.instances = []
+    monkeypatch.setattr(hermes_state, "SessionDB", _RecordingSessionDB)
+    monkeypatch.setattr(hermes_state_registry, "release_or_close", lambda _db: None)
+    monkeypatch.setattr(session_search_tool, "_dispatch", lambda *a, **k: "ok")
+
+    assert session_search_tool.session_search(query="anything") == "ok"
+    assert [inst.db_path for inst in _RecordingSessionDB.instances] == [db]
+
+
+def test_spillover_sweep_reads_contract_path(migrated_sqlite_home):
+    home, db = migrated_sqlite_home
+    _create_messages_db(db, ["<persisted-output>spillover/a.txt</persisted-output>"])
+    spill_dir = home / "cache" / "spillover"
+    spill_dir.mkdir(parents=True)
+
+    # The cleanup sweep hands the HOME-style spill dir (get_spillover_dir).
+    assert tool_result_storage.referenced_spillover_names(spill_dir) == {"a.txt"}
+
+
+def test_spillover_sweep_accepts_db_derived_spill_dir(migrated_sqlite_home):
+    home, db = migrated_sqlite_home
+    _create_messages_db(db, ["spillover/b.txt"])
+    # hermes_state_media derives the dir from the store itself: <db_dir>/cache/spillover.
+    spill_dir = db.parent / "cache" / "spillover"
+    spill_dir.mkdir(parents=True)
+
+    assert tool_result_storage.referenced_spillover_names(spill_dir) == {"b.txt"}
+
+
+def test_parent_live_home_strips_the_category(migrated_home):
+    home, db = migrated_home
+    parent = SimpleNamespace(_session_db=SimpleNamespace(db_path=db))
+    assert delegate_tool._parent_live_home(parent) == home
+
+
+def test_parent_live_home_keeps_a_legacy_root_store(tmp_path):
+    home = tmp_path / "profile"
+    parent = SimpleNamespace(_session_db=SimpleNamespace(db_path=home / "state.db"))
+    assert delegate_tool._parent_live_home(parent) == home
+
+
+# ---- cron ------------------------------------------------------------------
+
+
+def test_bot_chat_legacy_finds_the_contract_store(migrated_home, monkeypatch):
+    home, _db = migrated_home
+    from tools import bot_live_delivery
+
+    monkeypatch.setattr(bot_live_delivery, "find_canonical_live_owner", lambda _home: None)
+    record = {"id": "r1", "home": str(home), "content": "hello", "job": {"id": "j", "name": "n"},
+              "status": "queued"}
+
+    # A missing root state.db used to mark the record ambiguous; on a migrated home
+    # the owner exists, so the record is left queued for a later tick instead.
+    assert bot_chat_legacy._dispose(Path("r1.json"), record) is False
+    assert record["status"] == "queued"
+    assert "error" not in record
+
+
+# ---- hermes_cli ------------------------------------------------------------
+
+
+def test_install_age_reads_contract_path(migrated_sqlite_home):
+    home, db = migrated_sqlite_home
+    _create_sessions_db(db, 1234.0, ledger=False)
+    shared_metrics._first_session_at.pop(str(home), None)
+
+    assert shared_metrics._first_session_started_at(home) == 1234.0
+
+
+def test_prune_disk_snapshot_measures_contract_path(migrated_home):
+    home, db = migrated_home
+    db.write_bytes(b"x" * 64)
+
+    snap = prune_advisor.disk_snapshot(home)
+    assert snap is not None
+    assert snap.db_bytes == 64
+
+
+def test_prune_advise_opens_contract_path(migrated_home, monkeypatch):
+    home, db = migrated_home
+    seen = []
+
+    class _Refusing:
+        def __init__(self, db_path=None, read_only=False):
+            seen.append(Path(db_path))
+            raise RuntimeError("stop here: the path is what this test pins")
+
+    monkeypatch.setattr(hermes_state, "SessionDB", _Refusing)
+    monkeypatch.setattr(prune_advisor, "should_ask", lambda home=None: SimpleNamespace(db_bytes=4096))
+    monkeypatch.setattr(prune_advisor, "_effective_sessions", lambda home=None: {})
+
+    assert prune_advisor.advise(home).estimate_ok is False
+    assert seen == [db]
+
+
+def test_downgrade_guard_probes_contract_path(migrated_home, monkeypatch):
+    home, db = migrated_home
+    seen = []
+    monkeypatch.setattr(guard, "_named_profile", lambda _home: "")
+    monkeypatch.setattr("hermes_cli.backup._sibling_profile_homes", lambda _home: [])
+    monkeypatch.setattr(guard, "_has_ledger_rows", lambda path: seen.append(Path(path)) or False)
+    monkeypatch.setattr(guard, "target_predates_runtime", lambda *a: False)
+
+    assert guard.downgrade_refusal(None, Path("."), "deadbeef", home=home) is None
+    assert seen == [db]
+
+
+def test_pre_runtime_snapshot_reads_the_state_spelling(tmp_path):
+    home = tmp_path / "profile"
+    snap = home / "backups" / "20260101-000000-pre-update"
+    (snap / "state").mkdir(parents=True)
+    _create_sessions_db(snap / "state" / "state.db", 1.0, ledger=False)
+
+    assert guard._pre_runtime_snapshot(home) == snap.name

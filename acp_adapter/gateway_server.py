@@ -15,7 +15,7 @@ from acp.schema import (
 )
 
 from hermes_cli.gateway_client import GatewayClientError, connect_gateway
-from hermes_constants import get_hermes_home
+from hermes_constants import get_hermes_home, get_hermes_home_path
 from acp_adapter.gateway_reply import GatewayReplyMixin, _text
 from acp_adapter.session import _translate_acp_cwd, _normalize_cwd_for_compare
 
@@ -303,7 +303,8 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
         if isinstance(title, str) and title.strip():
             self._titles[session_id] = title
         models = await asyncio.to_thread(model_state, info)
-        meta = await asyncio.to_thread(provenance_meta, self._home / "state.db", editor_id, session_id)
+        meta = await asyncio.to_thread(provenance_meta, get_hermes_home_path(
+            "state.db", category="state", home=self._home), editor_id, session_id)
         if self._conn:
             task = asyncio.get_running_loop().create_task(self._after_attach(session_id, editor_id))
             self._background.add(task)
@@ -341,7 +342,8 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
         client = await self._client()
         from acp_adapter.catalog import logical_session_id
         from hermes_cli.gateway_client import GatewayRPCError
-        session_id = await asyncio.to_thread(logical_session_id, self._home / "state.db", held_id)
+        session_id = await asyncio.to_thread(logical_session_id, get_hermes_home_path(
+            "state.db", category="state", home=self._home), held_id)
         # The latest load names the id this editor addresses the conversation by.
         self._aliases = {held: sid for held, sid in self._aliases.items() if sid != session_id}
         if session_id != held_id:
@@ -610,7 +612,8 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
     async def list_sessions(self, cursor=None, cwd=None, **kwargs):
         from acp.schema import ListSessionsResponse, SessionInfo
         from acp_adapter.catalog import catalog_sessions
-        rows = await asyncio.to_thread(catalog_sessions, self._home / "state.db", cwd)
+        rows = await asyncio.to_thread(catalog_sessions, get_hermes_home_path(
+            "state.db", category="state", home=self._home), cwd)
         if cursor:
             index = next((i for i, row in enumerate(rows) if row["session_id"] == cursor), None)
             rows = [] if index is None else rows[index + 1:]
