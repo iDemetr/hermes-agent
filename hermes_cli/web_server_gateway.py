@@ -612,7 +612,8 @@ def _has_own_gateway(profile_dir: Path) -> bool:
         return True
     liveness = resolve_gateway_liveness(
         profile_dir=profile_dir, use_cache=False,
-        pid_probe=lambda path: get_running_pid(path, cleanup_stale=False))
+        pid_probe=lambda path: get_running_pid(
+            path, cleanup_stale=False, expected_home=profile_dir))
     return liveness.running and liveness.pid != served[0]
 
 

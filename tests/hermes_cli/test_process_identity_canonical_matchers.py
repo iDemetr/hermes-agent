@@ -62,11 +62,14 @@ def test_profile_liveness_is_the_shared_ladder(tmp_path, monkeypatch):
     monkeypatch.setattr(gw_status, "resolve_gateway_liveness", fake_resolve)
     calls: list = []
     monkeypatch.setattr(gw_status, "get_running_pid",
-                        lambda path, cleanup_stale=True: calls.append((path, cleanup_stale)))
+                        lambda path, cleanup_stale=True, **_kw: calls.append((path, cleanup_stale, _kw.get("expected_home"))))
     assert _check_gateway_running(tmp_path) is True
     assert seen["profile_dir"] == tmp_path
     seen["pid_probe"](tmp_path / "gateway.pid")
-    assert calls == [(tmp_path / "gateway.pid", False)]
+    # The PID rung reads (never cleans) THAT profile's gateway.pid, scoped to the profile dir:
+    # the contract places it under <home>/runtime/, so the caller must name the probed home
+    # explicitly instead of letting .parent stand in for it (#106406).
+    assert calls == [(tmp_path / "gateway.pid", False, tmp_path)]
 
 
 # ``hermes serve`` is a substring of ``hermes server``: a terminal multiplexer started as

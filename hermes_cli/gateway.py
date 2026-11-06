@@ -808,7 +808,7 @@ def find_profile_gateway_processes(exclude_pids: set | None = None, *, strict: b
                 pid = identity[0] if identity else None
                 create_time = identity[1] if identity else 0.0
             else:
-                pid = get_running_pid(_pid_file(profile.path), cleanup_stale=False)
+                pid = get_running_pid(_pid_file(profile.path), cleanup_stale=False, expected_home=profile.path)
                 create_time = 0.0
         except Exception as exc:
             if strict:
@@ -1720,7 +1720,7 @@ def _gateway_list() -> None:
             pid = None
             try:
                 from gateway.status import get_running_pid
-                pid = get_running_pid(_pid_file(prof.path), cleanup_stale=False)
+                pid = get_running_pid(_pid_file(prof.path), cleanup_stale=False, expected_home=prof.path)
             except Exception:
                 pass
             if pid:

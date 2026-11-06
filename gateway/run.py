@@ -1701,7 +1701,7 @@ def _cron_profile_gate(name: str, home: Path) -> bool:
     try:
         liveness = resolve_gateway_liveness(
             profile_dir=Path(home), use_cache=False,
-            pid_probe=lambda path: get_running_pid(path, cleanup_stale=False))
+            pid_probe=lambda path: get_running_pid(path, cleanup_stale=False, expected_home=Path(home)))
     except Exception as exc:
         logger.debug("Cron profile gate probe failed for %s (ticking it): %s", name, exc)
         return True

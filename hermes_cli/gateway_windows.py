@@ -1049,7 +1049,8 @@ def _live_gateway_pids(
         from gateway.status import get_running_pid
 
         pid = get_running_pid(
-            get_hermes_home_path("gateway.pid", category="runtime", home=home), cleanup_stale=False
+            get_hermes_home_path("gateway.pid", category="runtime", home=home),
+            cleanup_stale=False, expected_home=home,
         )
         pids = [pid] if pid else []
     else:
