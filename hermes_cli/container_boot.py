@@ -44,6 +44,9 @@ _TRANSIENT_RUNNING_STATES = frozenset({"draining", "degraded"})
 # has not run is still being served from it, and a stale PID file the new gateway keeps
 # reading is exactly the confusion this function exists to remove.
 _STALE_RUNTIME_FILES = (("gateway.pid", "runtime"), ("processes.json", "state"))
+# Default-profile identity markers (mirrors ``hermes_constants.named_profile_has_identity``;
+# duplicated here — this module must not import the constants at load time).
+_IDENTITY_MARKERS = ("config.yaml", ".env", "SOUL.md", "profile.yaml", "auth.json", "state.db")
 
 ReconcileActionLabel = Literal["started", "registered", "skipped"]
 
