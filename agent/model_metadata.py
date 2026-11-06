@@ -147,8 +147,22 @@ _LOCAL_PROBE_DISK_TTL_SECONDS = 300.0
 
 
 def _cache_file(name: str) -> Path:
-    from hermes_constants import get_hermes_home
-    return get_hermes_home() / "cache" / name
+    """A declared ``cache``-category home-root entry, resolved by NAME.
+
+    Which of those the caller gets -- the loose ``cache/`` root or the ``cache/models/``
+    grouping -- is a property of the ROW, never of the name the caller passes. That is the
+    whole point of declaring the grouping: ``openrouter_model_metadata.json`` and
+    ``schema_columns.json`` come through the same call, and only the table knows that one of
+    them belongs in a subdirectory.
+
+    It is also what keeps the two model-shaped files that are NOT catalogs out of the
+    grouping. ``local_endpoint_probes.json`` ("was this base_url reachable at time T") and
+    ``image_token_costs.json`` ("what did this model@host charge per image") are measurements
+    this process learned locally, keyed by endpoint, and their rows keep them in ``cache/``.
+    """
+    from hermes_constants import get_hermes_cache_path
+
+    return get_hermes_cache_path(name)
 
 
 def _load_json_dict(path: Path) -> dict[str, Any]:
@@ -1099,8 +1113,8 @@ def _resolve_endpoint_context_length(model: str, base_url: str, api_key: str = "
 
 def _get_context_cache_path() -> Path:
     """Path to the persistent context length cache file."""
-    from hermes_constants import get_hermes_home
-    return get_hermes_home() / "context_length_cache.yaml"
+    from hermes_constants import get_hermes_cache_path
+    return get_hermes_cache_path("context_length_cache.yaml")
 
 
 def _load_context_cache_document() -> dict:

@@ -66,7 +66,7 @@ def test_restore_flow_end_to_end(valid_db, tmp_path):
     restore snapshot over live file → verify restored copy."""
     import shutil
 
-    snap = tmp_path / "state-snapshots" / "20260721-pre-update" / "state.db"
+    snap = tmp_path / "backups" / "20260721-pre-update" / "state.db"
     snap.parent.mkdir(parents=True)
     shutil.copy2(valid_db, snap)
 
@@ -152,12 +152,12 @@ class TestPreUpdateBackupIntegrityGuard:
         from hermes_cli.update_cmd import _run_pre_update_backup
 
         def boom(**kwargs):
-            raise PermissionError("state-snapshots is read-only")
+            raise PermissionError("backups is read-only")
 
         monkeypatch.setattr(backup_mod, "create_quick_snapshot", boom)
         snap_id = _run_pre_update_backup(Namespace(no_backup=False, backup=False))
         out = capsys.readouterr().out
         assert snap_id is None
         assert "Pre-update snapshot FAILED" in out
-        assert "state-snapshots is read-only" in out
+        assert "backups is read-only" in out
         assert "Continuing with update" in out

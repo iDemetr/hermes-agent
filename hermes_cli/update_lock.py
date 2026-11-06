@@ -17,6 +17,13 @@ Two artifacts, one authority each:
   homes exclude each other and a killed updater whose completion child still runs keeps the
   checkout locked until that child exits. In the git dir it is never a worktree file: no
   ``git status``/autostash sees it, whatever the checked-out tree's ``.gitignore`` says.
+
+The marker file the Tauri updater writes (``UpdateMarkerGuard`` in
+``apps/bootstrap-installer/src-tauri/src/update.rs``) and the Electron desktop reads
+(``electron/update-marker.ts``) is the single lock for **all** update entrypoints.
+Format and location are byte-compatible with both readers: they resolve the DATA root
+(``hermes_constants.get_default_hermes_root()``, spelled ``$HERMES_HOME`` in the shell and
+Rust owners), so that is where this module looks too. See :func:`update_marker_path`.
 """
 
 from __future__ import annotations
@@ -88,11 +95,34 @@ _FILETIME_UNIX_EPOCH = 116444736000000000
 
 
 def update_marker_path() -> Path:
-    """Path of the shared update marker: always the profile-tree ROOT home.
+    """Path of the shared update marker: ``<data root>/.hermes-update-in-progress``.
 
-    A sticky or ``-p`` profile re-homes ``HERMES_HOME`` to ``<root>/profiles/<p>``; the Desktop,
-    the hand-off scripts and the Tauri updater all look at the root, so a profile-scoped marker
-    would be one the other owners never see.
+    The DATA root, resolved through ``get_default_hermes_root()``, and that is the whole point
+    of this function existing separately from the marker name: every other owner of this file
+    resolves the same root, and the two Python sites used to be the only ones that did not.
+
+    * Nine owners outside Python read the marker as a bare literal off ``$HERMES_HOME`` and none
+      of them reads this table: the Electron desktop (``apps/desktop/electron/update-marker.ts``,
+      ``remote-lifecycle.ts`` which also uses the ``.mutex`` sidecar, ``managed-ssh-update.ts``,
+      ``windows-remote-lifecycle.ts``, all reached through ``resolveDesktopHermesHome`` in
+      ``data-paths.mjs``, which normalises a ``profiles/<name>`` spelling back UP to the root
+      holding it); the Tauri updater (``apps/bootstrap-installer/src-tauri/src/paths.rs``'
+      ``update_in_progress_marker``, whose ``hermes_home()`` returns ``$HERMES_HOME`` verbatim,
+      plus twelve sites in ``update.rs``); and the two desktop-update shims
+      (``scripts/desktop-update/posix.sh`` and ``windows.ps1``), which read
+      ``$HERMES_HOME``/``$env:HERMES_HOME`` and nothing else.
+    * ``get_process_hermes_home()`` -- the process HOME, never the context-local profile
+      override -- was the wrong root for a machine guard, and on a profile-mode install it
+      resolved to ``<data root>/profiles/<launch profile>``. That put Python's claim on
+      ``.hermes-update-in-progress`` in a file no other owner has ever opened, so ``hermes
+      update`` and the desktop updater each held "the" update lock at once: the one thing this
+      marker exists to prevent. It is not a profile guard and never was; the per-profile
+      override is exactly what it must ignore.
+
+    The home ROOT, not a category-relative path, and that part is still not this module's to
+    decide: ``hermes_home_layout.DATA_ROOT_IDENTITY_FILES`` pins the name at the data root
+    because a relocation applied from Python alone would split the update lock in two rather
+    than move it, for the same nine readers.
     """
     try:
         from hermes_constants import get_default_hermes_root

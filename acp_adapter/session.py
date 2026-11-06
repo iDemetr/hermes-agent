@@ -6,7 +6,7 @@ survive process restarts and appear in ``session_search``; ``load_session`` /
 """
 from __future__ import annotations
 
-from hermes_constants import get_hermes_home, translate_cwd_for_wsl_backend, windows_path_to_wsl
+from hermes_constants import translate_cwd_for_wsl_backend, windows_path_to_wsl
 
 import copy
 import json
@@ -324,8 +324,9 @@ class SessionManager:
         acquire, so the ACP server holds ONE writer on state.db instead of two (#100896)."""
         if self._db_instance is None:
             try:
+                from hermes_state import _default_db_path
                 from hermes_state_registry import acquire
-                self._db_instance = acquire(get_hermes_home() / "state.db")
+                self._db_instance = acquire(_default_db_path())
             except Exception:
                 logger.debug("SessionDB unavailable for ACP persistence", exc_info=True)
         if self._db_instance is not None and not self._cwd_backfilled:

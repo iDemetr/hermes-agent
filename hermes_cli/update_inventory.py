@@ -214,7 +214,11 @@ def _collect_gateway_runtimes(plan: UpdatePlan, profile_homes: list, seen: set[i
                 pid = live_gateway_pid_for_home(home)
                 if pid is None or pid in seen:
                     continue
-                record = read_runtime_status(home / "gateway_state.json") or {}
+                from hermes_constants import get_hermes_home_path
+
+                record = read_runtime_status(
+                    get_hermes_home_path("gateway_state.json", category="state", home=home)
+                ) or {}
                 seen.add(pid)
                 sup = supervisor(pid)
             plan.runtimes.append(_runtime("gateway", profile, pid, sup, record.get("code_sha"), record.get("code_version")))

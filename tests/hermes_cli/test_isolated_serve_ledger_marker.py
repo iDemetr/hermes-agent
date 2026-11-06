@@ -4,6 +4,12 @@ Desktop's attach-first discovery reads ``spawn-ledger.json`` and attaches to any
 serve. ``hermes serve --isolated`` (the backend another machine's Desktop spawns over SSH) opts out
 of the host singleton on the CLI side, so the ledger row must carry that fact as a structured field
 for Desktop to honour it too. Real processes against a temp ``HERMES_HOME``; no mocks.
+
+The ledger is a DATA-root artifact at ``<data root>/state/spawn-ledger.json``
+(``hermes_home_layout.DATA_ROOT_ENTRIES``), and ``HERMES_HOME`` here names a bare root whose
+``profiles/default`` is not live, so that root IS the data root. Nothing in this file creates
+``state/``: the writer's own ``mkdir_under_hermes_home`` does, which is why a real child process
+rather than a stubbed resolver is what makes the path assertion here worth anything.
 """
 
 import json
@@ -59,7 +65,10 @@ def test_isolated_serve_ledger_row_is_marked_and_ordinary_serve_is_not(tmp_path)
     for key in ("HERMES_DESKTOP", "HERMES_PARENT_PID", "HERMES_PARENT_START_MARKER",
                 "HERMES_DASHBOARD_SESSION_TOKEN", "HERMES_SPAWN"):
         env.pop(key, None)
-    ledger = home / "spawn-ledger.json"
+    # The data root this child resolves: `HERMES_HOME` names a bare root whose
+    # `profiles/default` is not live, so `get_default_hermes_root()` answers the root verbatim
+    # and the ledger lands in the `state/` category the data-root contract places it in.
+    ledger = home / "state" / "spawn-ledger.json"
 
     # Ordinary first: started second it would attach to the isolated one and exit.
     launches = [("ordinary", []), ("isolated", ["--isolated"])]

@@ -420,9 +420,10 @@ class GoogleChatAdapter(BasePlatformAdapter):
         self._clarify_state, self._rate_limit_hits = {}, {}
         # Last inbound thread per space: DMs get a NEW thread per top-level message but users
         # see one conversation, so thread_id leaves the source (stable session key) and is cached here.
-        self._last_inbound_thread: dict[str, str] = {}
-        from hermes_constants import get_hermes_home as _get_hermes_home
-        self._thread_count_store = _ThreadCountStore(_get_hermes_home() / "google_chat_thread_counts.json")
+        self._last_inbound_thread: Dict[str, str] = {}
+        from hermes_constants import get_hermes_home_path
+        self._thread_count_store = _ThreadCountStore(
+            get_hermes_home_path("google_chat_thread_counts.json", category="platforms"))
         # In-flight typing-card creates per chat_id: reserved BEFORE the API call so
         # concurrent _keep_typing calls wait instead of duplicating cards.
         self._typing_card_inflight: dict[str, asyncio.Event] = {}
@@ -536,8 +537,8 @@ class GoogleChatAdapter(BasePlatformAdapter):
     # -- bot identity --------------------------------------------------------
     def _bot_id_cache_path(self) -> _Path:
         """Resolved at call time so multiplexed profiles don't share one cache file."""
-        from hermes_constants import get_hermes_home as _get_hermes_home
-        return _get_hermes_home() / "google_chat_bot_id.json"
+        from hermes_constants import get_hermes_home_path
+        return get_hermes_home_path("google_chat_bot_id.json", category="platforms")
 
     def _load_cached_bot_id(self) -> Optional[str]:
         try:

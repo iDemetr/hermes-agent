@@ -793,7 +793,25 @@ _ROOT_CREDENTIAL_PATHS = (
     # Whole conversation history (every secret ever pasted into a chat) and the copied browser
     # cookie/login store; sessions/ is the legacy transcript dir. SQLite sidecars are listed
     # too: WAL mode touches state.db-wal on every write, so recency trust alone would leak them.
-    "sessions", "browser-profile", *_sqlite_files("state.db"), *_sqlite_files("kanban.db"))
+    "sessions", "browser-profile", *_sqlite_files("state.db"), *_sqlite_files("kanban.db"),
+    # Forward-looking: the ``state/`` spelling of three PINNED identity files, declared before the
+    # relocation that moves them. Derived spellings cannot be used yet — the contract places none
+    # of them under ``state/``, so the resolver refuses them — and a denylist that only knows the
+    # root spelling would silently stop blocking the session store once they land.
+    os.path.join("state", ".env"), os.path.join("state", "auth.json"),
+    *_sqlite_files(os.path.join("state", "state.db")),
+    # Forward-looking: the ``platforms/`` spelling of a root-credential row above whose contract row
+    # moves it. ``google_token.json`` is the live one — it IS a Google OAuth refresh token, and a
+    # denylist that still knows only the root spelling stops blocking the moment the store lands
+    # under ``platforms/google_chat/``. Spelled as a destination, not resolved, for the same reason
+    # the ``state/`` rows are: this list is built at import, before any home is known.
+    #
+    # ``slack_tokens.json`` is deliberately NOT here, and neither is its destination: it has no root
+    # rung in this list either, so adding only the destination would make an unmigrated home
+    # DELIVERABLE at a moment when it used to be blocked — the guard getting stricter because of an
+    # unrelated data move, with nothing to explain it. Curating that name into the root list is a
+    # separate, deliberate decision; closing a relocation regression is not the place to make it.
+    os.path.join("platforms", "google_chat", "token.json"))
 
 
 def _profile_cache_roots() -> list[Path]:
@@ -869,10 +887,21 @@ def _media_delivery_recency_seconds() -> float:
     return _or_default(lambda: max(0.0, float(custom)) if custom else default, default)
 
 
-def _kanban_board_db_paths() -> list[Path]:
-    """Named-board ``kanban.db`` stores (+ sidecars): they sit beside the ATTACHMENTS dir
-    ``_kanban_attachment_roots`` allowlists and hold every task, comment and run transcript."""
-    return [board / name for board in _kanban_board_dirs() for name in _sqlite_files("kanban.db")]
+def _kanban_board_db_paths() -> List[Path]:
+    """Every board's ``kanban.db`` (+ sidecars): the denylist side of the attachment allowlist.
+
+    The default board's store is the contract's DATA-root entry, so its path comes from
+    ``get_data_root_path``; the named ones sit beside the ATTACHMENTS dir
+    ``_kanban_attachment_roots`` allowlists. Both halves are here because of the non-strict
+    delivery mode: it allows anything the denylist does not name, so a relocation that left
+    the default board's new path off this list would hand a model a way to read every task,
+    comment and run transcript on the shared board.
+    """
+    from hermes_constants import get_data_root_path
+
+    default = get_data_root_path("kanban.db", category="kanban", root=_kanban_root())
+    return [*(default.parent / name for name in _sqlite_files(default.name)),
+            *(board / name for board in _kanban_board_dirs() for name in _sqlite_files("kanban.db"))]
 
 
 def _media_delivery_denied_paths() -> list[Path]:

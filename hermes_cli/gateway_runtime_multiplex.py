@@ -29,10 +29,10 @@ def default_gateway_home_for(home: Path) -> Path | None:
     profile *home*.
 
     The default gateway of a migrated install runs as the root's DEFAULT profile, so its control
-    pipe, its lock and its runtime record live under ``<root>/profiles/default`` — the root itself
-    holds no gateway runtime state. A root without a live default profile (a pre-move monolith,
-    Docker's ``/opt/data``) keeps its own home, and a home that is not a named profile under a root
-    has no default gateway at all.
+    pipe, its lock and its ``gateway_state.json`` live under ``<root>/profiles/default`` — the root
+    itself holds no gateway runtime state. A root without a live default profile (a pre-move
+    monolith, Docker's ``/opt/data``) keeps its own home, and a home that is not a named profile
+    under a root has no default gateway at all.
     """
     root = multiplexer_root_for(home)
     if root is None:
@@ -71,9 +71,12 @@ def multiplexer_serves_home(home: Path) -> Path | None:
     verdict = host_serves_named_profile(gateway_home, home)
     if verdict is not None:
         return gateway_home if verdict else None
+    from hermes_constants import get_hermes_home_path
     from gateway.status import read_runtime_status
     from hermes_cli.profiles import normalize_profile_name
-    served = (read_runtime_status(gateway_home / "gateway_state.json") or {}).get("served_profiles")
+    runtime = read_runtime_status(
+        get_hermes_home_path("gateway_state.json", category="state", home=gateway_home))
+    served = (runtime or {}).get("served_profiles")
     if not isinstance(served, list):
         return None
     names = {normalize_profile_name(str(p)) for p in served if p}

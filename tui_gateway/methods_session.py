@@ -87,8 +87,9 @@ def _make_agent_in_context(sid: str, key: str, **kwargs):
 def _profile_session_db(profile_home):
     """``(db, owns)``: a DEDICATED handle on ``profile_home``'s state.db, else the shared launch db."""
     if profile_home:
+        from hermes_state import default_db_path_for
         from hermes_state_registry import acquire
-        return acquire(Path(profile_home) / "state.db"), True
+        return acquire(default_db_path_for(profile_home)), True
     return _get_db(), False
 
 
@@ -550,11 +551,16 @@ def _(rid, params: dict, db) -> dict:
         from pathlib import Path
 
         from hermes_cli.session_listing import show_subagent_sessions
+        from hermes_constants import profile_home_for_store
 
         # ``sessions.show_subagents`` (the store's own profile config) re-admits delegate runs (#97202).
         # A store without a path has no profile config to read, so it keeps the default shape.
+        # The profile home comes from :func:`profile_home_for_store`, never from ``.parent``: on a
+        # migrated store the parent IS the ``state`` category, so ``<profile>/state/config.yaml``
+        # was read, found nothing, and a profile that had explicitly enabled the setting was
+        # reported as having it off (``DEFAULT_CONFIG``) rather than as set.
         db_path = getattr(db, "db_path", None)
-        include_subagents = bool(db_path) and show_subagent_sessions(Path(db_path).parent)
+        include_subagents = bool(db_path) and show_subagent_sessions(profile_home_for_store(Path(db_path)))
         rows = _listing_rows(db, max(limit * 2, 200), include_hidden=_flag(params, "include_hidden"),
                              include_subagents=include_subagents)[:limit]
         # No live_message_count here on purpose: the bulk listing serves rows whose open

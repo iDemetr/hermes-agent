@@ -265,7 +265,7 @@ SKILLS_GUIDANCE = (
 
 KANBAN_GUIDANCE = (
     "# Kanban task execution protocol\n"
-    "You have been assigned ONE task from the shared board at `~/.hermes/kanban.db`. Your task id is in "
+    "You have been assigned ONE task from the shared board at `~/.hermes/kanban/kanban.db`. Your task id is in "
     "`$HERMES_KANBAN_TASK`; your workspace is `$HERMES_KANBAN_WORKSPACE`. The `kanban_*` tools in your schema are your "
     "primary coordination surface — they write directly to the shared SQLite DB and work regardless of terminal "
     "backend (local/docker/modal/ssh).\n"
@@ -1095,7 +1095,8 @@ _SKILLS_SNAPSHOT_VERSION = 4
 
 
 def _skills_prompt_snapshot_path() -> Path:
-    return get_hermes_home() / ".skills_prompt_snapshot.json"
+    from hermes_constants import get_hermes_cache_path
+    return get_hermes_cache_path(".skills_prompt_snapshot.json")
 
 
 def clear_skills_system_prompt_cache(*, clear_snapshot: bool = False) -> None:

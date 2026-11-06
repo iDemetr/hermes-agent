@@ -46,6 +46,16 @@ def _watcher_home() -> Path:
     return Path(override if isinstance(override, str) and override else _hermes_home)
 
 
+def _watcher_entry(name: str, category: str) -> Path:
+    """Where the contract puts *name* under the watcher home, at call time.
+
+    The watcher joins plain names onto a home; a contract-placed entry is not a plain join, so it
+    asks. The import is local to keep ``hermes_constants`` off this module's import path."""
+    from hermes_constants import get_hermes_home_path
+
+    return get_hermes_home_path(name, category=category, home=_watcher_home())
+
+
 def _watcher_mtime_ns(path: Path):
     """``st_mtime_ns`` of ``path``, or None when it cannot be stat'ed."""
     try:
@@ -56,6 +66,37 @@ def _watcher_mtime_ns(path: Path):
 
 def _home_mtime_ns(*parts: str):
     return _watcher_mtime_ns(_watcher_home().joinpath(*parts))
+
+
+
+
+def _projects_db_paths(home: Path) -> tuple[Path, Path]:
+    """``projects.db`` and its ``-wal`` under *home*, both derived from ONE contract answer.
+
+    The sidecar is ADJACENT -- SQLite resolves ``-wal`` against the exact database path -- so it is
+    taken from the database's own parent rather than resolved a second time: there is then no way
+    for a contract change to separate the two and leave the watcher watching a WAL nobody writes.
+    """
+    from hermes_constants import get_hermes_home_path
+
+    db = get_hermes_home_path("projects.db", category="state", home=home)
+    return db, db.with_name("projects.db-wal")
+
+
+def _state_db_paths(home: Path) -> tuple[Path, Path]:
+    """``state.db`` and its ``-wal`` under *home*, both derived from ONE ladder answer.
+
+    The live store is ``state/state.db`` once the migration has moved it, the root
+    spelling until then (root for a fresh home): ``default_db_path_for`` picks
+    whichever exists, so the watcher follows the same store the readers open.
+    The sidecar is ADJACENT -- SQLite resolves ``-wal`` against the exact database
+    path -- so it is taken from the database's own name rather than resolved a
+    second time, exactly like :func:`_projects_db_paths`.
+    """
+    from hermes_state import default_db_path_for
+
+    db = default_db_path_for(home)
+    return db, db.with_name(db.name + "-wal")
 
 
 def _newest_mtime_ns(paths) -> int | None:
@@ -283,10 +324,10 @@ def _sessions_sig():
     change signal. Hashing only those rows avoids false Desktop refreshes from
     unrelated state.db writes such as gateway heartbeats.
     """
-    return tuple(
-        _session_db_content_sig(root / "state.db")
+    return _newest_mtime_ns(
+        path
         for root in (_watcher_home(), *_served_profile_homes)
-    )
+        for path in _state_db_paths(root))
 
 
 def _projects_sig():
@@ -294,10 +335,8 @@ def _projects_sig():
     sibling profile. The CLI and other windows write projects.db directly — nothing in
     their process touches this gateway's transports — so the file is the only shared
     signal, exactly like state.db (#53046, #56757)."""
-    return _files_sig(
-        root / name
-        for root in (_watcher_home(), *_served_profile_homes)
-        for name in ("projects.db", "projects.db-wal"))
+    paths = [path for root in (_watcher_home(), *_served_profile_homes) for path in _projects_db_paths(root)]
+    return _newest_mtime_ns(paths)
 
 
 def _pairing_sig():
@@ -352,10 +391,18 @@ def _bot_relay_outbox_sig():
     signal, exactly like the pairing store. See #92760, #93091.
     """
     global _bot_relay_outbox_seen
-    home = _watcher_home()
-    root = home.parent.parent if home.parent.name == "profiles" else home
+    import contextlib
+
+    from tools.bot_mode_probe import _hermes_root
+    from tools.bot_relay import relay_root
+
+    # ``_hermes_root`` is the writer's own climb (tools.bot_mode_dm reaches enqueue_envelope
+    # through it), so reader and writer cannot drift: ``relay_root`` resolves the contract row
+    # only for the DATA root and plain-joins anything else, so without the climb a multiplexed
+    # profile's watcher would read ``<profile>/bot_relay/outbox`` while the agent writes to the
+    # data root's.
     with contextlib.suppress(OSError):
-        for entry in (root / "bot_relay" / "outbox").iterdir():
+        for entry in (relay_root(_hermes_root(_watcher_home())) / "outbox").iterdir():
             if entry.name.endswith(".json"):
                 _bot_relay_outbox_seen = max(_bot_relay_outbox_seen, _watcher_mtime_ns(entry) or 0)
     return _bot_relay_outbox_seen or None
@@ -382,10 +429,15 @@ _CHANGE_WATCHES: dict[str, tuple[float, Any, Any]] = {
     # Projects created/switched by CLI or agent tooling write projects.db without any
     # state.db movement, so sessions.changed never fires and the desktop Projects
     # sidebar goes stale until a manual refresh (#56757).
-    "platforms.changed": (2.0, lambda: _home_mtime_ns("gateway_state.json"), dict),
-    "projects.changed": (2.0, _projects_sig, dict),
-    "pairing.changed": (2.0, _pairing_sig, dict),
-    "skills.changed": (2.0, _skills_sig, dict),
+    "platforms.changed": (
+        2.0,
+        lambda: _watcher_mtime_ns(
+            _watcher_entry("gateway_state.json", "state")
+        ),
+        lambda: {},
+    ),
+    "projects.changed": (2.0, _projects_sig, lambda: {}),
+    "pairing.changed": (2.0, _pairing_sig, lambda: {}),
     # 1s so a queued DM envelope reaches the Desktop's push-triggered drain fast.
     "bot_relay.outbox.pending": (1.0, _bot_relay_outbox_sig, dict)}
 

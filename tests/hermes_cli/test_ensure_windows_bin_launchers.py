@@ -259,6 +259,33 @@ def test_profile_session_still_heals_the_shared_bin(tmp_path, monkeypatch):
     assert not (home / "profiles" / "work" / "bin").exists()
 
 
+def test_split_install_heals_into_the_install_root(tmp_path, monkeypatch):
+    """A machine that separates APP_DATA from USER_DATA still heals.
+
+    The gate compares the checkout's parent against the anchor, and the anchor
+    used to be the data root. On a split install the two never matched, so the
+    heal silently skipped on every process start and the launchers a previous
+    update had written into user data stayed there.
+    """
+    data_root = tmp_path / "userdata" / "current"
+    install_root = tmp_path / "appdata" / "hermes"
+    root = install_root / "hermes-agent"
+    (root / "venv" / "Scripts").mkdir(parents=True)
+    (root / "venv" / "Scripts" / "python.exe").write_bytes(b"MZ fake venv python")
+    (data_root / "profiles" / "default").mkdir(parents=True)
+    monkeypatch.setenv("HERMES_HOME", str(data_root / "profiles" / "default"))
+    monkeypatch.setenv("HERMES_INSTALL_DIR", str(install_root))
+    _make_store(tmp_path, monkeypatch)
+
+    restored = ensure_windows_bin_launchers(root, windows=True, user_path_entries=[])
+
+    assert len(restored) == len(_WINDOWS_BIN_LAUNCHERS)
+    for name in _WINDOWS_BIN_LAUNCHERS:
+        assert _launcher_files(install_root / "bin", name)
+    assert not (data_root / "bin").exists()
+    assert not (data_root / "profiles" / "default" / "bin").exists()
+
+
 def test_no_staging_litter_left_behind(managed_install):
     home, root = managed_install
 
@@ -315,6 +342,34 @@ def test_migration_moves_path_to_home_bin_and_strips_legacy(managed_install):
     # Legacy FILES stay: editor/ACP configs holding absolute launcher paths
     # keep working. Only the PATH entry (the sweepable resolution route) goes.
     assert (root / "bin" / "hermes.cmd").exists()
+
+
+def test_migration_strips_the_stale_data_root_bin_on_a_split_install(tmp_path, monkeypatch):
+    """A machine that split APP_DATA from USER_DATA carried its managed bin on
+    the data root. Once the payload follows the install root that entry shadows
+    the canonical one, so the migration has to take it off PATH as well."""
+    data_root = tmp_path / "userdata" / "current"
+    install_root = tmp_path / "appdata" / "hermes"
+    root = install_root / "hermes-agent"
+    (root / "venv" / "Scripts").mkdir(parents=True)
+    (data_root / "profiles" / "default").mkdir(parents=True)
+    monkeypatch.setenv("HERMES_HOME", str(data_root / "profiles" / "default"))
+    monkeypatch.setenv("HERMES_INSTALL_DIR", str(install_root))
+    _make_store(tmp_path, monkeypatch)
+    stale_bin = str(data_root / "bin")
+    state, read, write = _fake_registry([stale_bin, r"C:\Windows\system32"])
+
+    ok = migrate_windows_bin_path(
+        root, windows=True, read_user_path=read, write_user_path=write
+    )
+
+    assert ok
+    keys = [_normalize_windows_path(e) for e in state["entries"]]
+    assert _normalize_windows_path(install_root / "bin") in keys
+    assert _normalize_windows_path(stale_bin) not in keys
+    assert _normalize_windows_path(r"C:\Windows\system32") in keys
+    for name in _WINDOWS_BIN_LAUNCHERS:
+        assert _launcher_files(install_root / "bin", name)
 
 
 def test_migration_works_when_only_legacy_copy_exists(tmp_path, monkeypatch):

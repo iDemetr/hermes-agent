@@ -1,6 +1,6 @@
 """Feishu document comment access-control rules: exact doc > wildcard "*" > top-level > code defaults, each field
-(enabled/policy/allow_from) falling back independently. Config ~/.hermes/feishu_comment_rules.json (mtime-cached,
-hot-reload); pairing store ~/.hermes/feishu_comment_pairing.json."""
+(enabled/policy/allow_from) falling back independently. Config ``platforms/feishu/comment_rules.json``
+(mtime-cached, hot-reload); pairing store ``platforms/feishu/comment_pairing.json``."""
 
 from __future__ import annotations
 
@@ -12,12 +12,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
-from hermes_constants import get_hermes_home
+from hermes_constants import get_hermes_home_path
 
 logger = logging.getLogger(__name__)
 
-RULES_FILE = get_hermes_home() / "feishu_comment_rules.json"
-PAIRING_FILE = get_hermes_home() / "feishu_comment_pairing.json"
+RULES_FILE = get_hermes_home_path("feishu_comment_rules.json", category="platforms")
+PAIRING_FILE = get_hermes_home_path("feishu_comment_pairing.json", category="platforms")
 _RULES_FILE_AT_IMPORT, _PAIRING_FILE_AT_IMPORT = RULES_FILE, PAIRING_FILE
 
 
@@ -25,11 +25,15 @@ def _rules_file() -> Path:
     """Active profile's rules file at call time: the patched ``RULES_FILE`` when a test changed
     it, else live profile-scoped HERMES_HOME — the multiplexed gateway serves every profile from
     one process, so the import-time constant would apply the launch profile's rules everywhere."""
-    return RULES_FILE if RULES_FILE != _RULES_FILE_AT_IMPORT else get_hermes_home() / "feishu_comment_rules.json"
+    if RULES_FILE != _RULES_FILE_AT_IMPORT:
+        return RULES_FILE
+    return get_hermes_home_path("feishu_comment_rules.json", category="platforms")
 
 
 def _pairing_file() -> Path:
-    return PAIRING_FILE if PAIRING_FILE != _PAIRING_FILE_AT_IMPORT else get_hermes_home() / "feishu_comment_pairing.json"
+    if PAIRING_FILE != _PAIRING_FILE_AT_IMPORT:
+        return PAIRING_FILE
+    return get_hermes_home_path("feishu_comment_pairing.json", category="platforms")
 
 _VALID_POLICIES = ("allowlist", "pairing")
 
@@ -157,7 +161,12 @@ def _load_pairing_approved() -> set:
 
 def _save_pairing(data: dict) -> None:
     pairing_file = _pairing_file()
-    pairing_file.parent.mkdir(parents=True, exist_ok=True)
+    # ``platforms`` is a lazy category and is never scaffolded, so the writer owns its parent —
+    # and ``mkdir_under_hermes_home`` rather than a bare mkdir, which would materialize a deleted
+    # named profile home instead of refusing it (#94590).
+    from hermes_constants import mkdir_under_hermes_home
+
+    mkdir_under_hermes_home(pairing_file.parent)
     with open(pairing_file.with_suffix(".tmp"), "w", encoding="utf-8") as f:  # windows-footgun: ok (write/append mode, not a read)
         json.dump(data, f, indent=2, ensure_ascii=False)
     pairing_file.with_suffix(".tmp").replace(pairing_file)

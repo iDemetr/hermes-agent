@@ -214,11 +214,13 @@ def _hermes_path(name: str) -> Path:
 
 
 def _get_cache_path() -> Path:
-    return _hermes_path("models_dev_cache.json")
+    from hermes_constants import get_hermes_cache_path
+    return get_hermes_cache_path("models_dev_cache.json")
 
 
 def _get_etag_path() -> Path:
-    return _hermes_path("models_dev_cache.etag")
+    from hermes_constants import get_hermes_cache_path
+    return get_hermes_cache_path("models_dev_cache.etag")
 
 
 def _quietly(what: str, fn, default=None):
