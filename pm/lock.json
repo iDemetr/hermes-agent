@@ -600,6 +600,47 @@
       },
       "version": "15.2.0"
     },
+    "ruff": {
+      "artifacts": {
+        "darwin-arm64": {
+          "sha256": "77c1df502dcfaaec52c6ce203b504b8554c88ab66ac01313410fa68ad9aafd5b",
+          "url": "https://github.com/astral-sh/ruff/releases/download/0.15.10/ruff-aarch64-apple-darwin.tar.gz"
+        },
+        "darwin-x64": {
+          "sha256": "7210e06196de876771cc0bad0f1d57678e709d039f184b491fdaa600d6a95a5e",
+          "url": "https://github.com/astral-sh/ruff/releases/download/0.15.10/ruff-x86_64-apple-darwin.tar.gz"
+        },
+        "linux-arm64": {
+          "sha256": "b775a5a09484549ac3fd377b5ce34955cf633165169671d1c4a215c113ce15df",
+          "url": "https://github.com/astral-sh/ruff/releases/download/0.15.10/ruff-aarch64-unknown-linux-gnu.tar.gz"
+        },
+        "linux-arm64-bionic": {
+          "sha256": "b775a5a09484549ac3fd377b5ce34955cf633165169671d1c4a215c113ce15df",
+          "url": "https://github.com/astral-sh/ruff/releases/download/0.15.10/ruff-aarch64-unknown-linux-gnu.tar.gz"
+        },
+        "linux-arm64-musl": {
+          "sha256": "84754f0e58f58fb123ea49b8d22b8ce2cc96e4046b7c1b1ed99f6af7fe76f8ef",
+          "url": "https://github.com/astral-sh/ruff/releases/download/0.15.10/ruff-aarch64-unknown-linux-musl.tar.gz"
+        },
+        "linux-x64": {
+          "sha256": "e3e9e5c791542f00d95edc74a506e1ac24efc0af9574de01ab338187bf1ff9f6",
+          "url": "https://github.com/astral-sh/ruff/releases/download/0.15.10/ruff-x86_64-unknown-linux-gnu.tar.gz"
+        },
+        "linux-x64-musl": {
+          "sha256": "8b0a16bae81e371c9b6176a27fdb9db1deaa04c4cfe87e8604a898cc31686500",
+          "url": "https://github.com/astral-sh/ruff/releases/download/0.15.10/ruff-x86_64-unknown-linux-musl.tar.gz"
+        },
+        "win32-arm64": {
+          "sha256": "1776bf104277b3fbb3b3e4b481655f492f6df10210e2e00cd94132e66e999bd4",
+          "url": "https://github.com/astral-sh/ruff/releases/download/0.15.10/ruff-aarch64-pc-windows-msvc.zip"
+        },
+        "win32-x64": {
+          "sha256": "6f8f9a445102107ee3c0a05c8f386bacb32238199ecbc0983b9b06c5ea3d7c5e",
+          "url": "https://github.com/astral-sh/ruff/releases/download/0.15.10/ruff-x86_64-pc-windows-msvc.zip"
+        }
+      },
+      "version": "0.15.10"
+    },
     "termux-docker": {
       "artifacts": {
         "linux-arm64-bionic": {
