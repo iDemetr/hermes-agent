@@ -342,8 +342,8 @@ correlation=sys.argv[2]
 # launch home, matching their writers.
 profile_parent=home.parent.name
 is_profile_home=(profile_parent.lower()=='profiles') if os.name=='nt' else (profile_parent=='profiles')
-install_root=home.parent.parent if is_profile_home else home
-marker_path=install_root/'.hermes-update-in-progress'
+data_root=home.parent.parent if is_profile_home else home
+marker_path=data_root/'.hermes-update-in-progress'
 status_path=home/('.update_exit_code.'+correlation)
 ready_path=home/('.update_coordinator_ready.'+correlation)
 intent_path=home/('.update_launch_intent.'+correlation)
@@ -423,7 +423,7 @@ def terminal_code():
     except ValueError:return 'malformed'
 
 def receipt():
-    directory=install_root/'logs'/'update_receipts'
+    directory=data_root/'logs'/'update_receipts'
     try:paths=sorted(directory.glob('update_*.json'),key=lambda p:p.stat().st_mtime_ns,reverse=True)
     except OSError:return None
     for path in paths:

@@ -75,7 +75,7 @@ Every top-level directory a home can hold, and what may be deleted from it. The 
 | `backups` | Operator-recoverable copies at the data root: full pre-update and pre-migration archives, and quick snapshots of cross-profile state. Each is the only copy; nothing regenerates them. | No | Created on first write |
 | `cache` | Regenerable cross-profile data. Safe to delete. | Yes | Scaffolded |
 | `state` | Cross-profile runtime state: the backup slot, install id and the TUI's boot hint. | Yes | Scaffolded |
-| `logs` | Install-wide diagnostics with no single profile owner: the update and pm receipts under logs/update_receipts/, read by the CLI (hermes pm status) and the desktop. | Yes | Created on first write |
+| `logs` | Install-wide diagnostics with no single profile owner: the update and pm receipts under logs/update_receipts/, read by the CLI (hermes pm status) and the desktop. The per-profile logs/update_receipts/ spelling is legacy; nothing writes it. | Yes | Created on first write |
 | `runtimes` | Downloaded local runtimes (llama.cpp and friends). | Yes | Created on first write |
 | `models` | Downloaded model weights. | Yes | Created on first write |
 
