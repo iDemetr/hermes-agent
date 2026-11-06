@@ -875,7 +875,7 @@ _HOME_ISH_NAMES = frozenset({
     "data_root", "install_root", "default_home", "prof", "profile_dir",
     "home_path", "source_home",
 })
-_JOINERS = frozenset({"os.path.join", "path.join"})
+_JOINERS = frozenset({"os.path.join"})  # canonicalization spells it `os.path.join`
 # The names ``hermes_home_layout.PROFILE_ROOT_ENTRIES`` relocates (``dest != name``), filled on
 # first use. The table is stdlib-only data, so importing it lazily keeps this module free of a
 # runtime dependency and the names themselves have one home: the contract.
@@ -925,7 +925,9 @@ def relocatable_home_entry(tree: ast.Module, ctx: Ctx) -> Iterable[int]:
                     and right.value in relocatable and _home_ish(node.left)):
                 yield node.lineno
         elif isinstance(node, ast.Call) and _call_name(node) in _JOINERS:
-            if (len(node.args) >= 2 and _home_ish(node.args[0])
+            # Only a DIRECT join (home + one relocatable name) is a defect, mirroring the
+            # `/` case. Deeper joins (home, "state", "state.db") are the correct spelling.
+            if (len(node.args) == 2 and _home_ish(node.args[0])
                     and isinstance(node.args[1], ast.Constant)
                     and isinstance(node.args[1].value, str)
                     and node.args[1].value in relocatable):
