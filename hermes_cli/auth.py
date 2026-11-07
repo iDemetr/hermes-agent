@@ -502,13 +502,7 @@ _AUTH_STORE_CANDIDATES: tuple[str, ...] = ("state/auth.json", "auth.json")
 
 def _auth_file_path() -> Path:
     home = get_hermes_home()
-    # ``accept`` is plain existence on purpose: an empty or corrupt store at the destination is
-    # damage ``_load_auth_store`` quarantines there, not a reason to read a different spelling.
-    path = first_existing_home_entry(
-        [home / rel for rel in _AUTH_STORE_CANDIDATES],
-        accept=Path.exists,
-        fallback=home / _AUTH_STORE_CANDIDATES[-1],
-    )
+    path = auth_store_path_for(home)
     # Seat belt: under pytest, refuse to touch the real user's auth store (tests that forgot to
     # monkeypatch HERMES_HOME or escaped the hermetic conftest). Keyed on the HOME rather than the
     # file so it covers every rung of the ladder. In production: one dict lookup.
@@ -519,6 +513,25 @@ def _auth_file_path() -> Path:
             "Set HERMES_HOME to a tmp_path in your test fixture, or run "
             "via scripts/run_tests.sh for hermetic CI-parity env.")
     return path
+
+
+def auth_store_path_for(home: str | Path) -> Path:
+    """The auth store of an EXPLICIT home, same ladder as ``_auth_file_path()``.
+
+    Named-profile and caller-scoped readers resolve through this (never from the ambient
+    ``HERMES_HOME``): a migrated home reads ``state/auth.json``, an unmigrated or fresh one the
+    root spelling served until the migration moves it. The pytest seat belt lives on
+    ``_auth_file_path()`` because it guards the AMBIENT home; a caller that passes an explicit
+    tmp home is already hermetic.
+    """
+    home = Path(home)
+    # ``accept`` is plain existence on purpose: an empty or corrupt store at the destination is
+    # damage ``_load_auth_store`` quarantines there, not a reason to read a different spelling.
+    return first_existing_home_entry(
+        [home / rel for rel in _AUTH_STORE_CANDIDATES],
+        accept=Path.exists,
+        fallback=home / _AUTH_STORE_CANDIDATES[-1],
+    )
 
 
 def _global_auth_file_path() -> Optional[Path]:

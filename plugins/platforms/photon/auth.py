@@ -27,7 +27,6 @@ except ImportError:  # pragma: no cover - httpx is a hermes dependency
     httpx = None  # type: ignore[assignment]
 
 from gateway.platforms._shared import get_scoped_secret as _get_scoped_secret
-from hermes_constants import get_hermes_home
 import contextlib
 
 logger = logging.getLogger(__name__)
@@ -53,7 +52,8 @@ E164_RE = re.compile(r"^\+[1-9]\d{6,14}$")
 
 def _auth_json_path() -> Path:
     """The active profile's ``auth.json`` (shared with the rest of hermes-agent)."""
-    return get_hermes_home() / "auth.json"
+    from hermes_cli.auth import _auth_file_path
+    return _auth_file_path()
 
 
 def _load_auth() -> dict[str, Any]:
