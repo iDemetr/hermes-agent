@@ -30,7 +30,8 @@ from pathlib import Path
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Tuple
 from urllib.parse import urlparse
 
-from hermes_constants import OPENROUTER_BASE_URL, hermes_home_key, secure_parent_dir
+from hermes_constants import (
+    OPENROUTER_BASE_URL, first_existing_home_entry, hermes_home_key, secure_parent_dir)
 from agent.credential_persistence import sanitize_borrowed_credential_payload
 from utils import atomic_json_write, env_float, file_signature, is_truthy_value
 from hermes_cli.auth_zai_kimi import (
@@ -494,15 +495,19 @@ def _nonempty_str(value: Any) -> bool:
 # row, which is what ``get_hermes_home_path("auth.json", category="state")`` resolves through. Read-first-new: a
 # home a migration pass has already moved is served from ``state/``, and a home it has not keeps
 # the root spelling it has always used -- including a fresh home, which must keep writing the
-# root copy served until the migration moves it.
+# root copy served until the migration moves it. The walk itself is
+# ``hermes_constants.first_existing_home_entry``; this constant is only the order it takes.
 _AUTH_STORE_CANDIDATES: tuple[str, ...] = ("state/auth.json", "auth.json")
 
 
 def _auth_file_path() -> Path:
     home = get_hermes_home()
-    path = next(
-        (candidate for rel in _AUTH_STORE_CANDIDATES if (candidate := home / rel).exists()),
-        home / _AUTH_STORE_CANDIDATES[-1],
+    # ``accept`` is plain existence on purpose: an empty or corrupt store at the destination is
+    # damage ``_load_auth_store`` quarantines there, not a reason to read a different spelling.
+    path = first_existing_home_entry(
+        [home / rel for rel in _AUTH_STORE_CANDIDATES],
+        accept=Path.exists,
+        fallback=home / _AUTH_STORE_CANDIDATES[-1],
     )
     # Seat belt: under pytest, refuse to touch the real user's auth store (tests that forgot to
     # monkeypatch HERMES_HOME or escaped the hermetic conftest). Keyed on the HOME rather than the

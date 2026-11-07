@@ -79,6 +79,33 @@ def test_a_fresh_home_writes_the_identity_marker_spelling(home):
         "openrouter"]["api_key"] == "fresh"
 
 
+def test_the_reader_hands_the_ladder_to_the_shared_helper(home, monkeypatch):
+    """The ladder is data, not a second walk: ``_auth_file_path`` must hand the destination-first
+    candidate order and the root fallback to ``hermes_constants.first_existing_home_entry``.
+
+    Pinning the call (not the helper's internals) is what keeps this the only walk of the two
+    spellings: a re-ordered constant or a dropped ``fallback`` shows up here as an argument change.
+    """
+    import hermes_constants
+
+    seen = {}
+
+    def recorder(candidates, *, accept=None, fallback):
+        seen["candidates"] = list(candidates)
+        seen["accept"] = accept
+        seen["fallback"] = fallback
+        return hermes_constants.first_existing_home_entry(
+            candidates, accept=accept, fallback=fallback)
+
+    monkeypatch.setattr(auth, "first_existing_home_entry", recorder)
+    _write_store(home / "state" / "auth.json", "new")
+
+    assert auth._auth_file_path() == home / "state" / "auth.json"
+    assert seen["candidates"] == [home / "state" / "auth.json", home / "auth.json"]
+    assert seen["fallback"] == home / "auth.json"
+    assert seen["accept"] is Path.exists
+
+
 def test_the_global_root_store_is_not_part_of_the_ladder(tmp_path, monkeypatch):
     """The data root's ``auth.json`` is its own contract row and keeps its own spelling: a
     profile-mode read-only fallback must not follow a relocation meant for the profile side, or a
