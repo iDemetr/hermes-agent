@@ -185,6 +185,16 @@ def test_parent_live_home_keeps_a_legacy_root_store(tmp_path):
     assert delegate_tool._parent_live_home(parent) == home
 
 
+def test_parent_live_home_handles_a_home_literally_named_state(tmp_path):
+    """A profile home named ``state`` must not lose its own name to the ``state/`` tail."""
+    home = tmp_path / "state"
+    home.mkdir()
+    (home / "config.yaml").write_text("profile: state\n", encoding="utf-8")
+    parent = SimpleNamespace(_session_db=SimpleNamespace(db_path=home / "state.db"))
+
+    assert delegate_tool._parent_live_home(parent) == home
+
+
 # ---- cron ------------------------------------------------------------------
 
 
@@ -270,5 +280,16 @@ def test_pre_runtime_snapshot_reads_the_state_spelling(tmp_path):
     snap = home / "backups" / "20260101-000000-pre-update"
     (snap / "state").mkdir(parents=True)
     _create_sessions_db(snap / "state" / "state.db", 1.0, ledger=False)
+
+    assert guard._pre_runtime_snapshot(home) == snap.name
+
+
+def test_pre_runtime_snapshot_reads_the_legacy_root_spelling(tmp_path):
+    """A snapshot taken BEFORE the migration has no ``state/`` dir: the store sits at the
+    snapshot root, and the guard must still name it as the recovery point."""
+    home = tmp_path / "profile"
+    snap = home / "backups" / "20260101-000000-pre-update"
+    snap.mkdir(parents=True)
+    _create_sessions_db(snap / "state.db", 1.0, ledger=False)
 
     assert guard._pre_runtime_snapshot(home) == snap.name

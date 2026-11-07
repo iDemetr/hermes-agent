@@ -567,7 +567,7 @@ def first_existing_home_entry(
     candidates: Sequence[Path],
     *,
     accept: Callable[[Path], bool] | None = None,
-    fallback: Path | None = None,
+    fallback: Path,
 ) -> Path:
     """The first candidate the caller's predicate accepts, else ``fallback``.
 
@@ -581,16 +581,22 @@ def first_existing_home_entry(
     over the real secret store; ``state.db`` keeps plain existence because a zeroed database is
     a damage signature the store has to open and quarantine, not a state to skip past.
 
-    ``fallback`` is what a home holding NEITHER copy resolves. For the current ladders that is
-    still the root spelling: a fresh home must create the file the rest of the tree reads there
-    until a migration moves it. It defaults to ``candidates[0]`` (the destination) only for a
-    ladder whose fresh homes really do start at the destination.
+    ``fallback`` is required and is what a home holding NEITHER copy resolves: a fresh home must
+    be given an explicit answer rather than inheriting the destination by accident. For the
+    current ladders that answer is still the root spelling, because a fresh home must create the
+    file the rest of the tree reads there until a migration moves it.
+
+    This helper and :func:`get_hermes_home_path` answer a both-copies home in OPPOSITE orders —
+    this one takes the first accepted candidate in list order (destination first), while the
+    generic resolver prefers a populated legacy root copy — and they also answer a fresh home
+    differently. It is the store/name ladder, not a replacement for the generic home-entry
+    resolver.
     """
     accepts = accept or Path.exists
     for candidate in candidates:
         if accepts(candidate):
             return candidate
-    return fallback if fallback is not None else candidates[0]
+    return fallback
 
 
 # The category whose home-root entries a reader resolves by NAME rather than by spelling

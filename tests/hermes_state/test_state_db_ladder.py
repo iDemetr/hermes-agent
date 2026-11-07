@@ -13,8 +13,8 @@ The three home shapes the ladder has to answer, and why the fallback is the ROOT
 * fresh — neither exists, and resolving to the root spelling is what makes the first write
   land where the rest of the tree (and legacy-volume detection) already looks. The
   destination wins only once a migration pass has actually moved the store, which is why
-  ``fallback`` is not the shared helper's default. End-to-end coverage of the same rule:
-  ``tests/hermes_state/test_state_db_location_ladder.py``.
+  ``fallback`` is required rather than defaulting to the destination. End-to-end coverage of
+  the same rule: ``tests/hermes_state/test_state_db_location_ladder.py``.
 
 The predicate is plain existence on purpose: a zero-byte ``state.db`` is a damage signature
 the store opens and quarantines, not an empty stub to skip past (unlike ``.env``).
@@ -50,22 +50,22 @@ def test_the_destination_wins_when_both_spellings_exist(tmp_path):
     destination.write_bytes(b"")
     legacy.write_bytes(b"")
 
-    assert first_existing_home_entry(_candidates(tmp_path)) == destination
+    assert first_existing_home_entry(_candidates(tmp_path), fallback=legacy) == destination
 
 
 def test_the_legacy_spelling_is_served_while_the_destination_is_absent(tmp_path):
     """An unmigrated home keeps the store it has rather than resolving to a path nobody wrote."""
     legacy = _spell(tmp_path, "state.db")
 
-    assert first_existing_home_entry(_candidates(tmp_path)) == legacy
+    assert first_existing_home_entry(_candidates(tmp_path), fallback=legacy) == legacy
 
 
-def test_nothing_present_takes_the_first_candidate_unless_a_fallback_is_given(tmp_path):
-    """Two callers, two fresh-home answers: the default is the destination, and a ladder whose
-    fresh home must create the root copy says so with ``fallback``."""
+def test_nothing_present_resolves_the_required_fallback(tmp_path):
+    """Two callers, two fresh-home answers: the destination or the root copy, whichever the
+    caller passes — the helper has no implicit default that could choose one by accident."""
     destination, legacy = _candidates(tmp_path)
 
-    assert first_existing_home_entry(_candidates(tmp_path)) == destination
+    assert first_existing_home_entry(_candidates(tmp_path), fallback=destination) == destination
     assert first_existing_home_entry(_candidates(tmp_path), fallback=legacy) == legacy
 
 
@@ -77,9 +77,9 @@ def test_the_predicate_decides_not_existence(tmp_path):
     destination.write_bytes(b"")
     legacy.write_bytes(b"")
 
-    assert first_existing_home_entry(_candidates(tmp_path)) == destination
+    assert first_existing_home_entry(_candidates(tmp_path), fallback=legacy) == destination
     assert first_existing_home_entry(
-        _candidates(tmp_path), accept=lambda path: path == legacy
+        _candidates(tmp_path), accept=lambda path: path == legacy, fallback=destination
     ) == legacy
     assert first_existing_home_entry(
         _candidates(tmp_path), accept=lambda _path: False, fallback=legacy
@@ -113,7 +113,7 @@ def test_backup_sqlite_keeps_the_contract_ladder():
     from hermes_cli import backup_sqlite
 
     contract = (home_layout.classify(home_layout.PROFILE, "state.db")[1], "state.db")
-    assert hermes_state._STATE_DB_CANDIDATES == contract
+    assert hermes_state._STATE_DB_CANDIDATES == ("state/state.db", "state.db")
     assert backup_sqlite._STATE_DB_CANDIDATES == contract
 
 

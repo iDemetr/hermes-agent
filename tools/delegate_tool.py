@@ -80,11 +80,21 @@ def _parent_live_home(parent_agent: Any) -> Optional[Path]:
 
         db_path = Path(parent_db)
         parts = db_path.parts
+        existing: Optional[Path] = None
         for rel in contract_relpaths("state.db"):
             tail = Path(rel).parts
             if len(parts) > len(tail) and parts[-len(tail):] == tail:
-                return Path(*parts[:-len(tail)])
-        return db_path.parent
+                prefix = Path(*parts[:-len(tail)])
+                # A home can itself be named ``state``, in which case the longer
+                # ``state/state.db`` tail also matches the path of the shorter,
+                # legacy spelling and would climb one level too far. A real home
+                # carries ``config.yaml``; prefer that over the plain
+                # "the directory exists" arm, which both candidates satisfy.
+                if (prefix / "config.yaml").is_file():
+                    return prefix
+                if existing is None and prefix.is_dir():
+                    existing = prefix
+        return existing or db_path.parent
     if parent_db is not None:
         logger.debug(
             "delegate_task: parent _session_db.db_path is %r (not a str/Path); "
