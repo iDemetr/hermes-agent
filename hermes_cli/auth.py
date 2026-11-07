@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Tuple
 from urllib.parse import urlparse
 
+import hermes_home_layout as home_layout
 from hermes_constants import (
     OPENROUTER_BASE_URL, first_existing_home_entry, hermes_home_key, secure_parent_dir)
 from agent.credential_persistence import sanitize_borrowed_credential_payload
@@ -492,12 +493,16 @@ def _nonempty_str(value: Any) -> bool:
 
 # Transitional reader ladder for the auth store, new spelling first. ``auth.json`` is no longer a
 # PINNED identity name in ``hermes_home_layout``; the contract now carries its ``PROFILE_ROOT_ENTRIES``
-# row, which is what ``get_hermes_home_path("auth.json", category="state")`` resolves through. Read-first-new: a
-# home a migration pass has already moved is served from ``state/``, and a home it has not keeps
-# the root spelling it has always used -- including a fresh home, which must keep writing the
-# root copy served until the migration moves it. The walk itself is
-# ``hermes_constants.first_existing_home_entry``; this constant is only the order it takes.
-_AUTH_STORE_CANDIDATES: tuple[str, ...] = ("state/auth.json", "auth.json")
+# row, and the DESTINATION below is read off that row rather than spelled again here -- so moving
+# the row moves every rung of the ladder. Read-first-new: a home a migration pass has already moved
+# is served from ``state/``, and a home it has not keeps the root spelling it has always used --
+# including a fresh home, which must keep writing the root copy served until the migration moves
+# it. The walk itself is ``hermes_constants.first_existing_home_entry``; this constant is only the
+# order it takes. The second candidate is the legacy root spelling and is the only literal: no
+# contract row names it, because a migrated home is not supposed to have it.
+_AUTH_STORE_CANDIDATES: tuple[str, ...] = (
+    home_layout.classify(home_layout.PROFILE, "auth.json")[1], "auth.json",
+)
 
 
 def _auth_file_path() -> Path:

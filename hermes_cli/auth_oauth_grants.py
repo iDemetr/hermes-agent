@@ -219,7 +219,8 @@ def strip_cloned_single_use_oauth_grants(profile_dir: Path) -> dict[str, Any]:
     "files": [...]}`` of what was stripped. Never raises: a clone must not fail because hygiene
     could not run — the caller logs the summary.
     """
-    from hermes_cli.auth import _same_path, _save_auth_store
+    from hermes_cli.auth import (
+        _global_auth_file_path, _same_path, _save_auth_store, auth_store_path_for)
     stripped: dict[str, Any] = {"pool": [], "providers": [], "files": []}
     profile_dir = Path(profile_dir)
     for name in SINGLE_USE_OAUTH_SINGLETON_FILES:
@@ -230,17 +231,21 @@ def strip_cloned_single_use_oauth_grants(profile_dir: Path) -> dict[str, Any]:
                 stripped["files"].append(name)
         except OSError:
             logger.debug("Could not remove cloned %s from %s", name, profile_dir, exc_info=True)
-    auth_path = profile_dir / "auth.json"
+    auth_path = auth_store_path_for(profile_dir)
     if not auth_path.is_file():
         return stripped
     # A profile auth.json that IS the shared root store (symlink / hardlink) is not a clone;
     # stripping it would delete every profile's single-use grants. _is_same_auth_store swallows
     # a samefile() OSError as "two stores", which here would fail OPEN — so resolve identity
     # positively: same path, or samefile() says so; any error refuses.
+    #
+    # BOTH sides go through the auth store's ladder. A literal ``profile_dir / "auth.json"`` read
+    # "no clone" on a profile whose store a migration already moved to ``state/``, leaving the
+    # forked grants in place; and the root side is the canonical accessor the heal pass already
+    # uses (``None`` in classic mode, where the profile store IS the root store).
     try:
-        from hermes_constants import get_default_hermes_root
-        root_auth_path = get_default_hermes_root() / "auth.json"
-        if _same_path(auth_path, root_auth_path) or (
+        root_auth_path = _global_auth_file_path()
+        if root_auth_path is None or _same_path(auth_path, root_auth_path) or (
             root_auth_path.exists() and auth_path.samefile(root_auth_path)
         ):
             return stripped

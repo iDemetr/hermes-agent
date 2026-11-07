@@ -485,9 +485,8 @@ def _(rid, params: dict) -> dict:
     return _ok(rid, {"found": False})
 
 
-def _mirror_secret(path, launch_home, name: str, wanted) -> bool:
-    """Copy the launch ``name`` file into the profile (0600) when it exists and ``wanted(src, dst)``."""
-    src, dst = launch_home / name, path / name
+def _mirror_secret(src, dst, wanted) -> bool:
+    """Copy the launch ``src`` file to the profile ``dst`` (0600) when it exists and ``wanted(src, dst)``."""
     if not (src.is_file() and wanted(src, dst)):
         return False
     import shutil
@@ -567,7 +566,7 @@ def _inherit_launch_model(path) -> bool:
 
 
 def _mirror_launch_credentials(path, params: dict) -> dict:
-    """Copy launch .env / auth.json / voice sections into a new profile (best-effort per item).
+    """Copy launch .env / auth store / voice sections into a new profile (best-effort per item).
     ``share_auth`` reports ``auth: "shared"`` and skips the auth copy; ``mirror_credentials``
     false skips everything. ``model_inherited`` is filled in by the caller."""
     share_auth = is_truthy_value(params.get("share_auth", False))
@@ -577,15 +576,23 @@ def _mirror_launch_credentials(path, params: dict) -> dict:
         return mirrored
     launch_home = get_hermes_home()
     # .env: only over the seeded comment-only stub (never a clone's secrets).
-    mirrored["env"] = _try(lambda: _mirror_secret(path, launch_home, ".env", lambda src, dst: (
+    mirrored["env"] = _try(lambda: _mirror_secret(launch_home / ".env", path / ".env",
+                                                  lambda src, dst: (
         _env_has_content(src) and not _try(lambda: _env_has_content(dst), False))), False)
     if mirrored["env"] and not is_truthy_value(params.get("clone_channels", False)):
         # Provider/tool keys are what "mirror credentials" means; the launch profile's bot tokens
         # and allowlists would make the new bot collide with it over one Telegram/Discord bot.
         _best_effort(lambda: _lazy("hermes_cli.profile_channels", "strip_channel_env_file")(path / ".env"))
     if not share_auth:  # a copy forks token state: the first refresh in either store strands the other
-        mirrored["auth"] = _try(lambda: _mirror_secret(path, launch_home, "auth.json",
-                                                       lambda src, dst: not dst.exists()), False)
+        # BOTH ends are the auth store's ladder, never a root join: on a migrated launch home the
+        # source is ``state/auth.json``, and ``launch_home / "auth.json"`` silently mirrored nothing
+        # (the store just never appeared in the new profile). The destination resolves the same
+        # way, so a fresh profile still gets the root spelling the rest of the tree reads until
+        # migration moves it.
+        from hermes_cli.auth import auth_store_path_for
+        mirrored["auth"] = _try(lambda: _mirror_secret(
+            auth_store_path_for(launch_home), auth_store_path_for(path),
+            lambda src, dst: not dst.exists()), False)
         if mirrored["auth"]:
             # Drop single-use OAuth grants (first refresh strands every sibling); they read from the
             # root grant via the pool fallback. API keys stay.

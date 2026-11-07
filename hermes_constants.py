@@ -941,6 +941,19 @@ def display_hermes_home(home: Path | None = None) -> str:
         return str(home)
 
 
+def display_hermes_path(path: Path) -> str:
+    """User-facing ``~/`` display string for a FILE under the user's home.
+
+    The file twin of :func:`display_hermes_home`, for a message that names a resolved store:
+    a message that re-spells a destination here prints a path no resolver returns (the root
+    ``auth.json`` after the store moved to ``state/``). Display only: never a stat.
+    """
+    try:  # as_posix(): same reason as display_hermes_home
+        return "~/" + Path(path).relative_to(Path.home()).as_posix()
+    except ValueError:
+        return str(path)
+
+
 def profile_cli_selector() -> str:
     """``-p <name> `` (trailing space) pinning copy-pasteable ``hermes ...`` guidance to the
     active NAMED profile, else ``""``: a bare ``hermes`` follows the sticky ``active_profile``
