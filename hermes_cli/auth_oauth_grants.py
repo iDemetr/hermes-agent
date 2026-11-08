@@ -241,10 +241,16 @@ def strip_cloned_single_use_oauth_grants(profile_dir: Path) -> dict[str, Any]:
     #
     # BOTH sides go through the auth store's ladder. A literal ``profile_dir / "auth.json"`` read
     # "no clone" on a profile whose store a migration already moved to ``state/``, leaving the
-    # forked grants in place; and the root side is the canonical accessor the heal pass already
-    # uses (``None`` in classic mode, where the profile store IS the root store).
+    # forked grants in place; and the ROOT side is the store this call is handed compared against
+    # the global root's store — decided against ``profile_dir``, never the ambient home (a clone
+    # under a classic root is still a clone). Any failure here fails closed (the clone is left).
+    # "Is this profile the global store" decides against the store THIS call was handed,
+    # never against the ambient home: a clone under a classic root is still a clone and
+    # still must be stripped. Any failure here fails closed (the clone is left alone).
     try:
-        root_auth_path = _global_auth_file_path()
+        from hermes_constants import get_default_hermes_root
+        global_root = get_default_hermes_root()
+        root_auth_path = global_root / "auth.json" if global_root else None
         if root_auth_path is None or _same_path(auth_path, root_auth_path) or (
             root_auth_path.exists() and auth_path.samefile(root_auth_path)
         ):
