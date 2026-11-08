@@ -56,7 +56,15 @@ def multiplexer_serves_home(home: Path) -> Path | None:
         return root if verdict else None
     from gateway.status import read_runtime_status
     from hermes_cli.profiles import normalize_profile_name
-    served = (read_runtime_status(root / "gateway_state.json") or {}).get("served_profiles")
+    from hermes_constants import get_hermes_home_path
+    # Asked for by name, like every other reader: a root join answers the spelling
+    # the migration moved out. This home is the multiplexer's own root.
+    served = (
+        read_runtime_status(
+            get_hermes_home_path("gateway_state.json", category="state", home=root)
+        )
+        or {}
+    ).get("served_profiles")
     if not isinstance(served, list):
         return None
     names = {normalize_profile_name(str(p)) for p in served if p}

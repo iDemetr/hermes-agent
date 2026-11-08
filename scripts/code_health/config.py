@@ -54,7 +54,6 @@ _HOME_LAYOUT_BURN_DOWN = (
     "gateway/shutdown_flush.py",
     "hermes_cli/backup.py",
     "hermes_cli/env_loader.py",
-    "hermes_cli/gateway_runtime_multiplex.py",
     "hermes_cli/left_core_migration.py",
     "hermes_cli/web_server_gateway.py",
     "hermes_cli/welcome_trial.py",
