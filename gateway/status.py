@@ -220,7 +220,7 @@ def record_start_and_check_storm(
                 try:
                     existing.append(float(line))
                 except ValueError:
-                    pass  # corrupt/truncated ledger line — skip, never fatal
+                    pass  # corrupt/truncated ledger line тАФ skip, never fatal
         existing.append(now)
         recent = [ts for ts in existing if now - ts <= window_s]
         # Ring-buffer the persisted file so it stays bounded.
@@ -278,7 +278,8 @@ _PROFILE_LABEL_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 
 def _profile_label_for_home(home: Path | str) -> Optional[str]:
-    """Best-effort label: ``<root>/profiles/<name>`` -> name, root home -> "default", else None."""
+    """Best-effort label: ``<root>/profiles/<name>`` -> name (default included), else None
+    (the bare root no longer hosts a profile)."""
     try:
         canonical = _canonical_hermes_home(home)
     except Exception:
@@ -286,11 +287,9 @@ def _profile_label_for_home(home: Path | str) -> Optional[str]:
     if canonical.parent.name == "profiles" and _PROFILE_LABEL_RE.match(canonical.name):
         return canonical.name
     import hermes_constants
-    default_homes = (hermes_constants.get_default_hermes_root, _get_platform_default_hermes_home)
-    for default_home in default_homes:
-        with contextlib.suppress(Exception):
-            if _same_hermes_home(canonical, default_home()):
-                return "default"
+    with contextlib.suppress(Exception):
+        if _same_hermes_home(canonical, hermes_constants.get_default_profile_home()):
+            return "default"
     return None
 
 
@@ -407,7 +406,7 @@ def terminate_pid(
     killed svchost.exe); POSIX optional, but a provided mismatch refuses the kill everywhere.
 
     On POSIX an expectation is optional, but when the caller provides one and it no longer matches the live
-    process, the kill is refused on every platform — a mismatched fingerprint always means the PID was
+    process, the kill is refused on every platform тАФ a mismatched fingerprint always means the PID was
     recycled. See #89614.
     """
     if force and (_IS_WINDOWS or expected_start_time is not None):
@@ -448,8 +447,8 @@ def _start_times_agree(current: Any, *recorded: Any) -> bool:
 
 
 # Same-host start-time readings can drift by ~1 s between the claim-time and a later liveness read
-# (macOS ``kern.boottime`` adjustment, #117505). Both fingerprint scales are ×100 (Linux /proc ticks,
-# psutil centiseconds), so 200 means 2 s on either platform — a recycled PID is essentially never
+# (macOS ``kern.boottime`` adjustment, #117505). Both fingerprint scales are ├Ч100 (Linux /proc ticks,
+# psutil centiseconds), so 200 means 2 s on either platform тАФ a recycled PID is essentially never
 # that close to the original's start time.
 START_TIME_DRIFT_TOLERANCE = 200
 
@@ -478,14 +477,14 @@ def _get_process_start_time(pid: int) -> Optional[int]:
 
     On Linux this is field 22 of ``/proc/<pid>/stat`` (start time in clock
     ticks since boot, an int).  On platforms without ``/proc`` (macOS, Windows)
-    we fall back to ``psutil.Process(pid).create_time()`` — a float epoch
-    timestamp — quantized to an int (centiseconds) for stable equality.
+    we fall back to ``psutil.Process(pid).create_time()`` тАФ a float epoch
+    timestamp тАФ quantized to an int (centiseconds) for stable equality.
 
     The two sources are never mixed on a single platform: ``/proc`` always
     succeeds first on Linux, and always fails on macOS/Windows so psutil is
     always used there.  Because the guard only compares the value recorded at
     spawn against the live value *on the same host*, the differing units across
-    platforms are irrelevant — only same-source equality matters.
+    platforms are irrelevant тАФ only same-source equality matters.
     """
     stat_path = Path(f"/proc/{pid}/stat")
     try:
@@ -513,7 +512,7 @@ def _read_process_cmdline(pid: int) -> Optional[str]:
     """Process command line as one string: /proc, then psutil, then ``ps``.
 
     Order is by cost, and this runs per live gateway on every roster/status poll. ``psutil`` reads
-    the process table in-process (a ``sysctl`` on macOS) where ``ps`` costs a fork+exec — measured
+    the process table in-process (a ``sysctl`` on macOS) where ``ps`` costs a fork+exec тАФ measured
     0.02ms against 4.2ms on macOS for the same string. It cannot always answer: on macOS it raises
     ``AccessDenied`` for a process owned by another user, which ``ps`` still reports, so ``ps``
     stays as the fallback rather than being replaced."""
@@ -556,11 +555,11 @@ def _gateway_command_subcommand(command: str | None) -> str | None:
     if not tokens:
         return None
     basenames = [t.rsplit("/", 1)[-1] for t in tokens]
-    # ``python -c <src> … -m hermes_cli.main gateway run``: the trailing argv belongs to the program
+    # ``python -c <src> тАж -m hermes_cli.main gateway run``: the trailing argv belongs to the program
     # the inline source will spawn later, not to this process (#107002). Case-preserving tokens:
     # the operand-taking ``-X``/``-W``/``-Q`` must not be conflated with ``-q``/``-b``.
     if command_line_runs_inline_source(cased_tokens):
-        # …unless the source is a Hermes bootstrap running the entry point in THIS process (store
+        # тАжunless the source is a Hermes bootstrap running the entry point in THIS process (store
         # launcher, launcher script, venv_sync re-entry): then its argv is this process's (#124318).
         cased_tokens = inline_bootstrap_argv(cased_tokens)
         if cased_tokens is None:
@@ -613,10 +612,10 @@ def gateway_spawn_intent_subcommand(command: str | None) -> str | None:
     """Gateway lifecycle subcommand a command line would EVENTUALLY launch, or None.
 
     The identity matcher (``_gateway_command_subcommand``) deliberately refuses ``python -c <src>
-    …``: the trailing argv is the inline program's data, not that process's own identity (#107002).
-    Callers that inspect a command line as SPAWN INTENT — "if I launch this, does a gateway runtime
-    eventually appear?" — need the opposite answer, because
-    ``gateway._spawn_gateway_restart_watcher`` hides a real ``… -m hermes_cli.main gateway run``
+    тАж``: the trailing argv is the inline program's data, not that process's own identity (#107002).
+    Callers that inspect a command line as SPAWN INTENT тАФ "if I launch this, does a gateway runtime
+    eventually appear?" тАФ need the opposite answer, because
+    ``gateway._spawn_gateway_restart_watcher`` hides a real ``тАж -m hermes_cli.main gateway run``
     behind exactly that wrapper. ``tests/_fixtures/live_system_guard.py`` is the canonical caller.
 
     Still no substring matching: the wrapper is peeled token-wise and each remaining suffix is
@@ -633,7 +632,7 @@ def gateway_spawn_intent_subcommand(command: str | None) -> str | None:
     flag_index = inline_source_flag_index(cased_tokens)
     if flag_index is None:
         return None
-    # Skip the interpreter, its options, ``-c`` and the source literal; then try every suffix —
+    # Skip the interpreter, its options, ``-c`` and the source literal; then try every suffix тАФ
     # the embedded argv starts at an unknown offset (the watcher prefixes it with the old PID).
     start = flag_index + 2
     for i in range(start, len(cased_tokens)):
@@ -670,7 +669,8 @@ def _record_looks_like_gateway(record: dict[str, Any]) -> bool:
 
 
 def _profile_name_for_home(profile_home: Path) -> Optional[str]:
-    """Profile id for ``<root>/profiles/<name>``; None for the root/default home (bare gateway)."""
+    """Profile id for ``<root>/profiles/<name>`` (default included); None for the bare
+    root or any other path (neither hosts a profile)."""
     return profile_home.name if profile_home.parent.name == "profiles" else None
 
 
@@ -717,7 +717,8 @@ def _command_line_belongs_to_profile(command: str, profile_home: Path) -> bool:
     """True when a gateway command line belongs to ``profile_home`` (mirrors
     ``hermes_cli.gateway._matches_current_profile``): a stale state file can record a PID recycled
     onto ANOTHER profile's live gateway. Named profiles carry ``-p``/``--profile <name>`` or
-    ``HERMES_HOME=`` on argv; the default gateway runs bare. Separators normalized."""
+    ``HERMES_HOME=`` on argv; the default gateway runs with ``-p default`` (or a pinned
+    ``HERMES_HOME``). Separators normalized."""
     command_lc = command.lower().replace("\\", "/")
     profile_name = _profile_name_for_home(profile_home)
     home_lc = str(profile_home).lower().replace("\\", "/").rstrip("/")
@@ -731,13 +732,32 @@ def _command_line_belongs_to_profile(command: str, profile_home: Path) -> bool:
     # arrives via the env). ``--profile default`` names this profile: a hand-written launchd plist
     # mirrors the named-profile service shape, and rejecting it reported a live default gateway
     # as stopped (#100817).
-    if profile_flag_value(command) not in (None, "default"):
+    if profile_name == "default":
+        # Explicit ``-p default`` pins it; without a flag the (env-provided) HERMES_HOME
+        # decides -- only a conflicting explicit HERMES_HOME= disqualifies. The PRE-migration
+        # spelling ``HERMES_HOME=<root>`` (the default profile lived AT the root) still names
+        # this profile: a supervisor pinned that value pre-move, and the legacy bare-root
+        # branch below is deliberately lenient the same way.
+        flag = profile_flag_value(command_lc)
+        if flag is not None:
+            return flag == "default"
+        assignments = hermes_home_assignments(command_lc)
+        root_lc = (str(profile_home.parent.parent).lower().replace("\\", "/").rstrip("/")
+                   if profile_home.name == "default" else "")
+        return (not assignments
+                or home_lc in assignments
+                or bool(root_lc) and root_lc in assignments)
+    # Legacy bare-root home (no longer a profile): accept unless argv names another profile
+    # (any spelling the CLI pre-parser accepts, ``--profile=ops`` included тАФ a substring test let
+    # that gateway pass as the default's) or a conflicting explicit HERMES_HOME= (its absence is
+    # not disqualifying тАФ HERMES_HOME usually arrives via the env).
+    if profile_flag_value(command_lc) is not None:
         return False
     return not hermes_home_assignments(command_lc) or command_line_names_hermes_home(command_lc, home_lc)
 
 
 def _host_gateway_serves_home(pid: int, profile_home: Path) -> bool:
-    """Does the ONE host gateway — PID ``pid`` — serve ``profile_home``'s profile?
+    """Does the ONE host gateway тАФ PID ``pid`` тАФ serve ``profile_home``'s profile?
 
     Argv cannot answer this: the host singleton runs ONE home's (usually bare/default) command line
     while multiplexing every profile, so :func:`_command_line_belongs_to_profile` rejects every
@@ -758,7 +778,7 @@ def _record_matches_live_gateway_pid(
 ) -> bool:
     """True when a live PID still identifies as this gateway record. The live command line wins (a
     stale record's argv must not make a recycled PID count as a gateway; with ``expected_home`` it
-    must also belong to that profile — or serve it as the host multiplexer); unreadable cmdline
+    must also belong to that profile тАФ or serve it as the host multiplexer); unreadable cmdline
     (Windows/EACCES) -> persisted record."""
     live_cmdline = _read_process_cmdline(pid)
     if not live_cmdline:
@@ -775,7 +795,7 @@ def _record_argv() -> list[str]:
 
     The published launcher script (``_launchers._launcher_script``: the POSIX ``bin/hermes`` shell
     launcher and the Windows ``.cmd``) imports ``hermes_cli.main`` inside ``python -I -c <script>``,
-    so ``sys.argv`` is ``["-c", "gateway", "run"]`` — a record the argv matcher can never accept
+    so ``sys.argv`` is ``["-c", "gateway", "run"]`` тАФ a record the argv matcher can never accept
     once the live command line is unreadable (Windows/EACCES fallback in
     ``_record_matches_live_gateway_pid``). Recording the module path follows runpy's ``alter_sys``
     convention, which is what the ``--run-module`` and store-launcher forms already persist."""
@@ -802,7 +822,7 @@ def _get_code_identity_fields() -> dict[str, Any]:
 
     A gateway keeps serving the module versions it imported at startup, so stamping the identity into
     ``gateway_state.json`` lets `hermes update` (and the dashboard) prove whether a running gateway actually
-    picked up new code after the restart phase — instead of assuming it did (#88654, #69754). Never raises;
+    picked up new code after the restart phase тАФ instead of assuming it did (#88654, #69754). Never raises;
     degrades to absent fields.
     """
     try:
@@ -948,15 +968,15 @@ def _pid_exists(pid: int) -> bool:
     try:
         import psutil  # type: ignore
         # Best-effort zombie check: status-read failures fall through to pid_exists().
-        # Windows has no POSIX zombies, and this probe costs ~7 ms per call — once per
+        # Windows has no POSIX zombies, and this probe costs ~7 ms per call тАФ once per
         # registry entry inside the session file lock (#115578). Skip it on Windows and
         # let pid_exists() below (or the ctypes fallback) decide.
         probe_zombie = os.name != "nt"
         try:
             # A zombie (defunct) process is still in the process table, so ``psutil.pid_exists()`` returns
-            # True for it — but it is already dead: SIGKILL has no effect and it cannot be a running
+            # True for it тАФ but it is already dead: SIGKILL has no effect and it cannot be a running
             # gateway. Treating a zombie as alive makes ``--replace`` wait for the old PID to die (it never
-            # does, until its parent reaps it), then abort with exit 1 — a silent crash loop under systemd
+            # does, until its parent reaps it), then abort with exit 1 тАФ a silent crash loop under systemd
             # ``Restart=always``, which respawns the gateway before reaping the previous process (issue
             # #42126). Report zombies as dead so the takeover proceeds. Best-effort: any failure to read
             # status (partial/stub psutil, access denied, transient race) falls through to the authoritative
@@ -1204,7 +1224,7 @@ def read_runtime_status(path: Optional[Path] = None) -> Optional[dict[str, Any]]
 
 
 # Max age of a ``gateway_state.json`` snapshot before its liveness claim is suspect: an older record
-# outlived an ungracefully-killed writer (taskkill /F, OOM, power loss) — or, with the PID alive, the
+# outlived an ungracefully-killed writer (taskkill /F, OOM, power loss) тАФ or, with the PID alive, the
 # housekeeping thread that re-stamps ``updated_at`` every tick has wedged (#113372). 2x the 60 s
 # housekeeping interval.
 _RUNTIME_STATUS_STALE_TTL_S = 120
@@ -1275,8 +1295,8 @@ class GatewayLiveness:
 
 
 def profile_name_for_home(profile_home: Path) -> Optional[str]:
-    """Profile id of any Hermes home: ``<root>/profiles/<name>`` → ``<name>``, the default root →
-    ``"default"``, anything else → None. Multiplex-only makes ``default`` an ordinary served
+    """Profile id of any Hermes home: ``<root>/profiles/<name>`` тЖТ ``<name>``, the default root тЖТ
+    ``"default"``, anything else тЖТ None. Multiplex-only makes ``default`` an ordinary served
     profile, so reporting surfaces need a name for it too."""
     home = Path(profile_home)
     named = _profile_name_for_home(home)
@@ -1295,11 +1315,11 @@ def multiplexer_liveness_for_profile(profile_dir: Path) -> Optional[tuple[int, d
     """``(pid, host gateway_state.json)`` when the ONE live host gateway serves the profile whose home
     is ``profile_dir``; None for a home it does not serve or when no gateway owns the host role.
 
-    Multiplex-only: ``default`` is just another served profile, not the owner of a private topology —
+    Multiplex-only: ``default`` is just another served profile, not the owner of a private topology тАФ
     resolving from the host rendezvous record (``gateway/host_topology.py``) is what lets it be
     reported as SERVED rather than only as owner. A served profile owns no
     ``gateway.pid``/``gateway_state.json`` (#97120), so every PID-file rung of the dashboard ladder
-    reports it stopped while ``hermes -p X status`` says running — the two must agree.
+    reports it stopped while ``hermes -p X status`` says running тАФ the two must agree.
     """
     name = profile_name_for_home(Path(profile_dir))
     if not name:
@@ -1307,7 +1327,7 @@ def multiplexer_liveness_for_profile(profile_dir: Path) -> Optional[tuple[int, d
     from gateway.host_topology import host_gateway_topology
     from hermes_cli.gateway import named_profile_served_by_running_multiplexer
     from hermes_cli.gateway_multiplex_served import live_default_gateway_pid
-    from hermes_constants import get_default_hermes_root
+    from hermes_constants import get_default_hermes_root, get_default_profile_home
     # The roster is matched by NAME, and the multiplexer only serves ``<default root>/profiles/<name>``:
     # a profile directory copied to another root (sandbox, restore-from-backup) keeps the name but is
     # not the home being served, so it must not borrow the multiplexer's PID.
@@ -1327,14 +1347,14 @@ def multiplexer_liveness_for_profile(profile_dir: Path) -> Optional[tuple[int, d
         return None
     if pid is None:
         return None
-    return pid, read_runtime_status(launch_home / "gateway_state.json") or {}
+    return pid, read_runtime_status(get_default_profile_home() / "gateway_state.json") or {}
 
 
 def shared_listener_mirror_platforms(runtime: Optional[dict[str, Any]], profile: str) -> dict[str, Any]:
     """Entries for the api_server/webhook mirrors a served ``profile`` gets from the DEFAULT's
     listener. The multiplexer never builds those adapters for a secondary (``gateway.run_adapters``
     skips them: ``SHARED_LISTENER_MIRROR_PLATFORMS``), so the record has no ``<profile>:api_server``
-    entry and every reader fell through to ``pending_restart`` — "Restart needed" forever while
+    entry and every reader fell through to ``pending_restart`` тАФ "Restart needed" forever while
     ``/p/<profile>/v1/...`` answered. Only a live default entry is mirrored; its state is the profile's
     state, plus the ``/p/<profile>`` URL the client must actually call.
     """
@@ -1357,8 +1377,8 @@ def shared_listener_mirror_platforms(runtime: Optional[dict[str, Any]], profile:
 
 
 def profile_platforms_from_multiplexer(runtime: Optional[dict[str, Any]], profile: str) -> dict[str, Any]:
-    """The ``<profile>:<platform>`` entries of a multiplexer record, re-keyed to bare platform names — the
-    same shape a standalone gateway for ``profile`` writes into its own ``gateway_state.json`` — plus the
+    """The ``<profile>:<platform>`` entries of a multiplexer record, re-keyed to bare platform names тАФ the
+    same shape a standalone gateway for ``profile`` writes into its own ``gateway_state.json`` тАФ plus the
     default listener's api_server/webhook mirrors the profile is served through (``ingress_url`` set)."""
     plats = (runtime or {}).get("platforms")
     if not isinstance(plats, dict):
@@ -1369,7 +1389,7 @@ def profile_platforms_from_multiplexer(runtime: Optional[dict[str, Any]], profil
     if profile == "default":
         # The flat keys ARE the default's own adapters (a multiplex host's primary map is always
         # ``default``, whoever launched it; a standalone gateway writes only flat keys). Dropping
-        # them projected ``{}`` for the one profile the record never prefixes → "Restart needed"
+        # them projected ``{}`` for the one profile the record never prefixes тЖТ "Restart needed"
         # forever on /api/status and the Messaging card (#123088, #123869).
         own.update({key: value for key, value in plats.items()
                     if isinstance(key, str) and ":" not in key and isinstance(value, dict)})
@@ -1394,10 +1414,10 @@ def resolve_gateway_liveness(
     that raises degrades to the next (never 500 a status endpoint) and sets ``probe_error``.
 
     Before this existed, ``/api/status`` and ``/api/messaging/platforms`` each open-coded their own ladder
-    and disagreed on the same page load — the sidebar read "running" while the Channels page rendered "The
+    and disagreed on the same page load тАФ the sidebar read "running" while the Channels page rendered "The
     gateway is not running."  Three deployments hit it: a cross-container gateway (only ``/api/status`` ran
     the HTTP health probe), a profile-scoped dashboard (only ``/api/status`` passed the profile's paths, so
-    messaging borrowed another profile's runtime state — issue #71211), and a launch-service-managed gateway
+    messaging borrowed another profile's runtime state тАФ issue #71211), and a launch-service-managed gateway
     with no PID file (only some callers used the runtime-status fallback).
     """
     _pid_probe = pid_probe or (get_running_pid_cached if use_cache else get_running_pid)
@@ -1442,7 +1462,7 @@ def resolve_gateway_liveness(
         )
     # (4) A named profile served by the live default multiplexer: no identity files of its own, but
     # the multiplexer IS its gateway (mirrors `hermes -p X status` / `gateway list`). Unscoped, the
-    # question is about the process's OWN home — which is a named profile inside a pooled
+    # question is about the process's OWN home тАФ which is a named profile inside a pooled
     # `hermes --profile X serve` (the Desktop's per-profile backend answers its REST without
     # `?profile=`), so it takes the same rung instead of reporting the served profile stopped.
     own_home = profile_dir if scoped else _get_process_hermes_home()
@@ -1508,7 +1528,7 @@ def remove_pid_file() -> None:
         path = _get_pid_path()
         file_pid = _pid_from_record(_read_json_file(path))
         if file_pid is not None and file_pid != os.getpid():
-            return  # Belongs to a different process — leave it alone.
+            return  # Belongs to a different process тАФ leave it alone.
         path.unlink(missing_ok=True)
         _clear_running_pid_cache()
 
@@ -1588,7 +1608,7 @@ def _acquire_scoped_lock_at(
         # *other* PIDs; it cannot distinguish two processes that share the caller's own PID (impossible
         # while we are alive). Requiring start_time equality here falsely rejects reconnects when the
         # on-disk record has ``start_time: null`` (older writers / psutil failure at first write) while the
-        # freshly built record has a real value — the gateway then reports itself as the foreign squatter of
+        # freshly built record has a real value тАФ the gateway then reports itself as the foreign squatter of
         # its own token (#81468).
         if existing_pid == os.getpid():
             _write_json_file(lock_path, record)
@@ -1609,7 +1629,7 @@ def _acquire_scoped_lock_at(
     return True, None
 
 
-# ── --replace takeover marker ─────────────────────────────────────────
+# тФАтФА --replace takeover marker тФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФА
 # SIGTERM exits the gateway with code 1 so Restart=on-failure revives it after unexpected
 # kills -- which would also revive a --replace target (flap loop against the replacer). The
 # replacer therefore writes a short-lived marker naming the target PID + start_time BEFORE
@@ -1998,7 +2018,7 @@ def get_running_pid(
     or not: the holder is a gateway whatever its command line reads as, and unlinking a held
     ``gateway.lock`` leaves it locking a deleted inode so the next starter double-runs (#125610,
     #123109). Unscoped, a live ``gateway.pid`` that truthfully names ANOTHER home's gateway is
-    poison inside this home and is unlinked on refusal — the held lock stays (#89315). Dead
+    poison inside this home and is unlinked on refusal тАФ the held lock stays (#89315). Dead
     records and inactive-lock metadata still take the full poison-file cleanup."""
     resolved_pid_path = pid_path or _get_pid_path()
     resolved_lock_path = _get_gateway_lock_path(resolved_pid_path)
@@ -2059,7 +2079,7 @@ def get_running_pid_identity_strict(pid_path: Path) -> Optional[tuple[int, float
     # The PID file is advisory beside a HELD lock: a launch-service gateway keeps serving after its
     # gateway.pid was unlinked (#110166) and --replace force-unlinks the old one (#123430). The
     # holder wrote its own identity into the lock at acquisition, so that record validated against
-    # the live process below is the same proof — raising here blocked every following update.
+    # the live process below is the same proof тАФ raising here blocked every following update.
     records = (_read_pid_record(resolved_pid_path), lock_record) if pid_exists else (lock_record,)
     if not all(records):
         raise RuntimeError("gateway PID or lock metadata is malformed")

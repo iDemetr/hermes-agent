@@ -608,13 +608,27 @@ def _preserve_file_ownership(path: Path, before: Optional[os.stat_result]) -> No
             path, before.st_uid, before.st_gid, e)
 
 
+def _profile_segment_name(parts) -> str | None:
+    """Name under a ``profiles/`` path segment, or None when absent/incomplete."""
+    if "profiles" in parts:
+        idx = parts.index("profiles")
+        if idx + 1 < len(parts):
+            return parts[idx + 1]
+    return None
+
+
 def _is_named_profile_path(path: Path) -> bool:
-    """True if *path* is under ``<hermes_home>/profiles/<name>/`` (default/custom homes are not).
+    """True if *path* is under ``<root>/profiles/<name>/`` for a NAMED profile.
+
+    The ``default`` profile lives under ``profiles/default/`` too but keeps the
+    historical default/custom behavior (``parents=True`` creation on first run).
     Checks the resolved path (symlinked parents) and the raw path (symlinked profile homes)."""
     with contextlib.suppress(OSError, RuntimeError):
-        if "profiles" in path.resolve().parts:
-            return True
-    return "profiles" in path.parts
+        name = _profile_segment_name(path.resolve().parts)
+        if name is not None:
+            return name != "default"
+    name = _profile_segment_name(path.parts)
+    return name is not None and name != "default"
 
 
 def _ensure_cron_dir(cron_dir: Path) -> None:
