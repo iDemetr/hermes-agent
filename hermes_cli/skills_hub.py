@@ -1234,6 +1234,9 @@ def do_opt_out(remove: bool = False, console: Optional[Console] = None, skip_con
 
     # Destructive step: preview, confirm, then delete.
     preview = remove_pristine_bundled_skills(dry_run=True)
+    if not preview.get("ok", True):
+        c.print(f"[dim]{preview['message']}[/]\n")
+        return
     candidates = preview["removed"]
     if not candidates:
         c.print("[dim]No pristine bundled skills to remove "
