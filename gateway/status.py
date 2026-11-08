@@ -27,7 +27,12 @@ from gateway.status_inline_source import (
     inline_bootstrap_argv,
     inline_source_flag_index,
 )
-from hermes_constants import _get_platform_default_hermes_home, get_hermes_home, get_process_hermes_home
+from hermes_constants import (
+    _get_platform_default_hermes_home,
+    get_hermes_home,
+    get_hermes_home_path,
+    get_process_hermes_home,
+)
 from hermes_cli._subprocess_compat import pid_exists_stdlib
 from gateway.status_lock_dir import unusable_lock_dir, unusable_lock_dir_recovered
 from utils import atomic_json_write
@@ -208,7 +213,7 @@ def record_start_and_check_storm(
     """Record this start; :class:`StormInfo` when > ``max_starts`` landed in ``window_s``.
     Best-effort: a broken ``gateway-starts.log`` ledger is logged and swallowed, never fatal."""
     try:
-        path = get_hermes_home() / "gateway-starts.log"
+        path = get_hermes_home_path("gateway-starts.log", category="logs")
         make_user_dir(path.parent, parents=True, exist_ok=True)
         now = datetime.now(UTC).timestamp()
         existing: list[float] = []
@@ -1416,7 +1421,12 @@ def resolve_gateway_liveness(
 
     # Zero-arg call when unscoped: callers monkeypatch with zero-arg lambdas and
     # /api/status's cache signature is keyed on the call shape.
-    pid = guarded(_pid_probe, profile_dir / "gateway.pid") if scoped else guarded(_pid_probe)
+    scoped_pid = (
+        get_hermes_home_path("gateway.pid", category="runtime", home=profile_dir)
+        if scoped
+        else None
+    )
+    pid = guarded(_pid_probe, scoped_pid) if scoped else guarded(_pid_probe)
     if pid is not None:
         return GatewayLiveness(running=True, pid=pid, source="pid")
     health_body: Optional[dict[str, Any]] = None
@@ -1429,7 +1439,11 @@ def resolve_gateway_liveness(
                 running=True, pid=remote_pid, source="health", health_body=health_body
             )
     if runtime is _UNSET:
-        reader_kwargs = {"path": profile_dir / "gateway_state.json"} if scoped else {}
+        reader_kwargs = (
+            {"path": get_hermes_home_path(_RUNTIME_STATUS_FILE, category="state", home=profile_dir)}
+            if scoped
+            else {}
+        )
         runtime = guarded(_runtime_reader, **reader_kwargs)
     # A scoped home with no ``gateway_state.json`` gets an EMPTY record, never ``None``: ``None`` makes
     # the probe re-read the PROCESS home's record and lend that gateway's PID to a home it does not
@@ -1493,7 +1507,6 @@ def live_gateway_pid_for_home(home: Path) -> Optional[int]:
     and put phantom gateways into the update inventory (#109680) -- while a launch-service gateway whose
     ``gateway.pid`` was unlinked is still live (#110166). Never unlinks ``home``'s identity files."""
     home = Path(home)
-    from hermes_constants import get_hermes_home_path
     # Cached: dashboard surfaces poll this for every served profile; the cache invalidates on any
     # pid/lock file change, so a stopped or replaced gateway is seen at once.
     pid = get_running_pid_cached(

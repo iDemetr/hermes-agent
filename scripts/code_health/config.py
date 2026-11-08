@@ -52,7 +52,6 @@ _HOME_LAYOUT_BURN_DOWN = (
     "agent/auxiliary_client.py",
     "agent/context_references.py",
     "gateway/shutdown_flush.py",
-    "gateway/status.py",
     "hermes_cli/backup.py",
     "hermes_cli/env_loader.py",
     "hermes_cli/gateway_runtime_multiplex.py",

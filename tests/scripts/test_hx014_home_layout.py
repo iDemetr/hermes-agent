@@ -62,7 +62,7 @@ def test_non_relocatable_or_deep_joins_are_not_flagged(src: str) -> None:
     ("plugins/foo/tests/test_z.py", False),
     ("scripts/release.py", False),
     ("hermes_constants.py", False),
-    ("hermes_cli/main.py", False),       # burn-down row
+    ("hermes_cli/main.py", True),        # its burn-down row was pruned as clean
     ("gateway/session_helpers.py", True),
 ])
 def test_scope(path: str, applies: bool) -> None:
