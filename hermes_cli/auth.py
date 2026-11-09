@@ -548,7 +548,7 @@ def _global_auth_file_path() -> Optional[Path]:
         global_root = get_default_hermes_root()
     except Exception:
         return None
-    return None if _same_path(get_hermes_home(), global_root) else global_root / "auth.json"
+    return None if _same_path(get_hermes_home(), global_root) else auth_store_path_for(global_root)
 
 
 def _load_global_auth_store() -> dict[str, Any]:

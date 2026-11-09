@@ -250,7 +250,7 @@ def strip_cloned_single_use_oauth_grants(profile_dir: Path) -> dict[str, Any]:
     try:
         from hermes_constants import get_default_hermes_root
         global_root = get_default_hermes_root()
-        root_auth_path = global_root / "auth.json" if global_root else None
+        root_auth_path = auth_store_path_for(global_root) if global_root else None
         if root_auth_path is None or _same_path(auth_path, root_auth_path) or (
             root_auth_path.exists() and auth_path.samefile(root_auth_path)
         ):
