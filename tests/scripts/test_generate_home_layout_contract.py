@@ -43,6 +43,8 @@ def _isolated_generator(tmp_path: Path, monkeypatch):
     module = _load()
     monkeypatch.setattr(module, "target_path", lambda: tmp_path / "home-layout-contract.md")
     monkeypatch.setattr(module, "json_target_path", lambda: tmp_path / "home-layout.contract.json")
+    monkeypatch.setattr(module, "sh_include_path", lambda: tmp_path / "home-layout.sh")
+    monkeypatch.setattr(module, "ps1_include_path", lambda: tmp_path / "home-layout.ps1")
     monkeypatch.setattr(module, "EXTRA_TARGETS", {})
     return module
 
@@ -68,6 +70,32 @@ def test_committed_contract_is_exactly_what_the_tables_render():
         f"{COMMITTED.name} does not match what hermes_home_layout.py renders; "
         "run python scripts/generate_home_layout_contract.py"
     )
+
+
+def test_committed_shell_includes_are_exactly_what_the_tables_render():
+    """The same staleness gate as the page, for the two files the shims source mid-update.
+
+    A generated include that nobody regenerates is a hand-written copy with a comment
+    pretending otherwise, and the shim would then read a path the tables no longer declare.
+    """
+    module = _load()
+
+    for path, render in (
+        (module.sh_include_path(), module.render_sh_include),
+        (module.ps1_include_path(), module.render_ps1_include),
+    ):
+        assert path.read_bytes() == render().encode("utf-8"), (
+            f"{path.name} does not match what hermes_home_layout.py renders; "
+            "run python scripts/generate_home_layout_contract.py"
+        )
+
+
+def test_the_shell_includes_are_check_guarded_targets():
+    """``--check`` has to see them, or CI cannot notice a table edit that skipped the shell."""
+    module = _load()
+    targets = set(module._targets())
+
+    assert {module.sh_include_path(), module.ps1_include_path()} <= targets, sorted(map(str, targets))
 
 
 def test_render_mentions_every_declared_category_and_pinned_identity_file():

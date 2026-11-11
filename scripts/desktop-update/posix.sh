@@ -95,6 +95,18 @@ TARGET_ARGS=(--branch "$BRANCH")
 [ -z "$CHANNEL" ] || TARGET_ARGS=(--channel "$CHANNEL")
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The DATA-side facts (where the receipt store lives, and how a profiles/<name> home
+# maps to the root holding it) are generated into home-layout.sh beside this script.
+# It is committed in the same commit as this file, so it cannot be absent from a tree
+# that sources it; a missing file therefore means a damaged checkout, and the shim
+# stops with a named message rather than falling back to a second spelling of the
+# same paths (which is the duplicate that file exists to remove).
+HERMES_LAYOUT_INCLUDE="$SCRIPT_DIR/home-layout.sh"
+[ -r "$HERMES_LAYOUT_INCLUDE" ] || {
+  echo "desktop-update: $HERMES_LAYOUT_INCLUDE is missing; this checkout is incomplete (regenerate with scripts/generate_home_layout_contract.py). Nothing was changed." >&2
+  exit 3
+}
+. "$HERMES_LAYOUT_INCLUDE"
 # HERMES_HOME is the DATA root (or a profile) and the update marker is a
 # machine-wide, profile-independent signal, so it belongs THERE -- deliberately
 # NOT on the install root. This stays as it is.
@@ -287,10 +299,11 @@ receipt_json_field() { # file key -> the top-level string value (json.dumps inde
   sed -n "s/^  \"$2\": \"\([A-Za-z0-9._:+-]*\)\",\{0,1\}\$/\1/p" "$1" 2>/dev/null | head -n 1
 }
 update_committed_after_exit() { # -> 0 iff this run's receipt shows the commit point passed
-  local root="$HERMES_HOME" f outcome
-  # hermes_constants.get_default_hermes_root: a <root>/profiles/<name> home files under <root>
-  [ "$(basename "$(dirname "$root")")" != profiles ] || root="$(dirname "$(dirname "$root")")"
-  f="$root/logs/update_receipts/latest.json"
+  local root f outcome
+  # hermes_constants.get_default_hermes_root, from the generated include: a
+  # <root>/profiles/<name> home files under <root>.
+  root="$(hermes_contract_data_root "$HERMES_HOME")" || return 1
+  f="$root/$HERMES_CONTRACT_UPDATE_RECEIPTS_REL/latest.json"
   [ -f "$f" ] && [ -n "$UPDATE_CORRELATION" ] || return 1
   [ "$(receipt_json_field "$f" correlation_id)" = "$UPDATE_CORRELATION" ] || return 1
   [ -n "$(receipt_json_field "$f" finished_at)" ] || return 1
