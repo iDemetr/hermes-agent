@@ -101,6 +101,11 @@
           "disposable": true
         },
         {
+          "name": "composer-pastes",
+          "purpose": "Desktop's staged large text pastes: composer-pastes/pasted_content_*.txt, written by apps/desktop/electron/composer-paste.ts and attached as @file:.",
+          "disposable": true
+        },
+        {
           "name": "pending",
           "purpose": "Staged authored content awaiting /memory pending or /skills pending review: pending/<memory|skills>/<id>.json, each a proposed write nothing has applied yet.",
           "disposable": false

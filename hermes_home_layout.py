@@ -161,6 +161,21 @@ PROFILE_CATEGORIES: tuple[Category, ...] = (
         False,
     ),
     Category("pastes", "Debug pastes and pending pastes.", True),
+    # DECLARED IN PLACE, not moved under ``pastes/``, and the reason is not tidiness: the
+    # directory is Desktop's staging area for large plain-text pastes, and its path is part of a
+    # promise two other subsystems make. ``agent/context_references.py::_resolve_path`` admits an
+    # ``@file:`` attachment outside the chat's cwd ONLY from ``<home>/composer-pastes``, and
+    # ``tools/credential_files.py`` mounts that same spelling into remote sandboxes (#110174).
+    # A relocation row would also break every already-persisted message whose ref spells the old
+    # path, and the migration policy rescues rather than rewrites history. So the contract records
+    # the name where the writers put it; the two paste categories are distinct payloads --
+    # ``pastes/`` is the CLI/TUI debug-paste ledger, this one is Desktop's attachment staging.
+    Category(
+        "composer-pastes",
+        "Desktop's staged large text pastes: composer-pastes/pasted_content_*.txt, written by "
+        "apps/desktop/electron/composer-paste.ts and attached as @file:.",
+        True,
+    ),
     # The purpose this replaced described a queue of submitters, and there is no such thing in
     # this tree. The one writer is ``tools/write_approval.py::stage_write``, and it writes
     # ``pending/<subsystem>/<id>.json`` for exactly two subsystems -- ``memory`` and ``skills``
@@ -1640,6 +1655,9 @@ _LAZY_CATEGORIES: dict[str, dict[str, str]] = {
         "cache": "model catalogs and tool spill: written on first use, safe to wipe",
         "pending-messages": "outbound messages buffered by a shutdown that has not happened",
         "pastes": "a debug paste exists only once something has pasted",
+        # The desktop's own staging dir: ``writeComposerPaste`` mkdirs it on the first large paste
+        # and nothing else creates it, so a CLI-only home never has it.
+        "composer-pastes": "the desktop app's first large-text paste (composer-paste.ts mkdirs it)",
         # Not "submitters awaiting approval" -- there are no submitters in this tree. It is
         # written by ``tools/write_approval.stage_write`` the first time a gated subsystem
         # (memory or skills) proposes a write for review, and nothing else creates it.

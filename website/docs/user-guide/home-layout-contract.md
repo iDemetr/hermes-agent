@@ -55,6 +55,7 @@ Every top-level directory a home can hold, and what may be deleted from it. The 
 | `pets` | Pet mascots: one directory per slug holding pet.json and its spritesheet, plus cached thumbnails. | No | Scaffolded |
 | `assets` | Profile display assets managed through the desktop/TUI: avatar images as assets/avatar.<png\|jpg\|webp>, written atomically by the profiles.set_asset RPC. | No | Created on first write |
 | `pastes` | Debug pastes and pending pastes. | Yes | Created on first write |
+| `composer-pastes` | Desktop's staged large text pastes: composer-pastes/pasted_content_*.txt, written by apps/desktop/electron/composer-paste.ts and attached as @file:. | Yes | Created on first write |
 | `pending` | Staged authored content awaiting /memory pending or /skills pending review: pending/<memory\|skills>/<id>.json, each a proposed write nothing has applied yet. | No | Created on first write |
 | `scripts` | User scripts referenced by cron and webhooks. | No | Created on first write |
 | `pending-messages` | Outbound messages buffered during shutdown. | Yes | Created on first write |
@@ -274,7 +275,7 @@ Entries that once sat at a home root and now live inside a category. Rows are or
 
 ### Profile side
 
-30 further root entries map a name to itself and are left out of the table: 25 of them are this side's categories, which the category table above is where they live (saying which 9 of them a fresh home scaffolds and which 17 appear on first write), and the other 5 are plain files that correctly live at the root (`google_chat_user_client_secret.json`, `google_chat_user_oauth_pending.json`, `google_chat_user_token.json`, `google_client_secret.json`, `google_oauth_pending.json`).
+30 further root entries map a name to itself and are left out of the table: 25 of them are this side's categories, which the category table above is where they live (saying which 9 of them a fresh home scaffolds and which 18 appear on first write), and the other 5 are plain files that correctly live at the root (`google_chat_user_client_secret.json`, `google_chat_user_oauth_pending.json`, `google_chat_user_token.json`, `google_client_secret.json`, `google_oauth_pending.json`).
 
 | At the home root | Canonical path | What it is |
 | --- | --- | --- |
