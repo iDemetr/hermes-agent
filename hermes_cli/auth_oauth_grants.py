@@ -766,10 +766,17 @@ def _heal_forked_single_use_oauth_grants(provider_id: str) -> Optional[dict[str,
         if real_home_env and _same_path(root_path, Path(real_home_env) / ".hermes" / "auth.json"):
             return None
     profile_path = _auth_file_path()
-    profile_home = profile_path.parent
+    # The HOME, not the store's directory: on a migrated home the store is ``<home>/state/auth.json``
+    # and ``.parent`` is the ``state`` category (the P6 trap). Both singletons live at their home
+    # root (``agent.anthropic_credentials`` spells ``<home>/.anthropic_oauth.json``), so deriving
+    # them from ``Path.parent`` made the heal look in ``state/``, find nothing, and never
+    # consolidate a forked single-use grant.
+    from hermes_constants import profile_home_for_store
+    profile_home = profile_home_for_store(profile_path)
+    root_home = profile_home_for_store(root_path)
     is_anthropic = provider_id == "anthropic"
     profile_singleton = profile_home / ".anthropic_oauth.json" if is_anthropic else None
-    root_singleton = root_path.parent / ".anthropic_oauth.json" if is_anthropic else None
+    root_singleton = root_home / ".anthropic_oauth.json" if is_anthropic else None
 
     # Hot-path short-circuit: load_pool() runs per model call. Once this profile's store was
     # verified clean for *provider_id*, skip the locked read-modify-write until one of the files
