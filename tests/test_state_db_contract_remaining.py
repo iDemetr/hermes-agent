@@ -32,6 +32,7 @@ import pytest
 import acp_adapter.catalog as acp_catalog
 import acp_adapter.gateway_server as gateway_server
 import acp_adapter.session as acp_session
+from acp_adapter import gateway_session_meta
 import cron.bot_chat_legacy as bot_chat_legacy
 import hermes_state
 import hermes_state_registry
@@ -41,6 +42,10 @@ import hermes_cli.update_downgrade_guard as guard
 import tools.session_search_tool as session_search_tool
 import tools.tool_result_storage as tool_result_storage
 from tools import delegate_tool
+
+
+class _StopAtThePath(Exception):
+    """Raised by a stubbed reader to end the call at the point it was handed a path."""
 
 
 class _RecordingSessionDB:
@@ -137,6 +142,61 @@ def test_gateway_list_sessions_reads_contract_path(migrated_home, monkeypatch):
     reply = asyncio.run(agent.list_sessions())
     assert seen == [db]
     assert reply.sessions == []
+
+
+def test_gateway_session_fields_reads_contract_path(migrated_home, monkeypatch):
+    """The attach's provenance lookup opens the store through the ladder.
+
+    ``_session_fields`` answers the editor's reply with the session's provenance, read
+    from the store. Naming the root copy on a migrated home reads a file the store
+    never wrote: the reply carries no lineage at all.
+    """
+    home, db = migrated_home
+    seen = []
+
+    def _provenance(path, acp_session_id, session_id):
+        seen.append(Path(path))
+
+    monkeypatch.setattr(gateway_session_meta, "model_state", lambda info: None)
+    monkeypatch.setattr(gateway_session_meta, "provenance_meta", _provenance)
+
+    agent = object.__new__(gateway_server.GatewayACPAgent)
+    agent._home = home
+    agent._conn = None
+    agent._titles = {}
+    agent._modes = {}
+
+    asyncio.run(agent._session_fields("s1", {}, "s1"))
+    assert seen == [db]
+
+
+def test_gateway_resume_reads_contract_path(migrated_home, monkeypatch):
+    """The resume's logical-id lookup opens the store through the ladder.
+
+    ``_resume`` maps the id the editor holds onto the logical session the authority
+    runs. That mapping is read from the store, so a root-joined path makes the editor
+    address a physical segment as if it were the conversation.
+    """
+    home, db = migrated_home
+    seen = []
+
+    def _logical(path, session_id):
+        seen.append(Path(path))
+        raise _StopAtThePath
+
+    monkeypatch.setattr(acp_catalog, "logical_session_id", _logical)
+
+    agent = object.__new__(gateway_server.GatewayACPAgent)
+    agent._home = home
+
+    async def _client():
+        return object()
+
+    agent._client = _client
+
+    with pytest.raises(_StopAtThePath):
+        asyncio.run(agent._resume("/tmp", "held-1", []))
+    assert seen == [db]
 
 
 # ---- tools -----------------------------------------------------------------

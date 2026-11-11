@@ -5,6 +5,23 @@ import sys
 
 import pytest
 
+from hermes_constants import get_hermes_home
+from hermes_state import default_db_path_for
+
+
+def _store_path() -> Path:
+    """The profile's session store, as the ladder names it (TD-12 row e).
+
+    The retain records this path in the worktree's lock reason and the prune reads it
+    BACK as the tree's liveness key: a tree whose session lives in the store the lock
+    names is live and kept, one whose lock names a store without the session is dead
+    and reaped. A fixture that spelled the store itself would test a path nothing
+    reads, so the fixture asks the ladder the same question production asks.
+    """
+    path = default_db_path_for(get_hermes_home())
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
 
 def _pending_turn(db_path, sid, status='queued'):
     """An accepted turn the gateway still owes this session: quitting the viewer keeps its tree (N8)."""
@@ -61,12 +78,12 @@ def test_retained_tui_worktree_survives_stale_prune_while_its_session_resumes(tm
     monkeypatch.setattr(main_tui_launch, '_print_tui_exit_summary', lambda *_: None)
 
     def ink(_argv, cwd=None, env=None):
-        db = SessionDB(db_path=get_hermes_home() / 'state.db')
+        db = SessionDB(db_path=_store_path())
         db.create_session('tui-wt', 'tui', cwd=env['HERMES_TUI_CWD'])
         if resumable:
             db.append_message('tui-wt', 'user', 'keep my checkout')
         db.close()
-        _pending_turn(get_hermes_home() / 'state.db', 'tui-wt')
+        _pending_turn(_store_path(), 'tui-wt')
         Path(env['HERMES_TUI_ACTIVE_SESSION_FILE']).write_text(json.dumps({'session_id': 'tui-wt'}))
         ink.checkout = Path(env['HERMES_TUI_CWD'])
         return 0
@@ -75,7 +92,7 @@ def test_retained_tui_worktree_survives_stale_prune_while_its_session_resumes(tm
     with pytest.raises(SystemExit):
         main_tui_launch._launch_tui(worktree=True)
     # The turn finished and the launcher is gone; the next launch runs its prune a day later.
-    _finish_turns(get_hermes_home() / 'state.db')
+    _finish_turns(_store_path())
     old = time.time() - 25 * 3600
     os.utime(ink.checkout, (old, old))
     _prune_stale_worktrees(str(repo))
@@ -114,14 +131,14 @@ def test_retained_tui_worktree_kept_while_any_session_in_it_resumes(tmp_path, mo
         monkeypatch.setattr(worktree_ops, '_retain_worktree_for_session', lambda *_: False)
 
     def ink(_argv, cwd=None, env=None):
-        db = SessionDB(db_path=get_hermes_home() / 'state.db')
+        db = SessionDB(db_path=_store_path())
         db.create_session('tui-a', 'tui', cwd=env['HERMES_TUI_CWD'])
         db.append_message('tui-a', 'user', 'keep my checkout')
         attached = 'tui-a'
         if case == 'after_new':  # /new: the attached session has nothing sent yet
             db.create_session(attached := 'tui-b', 'tui', cwd=env['HERMES_TUI_CWD'])
         db.close()
-        _pending_turn(get_hermes_home() / 'state.db', attached)
+        _pending_turn(_store_path(), attached)
         Path(env['HERMES_TUI_ACTIVE_SESSION_FILE']).write_text(json.dumps({'session_id': attached}))
         ink.checkout = Path(env['HERMES_TUI_CWD'])
         return 0
@@ -136,7 +153,7 @@ def test_retained_tui_worktree_kept_while_any_session_in_it_resumes(tmp_path, mo
     subprocess.run(['git', '-C', str(repo), 'worktree', 'unlock', str(ink.checkout)], check=True)
     subprocess.run(['git', '-C', str(repo), 'worktree', 'lock', '--reason',
                     re.sub(r'pid=\d+', 'pid=999999999', reason), str(ink.checkout)], check=True)
-    _finish_turns(get_hermes_home() / 'state.db')
+    _finish_turns(_store_path())
     old = time.time() - 25 * 3600
     os.utime(ink.checkout, (old, old))
     worktree_ops._prune_stale_worktrees(str(repo))
