@@ -139,6 +139,103 @@ The /rollback shadow store: one git object database deduplicated across every wo
 | --- | --- |
 | `checkpoints` | `backups/checkpoints` |
 
+## Second-level names
+
+A category says which directory; the second level says what lives inside it. The contract places a second-level name in one of three ways: as a FILE a reader must find by name, as a SUBTREE a single owner scans and generates the members of, or as a SUBGROUP of home-root rows (`cache/models`). A fourth spelling appears below as a subtree too: a CONTAINER whose child name is chosen by a user or the installer (`skills/*`, `profiles/*`), which the contract can never enumerate. A join onto a category that none of these places is a name the contract does not know, and `HX014` flags it.
+
+### Profile side
+
+#### Declared files
+
+One name, one reader, one path. The writer and the reader must agree on it, which is why it is declared rather than left to the code that joins it.
+
+| Path | What it is |
+| --- | --- |
+| `cache/banner_snapshot.json` | The startup banner's rendered-tools snapshot (hermes_cli.banner). |
+| `cache/plugin-catalog.json` | The live plugin catalog fetched from the published doc (hermes_cli.plugin_catalog). |
+| `cache/discord_capabilities.json` | The probed Discord capability summary (tools.discord_tool). |
+| `cache/desktop-build-stamp.json` | The desktop build stamp the uninstaller compares (hermes_cli.gui_uninstall). |
+| `cache/worktree_merge_verdicts.json` | Merge verdicts keyed by worktree (hermes_cli.worktree_ops). |
+| `cache/platform-ca-bundle.pem` | The platform CA bundle agent/ssl_verify reads. |
+| `cache/.browser_use_default_notice` | The one-time 'browser-use runs with defaults' notice marker. |
+| `cron/jobs.json` | The scheduler's job definitions (cron.jobs), read by curator backups and status. |
+| `cron/executions.db` | The execution ledger store (cron.executions). |
+| `cron/.tick.lock` | The scheduler's tick lock, created and unlinked by the running scheduler. |
+| `desktop/interrupted_turns.json` | The interrupted-turn marker tui_gateway.turn_marker keeps across backends. |
+| `logs/dashboard-auth.log` | The dashboard authentication audit log. |
+| `logs/dashboard-restart.log` | The dashboard restart log. |
+| `logs/launchd-reload.log` | The launchd reload log. |
+| `pastes/pending.json` | Pending pastes awaiting injection (hermes_cli.debug). |
+| `runtime/active_sessions.json` | The active-session registry (hermes_cli.active_sessions). |
+| `runtime/active_sessions.lock` | The lock serialising that registry. |
+| `runtime/wake-word.lock` | The wake-word engine's cross-process lock. |
+| `sessions/sessions.json` | The session directory index, read by the gateway and the repair tool. |
+| `state/rich_sent_index.json` | The rich-send dedup index (gateway.rich_sent_store). |
+
+#### Declared subtrees
+
+The directory is placed; everything inside belongs to its owner, whose member names it generates (a job id, a timestamp, a model name). The contract deliberately stops here: listing every member would be a table that changes on every run.
+
+| Path | What it is |
+| --- | --- |
+| `cache/blocked-scripts` | Quarantined scripts approval denied, one blocked-*.sh per payload. |
+| `cache/connectors` | Per-connector portal caches under tools/connectors. |
+| `cache/mcp-npx` | The npx package cache MCP servers install into. |
+| `cache/pet-gen` | Generated pet assets, one directory per generated pet. |
+| `cache/plugin_host` | Per-provider plugin-host profiles (model-providers/ is one child). |
+| `cache/project_skill_scans` | Per-project skill scan results (agent.skill_utils). |
+| `cache/scratch` | The profile's TMPDIR target: tool output in flight, pruned on idle. |
+| `cache/terminal-output` | Captured terminal output, one file per command. |
+| `cache/wakewords` | Downloaded wake-word models, one file per engine. |
+| `cache/whisper.cpp` | The whisper.cpp transcription model tree. |
+| `cron/output` | Job output, <job>/<timestamp>.md under gateway delivery. |
+| `cron/admissions` | Scheduler admission ledgers, one file per admission kind. |
+| `logs/curator` | Curator run reports, <stamp>/run.json and REPORT.md. |
+| `logs/process-output` | Per-process output logs (tools.process_registry_output_log). |
+| `logs/process-results` | Per-process result records (tools.process_registry_results). |
+| `sessions/saved` | Session exports, one file per export. |
+| `platforms/pairing` | Per-platform pairing stores. |
+| `skills/*` | Skill trees: the child is the skill's name, chosen by a user or the curator. |
+| `plugins/*` | Plugin install trees: the child is the plugin's name. |
+| `scripts/*` | User scripts such as scripts/whatsapp-bridge/: the child is the script's name. |
+| `workspace/*` | User-authored project trees (plugins/google_meet writes workspace/meetings/). |
+| `lsp/*` | The language-server install tree: the child is the server the catalog names. |
+| `.curator_backups/*` | Content-addressed skill blobs: the child is a digest. |
+
+### Data side
+
+#### Declared files
+
+One name, one reader, one path. The writer and the reader must agree on it, which is why it is declared rather than left to the code that joins it.
+
+| Path | What it is |
+| --- | --- |
+| `logs/update.log` | The update's tee log when stdout carries no log stream (hermes_cli.update_cmd). |
+
+#### Declared subtrees
+
+The directory is placed; everything inside belongs to its owner, whose member names it generates (a job id, a timestamp, a model name). The contract deliberately stops here: listing every member would be a table that changes on every run.
+
+| Path | What it is |
+| --- | --- |
+| `kanban/boards` | One directory per kanban board, each holding its own kanban.db. |
+| `runtimes/llamacpp` | Machine-scoped llama.cpp presets and server state. |
+| `profiles/*` | Profile homes: the child is the profile's name, chosen by the user. |
+
+### Install side
+
+#### Declared subtrees
+
+The directory is placed; everything inside belongs to its owner, whose member names it generates (a job id, a timestamp, a model name). The contract deliberately stops here: listing every member would be a table that changes on every run.
+
+| Path | What it is |
+| --- | --- |
+| `bin/*` | Launcher shims the installer publishes; the child is the command name. |
+| `cache/partials` | Partial downloads the update pipeline resumes. |
+| `cache/uv` | PM's uv cache, seeded from the shipped payload. |
+| `.agents/*` | Hermes's own agent directory: skills and plugins a person writes. |
+| `hermes-agent/*` | The checkout owns its contents; the layout places the checkout, nothing inside. |
+
 ## Pinned names
 
 :::warning Never move one of these

@@ -55,6 +55,30 @@ def test_non_relocatable_or_deep_joins_are_not_flagged(src: str) -> None:
     assert not _hits(src), src
 
 
+@pytest.mark.parametrize("src", [
+    'home / "cron" / "outbox"\n',
+    'home / "cache" / "invented.json"\n',
+    'os.path.join(home, "cache", "invented.json")\n',
+    'get_hermes_deep_path("cron/outbox")\n',
+    'get_hermes_home_path("logs", category="logs") / "invented.log"\n',
+    'get_default_hermes_root() / "logs" / "invented.log"\n',
+])
+def test_undeclared_second_level_names_are_flagged(src: str) -> None:
+    """TD-13: a deep join is a defect when no table declares <category>/<segment>."""
+    assert _hits(src), src
+
+
+@pytest.mark.parametrize("src", [
+    'home / "cron" / "output" / job_id\n',
+    'home / "cache" / "banner_snapshot.json"\n',
+    'home / "skills" / "my-skill" / "SKILL.md"\n',
+    'os.path.join(home, "cron", "output")\n',
+    'get_hermes_deep_path("cron/output")\n',
+])
+def test_declared_second_level_names_pass(src: str) -> None:
+    assert not _hits(src), src
+
+
 # --- scope ---------------------------------------------------------------
 
 

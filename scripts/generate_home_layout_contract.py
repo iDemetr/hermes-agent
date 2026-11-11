@@ -713,6 +713,66 @@ def _shared_link_section() -> str:
     return "\n\n".join(blocks) if len(blocks) > 2 else ""
 
 
+def _deep_section() -> str:
+    """The declared SECOND-LEVEL names, with the promise each kind makes.
+
+    Not part of the relocation table: nothing here ever sat at the home root, so rendering a
+    deep name there would claim a move that never happened. The two kinds are printed apart
+    because they answer different questions -- a FILE is a name a reader resolves, a SUBTREE is
+    a directory whose members its owner generates.
+    """
+    blocks = ["## Second-level names", _DEEP_WHY]
+    for side in _SIDES:
+        disagreements = layout.deep_entry_disagreements(side)
+        if disagreements:
+            raise KeyError(
+                f"The {_SIDE_LABELS[side]} deep-entry table is inconsistent: "
+                + "; ".join(disagreements)
+            )
+        entries = layout.deep_entries(side)
+        if not entries:
+            continue
+        blocks.append(f"### {_SIDE_LABELS[side]}")
+        for kind, heading, why in (
+            (layout.DEEP_FILE, "Declared files", _DEEP_FILE_WHY),
+            (layout.DEEP_SUBTREE, "Declared subtrees", _DEEP_SUBTREE_WHY),
+        ):
+            rows = [entry for entry in entries if entry.kind == kind]
+            if not rows:
+                continue
+            blocks += [
+                f"#### {heading}",
+                why,
+                _table(
+                    ["Path", "What it is"],
+                    [(f"`{entry.path}`", entry.purpose) for entry in rows],
+                ),
+            ]
+    if len(blocks) == 2:
+        return ""
+    return "\n\n".join(blocks)
+
+
+_DEEP_WHY = (
+    "A category says which directory; the second level says what lives inside it. The contract "
+    "places a second-level name in one of three ways: as a FILE a reader must find by name, as "
+    "a SUBTREE a single owner scans and generates the members of, or as a SUBGROUP of home-root "
+    "rows (`cache/models`). A fourth spelling appears below as a subtree too: a CONTAINER whose "
+    "child name is chosen by a user or the installer (`skills/*`, `profiles/*`), which the "
+    "contract can never enumerate. A join onto a category that none of these places is a name "
+    "the contract does not know, and `HX014` flags it."
+)
+_DEEP_FILE_WHY = (
+    "One name, one reader, one path. The writer and the reader must agree on it, which is why "
+    "it is declared rather than left to the code that joins it."
+)
+_DEEP_SUBTREE_WHY = (
+    "The directory is placed; everything inside belongs to its owner, whose member names it "
+    "generates (a job id, a timestamp, a model name). The contract deliberately stops here: "
+    "listing every member would be a table that changes on every run."
+)
+
+
 def render_contract() -> str:
     """The complete contract document.
 
@@ -734,6 +794,7 @@ def render_contract() -> str:
                 _categories_section(),
                 _shared_link_section(),
                 _subcategory_section(),
+                _deep_section(),
                 _identity_section(),
                 _relocation_section(),
                 _derived_section(),
@@ -884,6 +945,10 @@ def _side_json(side: str) -> dict[str, object]:
         "subcategories": [
             {"name": sub.name, "parent": sub.parent, "entries": list(sub.entries)}
             for sub in layout.subcategories(side)
+        ],
+        "deep_entries": [
+            {"path": entry.path, "kind": entry.kind, "purpose": entry.purpose}
+            for entry in layout.deep_entries(side)
         ],
     }
 

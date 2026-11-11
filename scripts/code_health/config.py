@@ -123,7 +123,12 @@ RULES: tuple[Rule, ...] = (
          " `.env` -> `hermes_constants.default_env_path_for(home)` / `get_env_path()`. The"
          " generic resolver prefers a populated root copy; for these three that splits the"
          " reader from the writer (the CLI opens the stale store while the gateway writes"
-         " `state/`), and for the spool it loses queued messages", "ast",
+         " `state/`), and for the spool it loses queued messages. DEPTH 2 (TD-13): a"
+         " `<home>/<category>/<name>` join (or a `get_hermes_home_path(...)`/`get_hermes_dir(...)`"
+         " + segment) must be a declared second-level name -- `get_hermes_deep_path(\"<cat>/<name>\")`"
+         " for a file a reader resolves, or a declared subtree/container for a directory its owner"
+         " generates (`hermes_home_layout.DEEP_ENTRIES`); inventing `<category>/<anything>/` is"
+         " what the arm flags", "ast",
          exclude=SINGLE_PROFILE + ("hermes_constants.py",) + _HOME_LAYOUT_BURN_DOWN),
     Rule("HX002", "new HERMES_* environment variable", "behavioural settings go in"
          " config.yaml, secrets through the secret scope; `.env` is for credentials only",

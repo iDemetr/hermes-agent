@@ -340,6 +340,223 @@
             "checkpoints"
           ]
         }
+      ],
+      "deep_entries": [
+        {
+          "path": "cache/banner_snapshot.json",
+          "kind": "file",
+          "purpose": "The startup banner's rendered-tools snapshot (hermes_cli.banner)."
+        },
+        {
+          "path": "cache/plugin-catalog.json",
+          "kind": "file",
+          "purpose": "The live plugin catalog fetched from the published doc (hermes_cli.plugin_catalog)."
+        },
+        {
+          "path": "cache/discord_capabilities.json",
+          "kind": "file",
+          "purpose": "The probed Discord capability summary (tools.discord_tool)."
+        },
+        {
+          "path": "cache/desktop-build-stamp.json",
+          "kind": "file",
+          "purpose": "The desktop build stamp the uninstaller compares (hermes_cli.gui_uninstall)."
+        },
+        {
+          "path": "cache/worktree_merge_verdicts.json",
+          "kind": "file",
+          "purpose": "Merge verdicts keyed by worktree (hermes_cli.worktree_ops)."
+        },
+        {
+          "path": "cache/platform-ca-bundle.pem",
+          "kind": "file",
+          "purpose": "The platform CA bundle agent/ssl_verify reads."
+        },
+        {
+          "path": "cache/.browser_use_default_notice",
+          "kind": "file",
+          "purpose": "The one-time 'browser-use runs with defaults' notice marker."
+        },
+        {
+          "path": "cache/blocked-scripts",
+          "kind": "subtree",
+          "purpose": "Quarantined scripts approval denied, one blocked-*.sh per payload."
+        },
+        {
+          "path": "cache/connectors",
+          "kind": "subtree",
+          "purpose": "Per-connector portal caches under tools/connectors."
+        },
+        {
+          "path": "cache/mcp-npx",
+          "kind": "subtree",
+          "purpose": "The npx package cache MCP servers install into."
+        },
+        {
+          "path": "cache/pet-gen",
+          "kind": "subtree",
+          "purpose": "Generated pet assets, one directory per generated pet."
+        },
+        {
+          "path": "cache/plugin_host",
+          "kind": "subtree",
+          "purpose": "Per-provider plugin-host profiles (model-providers/ is one child)."
+        },
+        {
+          "path": "cache/project_skill_scans",
+          "kind": "subtree",
+          "purpose": "Per-project skill scan results (agent.skill_utils)."
+        },
+        {
+          "path": "cache/scratch",
+          "kind": "subtree",
+          "purpose": "The profile's TMPDIR target: tool output in flight, pruned on idle."
+        },
+        {
+          "path": "cache/terminal-output",
+          "kind": "subtree",
+          "purpose": "Captured terminal output, one file per command."
+        },
+        {
+          "path": "cache/wakewords",
+          "kind": "subtree",
+          "purpose": "Downloaded wake-word models, one file per engine."
+        },
+        {
+          "path": "cache/whisper.cpp",
+          "kind": "subtree",
+          "purpose": "The whisper.cpp transcription model tree."
+        },
+        {
+          "path": "cron/jobs.json",
+          "kind": "file",
+          "purpose": "The scheduler's job definitions (cron.jobs), read by curator backups and status."
+        },
+        {
+          "path": "cron/executions.db",
+          "kind": "file",
+          "purpose": "The execution ledger store (cron.executions)."
+        },
+        {
+          "path": "cron/.tick.lock",
+          "kind": "file",
+          "purpose": "The scheduler's tick lock, created and unlinked by the running scheduler."
+        },
+        {
+          "path": "cron/output",
+          "kind": "subtree",
+          "purpose": "Job output, <job>/<timestamp>.md under gateway delivery."
+        },
+        {
+          "path": "cron/admissions",
+          "kind": "subtree",
+          "purpose": "Scheduler admission ledgers, one file per admission kind."
+        },
+        {
+          "path": "desktop/interrupted_turns.json",
+          "kind": "file",
+          "purpose": "The interrupted-turn marker tui_gateway.turn_marker keeps across backends."
+        },
+        {
+          "path": "logs/curator",
+          "kind": "subtree",
+          "purpose": "Curator run reports, <stamp>/run.json and REPORT.md."
+        },
+        {
+          "path": "logs/process-output",
+          "kind": "subtree",
+          "purpose": "Per-process output logs (tools.process_registry_output_log)."
+        },
+        {
+          "path": "logs/process-results",
+          "kind": "subtree",
+          "purpose": "Per-process result records (tools.process_registry_results)."
+        },
+        {
+          "path": "logs/dashboard-auth.log",
+          "kind": "file",
+          "purpose": "The dashboard authentication audit log."
+        },
+        {
+          "path": "logs/dashboard-restart.log",
+          "kind": "file",
+          "purpose": "The dashboard restart log."
+        },
+        {
+          "path": "logs/launchd-reload.log",
+          "kind": "file",
+          "purpose": "The launchd reload log."
+        },
+        {
+          "path": "pastes/pending.json",
+          "kind": "file",
+          "purpose": "Pending pastes awaiting injection (hermes_cli.debug)."
+        },
+        {
+          "path": "runtime/active_sessions.json",
+          "kind": "file",
+          "purpose": "The active-session registry (hermes_cli.active_sessions)."
+        },
+        {
+          "path": "runtime/active_sessions.lock",
+          "kind": "file",
+          "purpose": "The lock serialising that registry."
+        },
+        {
+          "path": "runtime/wake-word.lock",
+          "kind": "file",
+          "purpose": "The wake-word engine's cross-process lock."
+        },
+        {
+          "path": "sessions/sessions.json",
+          "kind": "file",
+          "purpose": "The session directory index, read by the gateway and the repair tool."
+        },
+        {
+          "path": "sessions/saved",
+          "kind": "subtree",
+          "purpose": "Session exports, one file per export."
+        },
+        {
+          "path": "state/rich_sent_index.json",
+          "kind": "file",
+          "purpose": "The rich-send dedup index (gateway.rich_sent_store)."
+        },
+        {
+          "path": "platforms/pairing",
+          "kind": "subtree",
+          "purpose": "Per-platform pairing stores."
+        },
+        {
+          "path": "skills/*",
+          "kind": "subtree",
+          "purpose": "Skill trees: the child is the skill's name, chosen by a user or the curator."
+        },
+        {
+          "path": "plugins/*",
+          "kind": "subtree",
+          "purpose": "Plugin install trees: the child is the plugin's name."
+        },
+        {
+          "path": "scripts/*",
+          "kind": "subtree",
+          "purpose": "User scripts such as scripts/whatsapp-bridge/: the child is the script's name."
+        },
+        {
+          "path": "workspace/*",
+          "kind": "subtree",
+          "purpose": "User-authored project trees (plugins/google_meet writes workspace/meetings/)."
+        },
+        {
+          "path": "lsp/*",
+          "kind": "subtree",
+          "purpose": "The language-server install tree: the child is the server the catalog names."
+        },
+        {
+          "path": ".curator_backups/*",
+          "kind": "subtree",
+          "purpose": "Content-addressed skill blobs: the child is a digest."
+        }
       ]
     },
     "data": {
@@ -448,7 +665,29 @@
           "dot_prefixed": false
         }
       ],
-      "subcategories": []
+      "subcategories": [],
+      "deep_entries": [
+        {
+          "path": "logs/update.log",
+          "kind": "file",
+          "purpose": "The update's tee log when stdout carries no log stream (hermes_cli.update_cmd)."
+        },
+        {
+          "path": "kanban/boards",
+          "kind": "subtree",
+          "purpose": "One directory per kanban board, each holding its own kanban.db."
+        },
+        {
+          "path": "runtimes/llamacpp",
+          "kind": "subtree",
+          "purpose": "Machine-scoped llama.cpp presets and server state."
+        },
+        {
+          "path": "profiles/*",
+          "kind": "subtree",
+          "purpose": "Profile homes: the child is the profile's name, chosen by the user."
+        }
+      ]
     },
     "install": {
       "categories": [
@@ -513,7 +752,34 @@
           "dot_prefixed": true
         }
       ],
-      "subcategories": []
+      "subcategories": [],
+      "deep_entries": [
+        {
+          "path": "bin/*",
+          "kind": "subtree",
+          "purpose": "Launcher shims the installer publishes; the child is the command name."
+        },
+        {
+          "path": "cache/partials",
+          "kind": "subtree",
+          "purpose": "Partial downloads the update pipeline resumes."
+        },
+        {
+          "path": "cache/uv",
+          "kind": "subtree",
+          "purpose": "PM's uv cache, seeded from the shipped payload."
+        },
+        {
+          "path": ".agents/*",
+          "kind": "subtree",
+          "purpose": "Hermes's own agent directory: skills and plugins a person writes."
+        },
+        {
+          "path": "hermes-agent/*",
+          "kind": "subtree",
+          "purpose": "The checkout owns its contents; the layout places the checkout, nothing inside."
+        }
+      ]
     }
   }
 }

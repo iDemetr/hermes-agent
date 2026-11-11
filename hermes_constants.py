@@ -701,6 +701,31 @@ def get_hermes_home_path(name: str, *, category: str, home: Path | None = None) 
     )
 
 
+def get_hermes_deep_path(path: str, *, home: Path | None = None) -> Path:
+    """Resolve a declared SECOND-LEVEL name (``cache/banner_snapshot.json``) to its path.
+
+    ``get_hermes_home_path`` answers for a home-root entry the contract relocates; this answers
+    for a name that never sat at the root and is therefore placed by
+    ``hermes_home_layout.DEEP_ENTRIES`` instead. The argument is the full category-relative
+    path, not a bare name, because a second-level name has no unambiguous short spelling --
+    ``sessions.json`` exists under ``sessions/`` today and could exist under another category
+    tomorrow, and a resolver that took the basename would have to guess.
+
+    Accepts a FILE entry or anything inside a declared SUBTREE (``cron/output`` resolves, and so
+    would a child path if a caller had one). Raises ``KeyError`` for anything the table does not
+    place: an undeclared deep name is how a feature invents ``<category>/<anything>/``, which is
+    the state TD-13 exists to end.
+    """
+    if home_layout.classify_deep(home_layout.PROFILE, path) is None:
+        raise KeyError(
+            f"{path!r} is not a declared second-level name of the profile home. Declare it in "
+            f"hermes_home_layout._DEEP_ENTRIES before resolving it here "
+            f"(DEEP_FILE for a name a reader must find, DEEP_SUBTREE for a directory the "
+            f"writer owns)."
+        )
+    return (home or get_hermes_home()) / path.strip("/")
+
+
 def get_data_root_path(name: str, *, category: str, root: Path | None = None) -> Path:
     """``get_hermes_home_path`` for the DATA root (``get_default_hermes_root()``).
 

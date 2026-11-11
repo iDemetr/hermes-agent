@@ -254,7 +254,7 @@ def _legacy_profile_receipt_dir() -> Path:
     """
     from hermes_constants import get_hermes_home
 
-    return get_hermes_home() / "logs" / "update_receipts"
+    return get_hermes_home() / "logs" / "update_receipts"  # health: allow HX014 -- the pre-move per-profile spelling, read-only residue (TD-4/D15); a row would re-declare the location the migration left
 
 
 def _receipt_stores() -> list[Path]:
