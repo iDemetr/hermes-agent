@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 import hermes_home_layout as layout
+import hermes_home_layout_deep as deep
 
 _SIDES = layout.sides()
 
@@ -329,33 +330,33 @@ def test_the_install_side_is_declared_and_classifiable_like_every_other_side():
 
     # The two remaining per-side accessors, which have no name to round-trip: they exist so a
     # caller does not have to know this side is outside the scaffolded/lazy partition.
-    assert layout.subcategories(layout.INSTALL) == ()
-    assert layout.subcategory_disagreements(layout.INSTALL) == ()
-    assert layout.classify_subcategory(layout.INSTALL, "no-such-entry") is None
+    assert deep.subcategories(layout.INSTALL) == ()
+    assert deep.subcategory_disagreements(layout.INSTALL) == ()
+    assert deep.classify_subcategory(layout.INSTALL, "no-such-entry") is None
     for name in layout.root_entries(layout.INSTALL):
-        assert layout.classify_subcategory(layout.INSTALL, name) is None
+        assert deep.classify_subcategory(layout.INSTALL, name) is None
 
 
 def test_classify_deep_answers_the_second_level():
     """The one question the second level has to answer, per declaring mechanism (TD-13)."""
-    assert layout.classify_deep(layout.PROFILE, "cron/output") == "deep-subtree"
-    assert layout.classify_deep(layout.PROFILE, "cron/output/job/1.md") == "deep-subtree"
-    assert layout.classify_deep(layout.PROFILE, "cache/banner_snapshot.json") == "deep-file"
-    assert layout.classify_deep(layout.PROFILE, "cache/models/models_dev.json") == "subcategory"
-    assert layout.classify_deep(layout.PROFILE, "state/state.db") == "entry"
-    assert layout.classify_deep(layout.PROFILE, "logs") == "category"
-    assert layout.classify_deep(layout.PROFILE, "cache/invented.json") is None
-    assert layout.classify_deep(layout.PROFILE, "not-a-category/x") is None
-    assert layout.classify_deep(layout.DATA, "profiles/sibling/home") == "deep-subtree"
-    assert layout.classify_deep(layout.INSTALL, "bin/hermes-cli") == "deep-subtree"
+    assert deep.classify_deep(layout.PROFILE, "cron/output") == "deep-subtree"
+    assert deep.classify_deep(layout.PROFILE, "cron/output/job/1.md") == "deep-subtree"
+    assert deep.classify_deep(layout.PROFILE, "cache/banner_snapshot.json") == "deep-file"
+    assert deep.classify_deep(layout.PROFILE, "cache/models/models_dev.json") == "subcategory"
+    assert deep.classify_deep(layout.PROFILE, "state/state.db") == "entry"
+    assert deep.classify_deep(layout.PROFILE, "logs") == "category"
+    assert deep.classify_deep(layout.PROFILE, "cache/invented.json") is None
+    assert deep.classify_deep(layout.PROFILE, "not-a-category/x") is None
+    assert deep.classify_deep(layout.DATA, "profiles/sibling/home") == "deep-subtree"
+    assert deep.classify_deep(layout.INSTALL, "bin/hermes-cli") == "deep-subtree"
 
 
 def test_deep_entries_are_consistent_and_never_contradict_a_root_row():
     for side in layout.sides():
-        assert layout.deep_entry_disagreements(side) == (), side
-        for entry in layout.deep_entries(side):
+        assert deep.deep_entry_disagreements(side) == (), side
+        for entry in deep.deep_entries(side):
             assert entry.purpose, f"{entry.path} must say what it is"
-            assert layout.is_declared_deep(side, entry.path), entry.path
+            assert deep.is_declared_deep(side, entry.path), entry.path
 
 
 def test_the_install_id_lock_is_declared_adjacent_to_the_identity_it_guards():

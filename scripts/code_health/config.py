@@ -127,7 +127,7 @@ RULES: tuple[Rule, ...] = (
          " `<home>/<category>/<name>` join (or a `get_hermes_home_path(...)`/`get_hermes_dir(...)`"
          " + segment) must be a declared second-level name -- `get_hermes_deep_path(\"<cat>/<name>\")`"
          " for a file a reader resolves, or a declared subtree/container for a directory its owner"
-         " generates (`hermes_home_layout.DEEP_ENTRIES`); inventing `<category>/<anything>/` is"
+         " generates (`hermes_home_layout_deep._DEEP_ENTRIES`); inventing `<category>/<anything>/` is"
          " what the arm flags", "ast",
          exclude=SINGLE_PROFILE + ("hermes_constants.py",) + _HOME_LAYOUT_BURN_DOWN),
     Rule("HX002", "new HERMES_* environment variable", "behavioural settings go in"

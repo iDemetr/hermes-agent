@@ -17,6 +17,7 @@ from pathlib import Path
 # way and not the other. Read by :func:`get_hermes_home_path`, the one resolver whose
 # destination is a table row rather than a path a caller already knows.
 import hermes_home_layout as home_layout
+import hermes_home_layout_deep as home_layout_deep
 
 _profile_fallback_warned: bool = False
 _UNSET = object()
@@ -620,7 +621,7 @@ def _contract_home_path(side: str, name: str, *, category: str, base: Path) -> P
     resolved = home_layout.classify(side, name)
     if resolved is not None and resolved[0] == category and resolved[1] != name:
         target = resolved[1]
-        # A declared SECOND-LEVEL grouping (``home_layout.SUBcategories``) gets the same
+        # A declared SECOND-LEVEL grouping (``home_layout_deep._SUBCATEGORIES``) gets the same
         # root-while-populated treatment one level down, because the same pre-migration shape
         # exists there: a file that was loose in ``cache/`` before the contract grouped it
         # into ``cache/models/``. Without this, repointing the reader would silently orphan a
@@ -632,7 +633,7 @@ def _contract_home_path(side: str, name: str, *, category: str, base: Path) -> P
         # ``models_dev.json``) never sat there under its own name, so the probe misses and the
         # canonical path wins, which is right -- that one really was at the home root, and the
         # probe below covers it.
-        if home_layout.classify_subcategory(side, name) is not None:
+        if home_layout_deep.classify_subcategory(side, name) is not None:
             loose = base / category / name
             if _legacy_path_has_content(loose):
                 return loose
@@ -678,7 +679,7 @@ def get_hermes_home_path(name: str, *, category: str, home: Path | None = None) 
     ``get_hermes_dir`` keeps one: an install whose migration has not run yet must go on
     serving the state it has, and an empty stub must never shadow the canonical path with a
     directory holding no data. For an entry inside a declared second-level grouping
-    (``hermes_home_layout.SUBcategories``) the same rule applies to a copy still loose in the
+    (``hermes_home_layout_deep._SUBCATEGORIES``) the same rule applies to a copy still loose in the
     parent category, which is the shape that grouping replaced.
 
     A name the FILESYSTEM derives is resolved through the same entry point, because a
@@ -706,7 +707,7 @@ def get_hermes_deep_path(path: str, *, home: Path | None = None) -> Path:
 
     ``get_hermes_home_path`` answers for a home-root entry the contract relocates; this answers
     for a name that never sat at the root and is therefore placed by
-    ``hermes_home_layout.DEEP_ENTRIES`` instead. The argument is the full category-relative
+    ``hermes_home_layout_deep._DEEP_ENTRIES`` instead. The argument is the full category-relative
     path, not a bare name, because a second-level name has no unambiguous short spelling --
     ``sessions.json`` exists under ``sessions/`` today and could exist under another category
     tomorrow, and a resolver that took the basename would have to guess.
@@ -716,10 +717,10 @@ def get_hermes_deep_path(path: str, *, home: Path | None = None) -> Path:
     place: an undeclared deep name is how a feature invents ``<category>/<anything>/``, which is
     the state TD-13 exists to end.
     """
-    if home_layout.classify_deep(home_layout.PROFILE, path) is None:
+    if home_layout_deep.classify_deep(home_layout.PROFILE, path) is None:
         raise KeyError(
             f"{path!r} is not a declared second-level name of the profile home. Declare it in "
-            f"hermes_home_layout._DEEP_ENTRIES before resolving it here "
+            f"hermes_home_layout_deep._DEEP_ENTRIES before resolving it here "
             f"(DEEP_FILE for a name a reader must find, DEEP_SUBTREE for a directory the "
             f"writer owns)."
         )

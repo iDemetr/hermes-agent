@@ -987,77 +987,112 @@ def _category_resolver(node: ast.AST) -> tuple[str, str] | None:
     return None
 
 
-def _undeclared_deep_join(tree: ast.Module) -> Iterator[int]:
-    """Deep joins onto a category the contract does not place (TD-13).
-
-    Three spellings, one question: is ``<category>/<second segment>`` declared by the contract?
-    A declared FILE, a declared SUBTREE (or container), a SUBGROUP and a home-root row's
-    destination all answer yes; anything else is a feature inventing a second-level directory.
-    The gate stops at the SECOND segment on purpose -- a declared subtree owns everything below
-    it, and a declared file is judged as a whole path.
-    """
-    import hermes_home_layout
-
+def _parent_map(tree: ast.Module) -> dict[ast.AST, ast.AST]:
     parents: dict[ast.AST, ast.AST] = {}
     for node in ast.walk(tree):
         for child in ast.iter_child_nodes(node):
             parents[child] = node
+    return parents
+
+
+def _deep_resolver_line(node: ast.AST) -> int | None:
+    """``get_hermes_deep_path("<path>")`` with a path the table does not declare.
+
+    The resolver is itself the declaration, so its argument is the thing to check: migrating a
+    reader onto it must not hide a name the contract never agreed to.
+    """
+    import hermes_home_layout_deep as deep
+
+    if not isinstance(node, ast.Call) or _call_name(node).rsplit(".", 1)[-1] != "get_hermes_deep_path":
+        return None
+    if not node.args:
+        return None
+    argument = node.args[0]
+    if not (isinstance(argument, ast.Constant) and isinstance(argument.value, str)):
+        return None
+    return None if deep.is_declared_deep("profile", argument.value) else node.lineno
+
+
+def _deep_join_call_line(node: ast.AST) -> int | None:
+    """``os.path.join(<home-ish>, "<category>", "<segment>")`` with an undeclared second level."""
+    import hermes_home_layout as layout
+    import hermes_home_layout_deep as deep
+
+    if not isinstance(node, ast.Call) or _call_name(node) not in _JOINERS or len(node.args) < 3:
+        return None
+    side = _home_side(node.args[0])
+    category, segment = node.args[1], node.args[2]
+    if side is None:
+        return None
+    if not (isinstance(category, ast.Constant) and isinstance(category.value, str)):
+        return None
+    if not (isinstance(segment, ast.Constant) and isinstance(segment.value, str)):
+        return None
+    if category.value not in layout.category_names(side):
+        return None
+    if deep.is_declared_deep(side, f"{category.value}/{segment.value}"):
+        return None
+    return node.lineno
+
+
+def _is_category_name(name: str) -> bool:
+    import hermes_home_layout as layout
+
+    return any(name in layout.category_names(side) for side in layout.sides())
+
+
+def _deep_div_line(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> int | None:
+    """A ``/`` join at depth 2, either onto a category resolver or a literal category."""
+    import hermes_home_layout as layout
+    import hermes_home_layout_deep as deep
+
+    if not (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div)):
+        return None
+    segment = node.right
+    if not (isinstance(segment, ast.Constant) and isinstance(segment.value, str)):
+        return None
+    # <category-resolver>(...) / "<seg>": the category comes from the call, not a literal.
+    resolved = _category_resolver(node.left)
+    if resolved is not None:
+        side, category = resolved
+        return None if deep.is_declared_deep(side, f"{category}/{segment.value}") else node.lineno
+    # <home-ish> / "<category>" / "<seg>": only the OUTER join is judged, and only when the
+    # second segment names a category of the side its base belongs to.
+    if not _is_category_name(segment.value):
+        return None
+    side = _home_side(_deep_leftmost(node.left))
+    if side is None or segment.value not in layout.category_names(side):
+        return None
+    parent = parents.get(node)
+    if not (isinstance(parent, ast.BinOp) and isinstance(parent.op, ast.Div) and parent.left is node):
+        return None
+    child = parent.right
+    if not (isinstance(child, ast.Constant) and isinstance(child.value, str)):
+        return None
+    if deep.is_declared_deep(side, f"{segment.value}/{child.value}"):
+        return None
+    return parent.lineno
+
+
+def _undeclared_deep_join(tree: ast.Module) -> Iterator[int]:
+    """Deep joins onto a category the contract does not place (TD-13).
+
+    Four spellings, one question: is ``<category>/<second segment>`` declared by the contract?
+    A declared FILE, a declared SUBTREE (or container), a SUBGROUP and a home-root row's
+    destination all answer yes; anything else is a feature inventing a second-level directory.
+    The gate stops at the SECOND segment on purpose -- a declared subtree owns everything below
+    it, and a declared file is judged as a whole path. Each spelling is one helper, so a new
+    one is a function rather than another branch in a ladder.
+    """
+    parents = _parent_map(tree)
     for node in ast.walk(tree):
-        # get_hermes_deep_path("<path>"): the resolver is the declaration, so its argument is
-        # the thing to check -- otherwise migrating a reader onto it would hide the name.
-        if isinstance(node, ast.Call) and _call_name(node).rsplit(".", 1)[-1] == "get_hermes_deep_path":
-            if node.args and isinstance(node.args[0], ast.Constant) \
-                    and isinstance(node.args[0].value, str):
-                if not hermes_home_layout.is_declared_deep("profile", node.args[0].value):
-                    yield node.lineno
-            continue
-        # os.path.join(<home-ish>, "<category>", "<seg>", ...)
-        if isinstance(node, ast.Call) and _call_name(node) in _JOINERS:
-            if len(node.args) < 3:
-                continue
-            side = _home_side(node.args[0])
-            category = node.args[1]
-            segment = node.args[2]
-            if side is None or not isinstance(category, ast.Constant) \
-                    or not isinstance(category.value, str) \
-                    or not isinstance(segment, ast.Constant) \
-                    or not isinstance(segment.value, str):
-                continue
-            if category.value not in hermes_home_layout.category_names(side):
-                continue
-            if not hermes_home_layout.is_declared_deep(
-                    side, f"{category.value}/{segment.value}"):
-                yield node.lineno
-            continue
-        if not (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div)):
-            continue
-        segment = node.right
-        if not (isinstance(segment, ast.Constant) and isinstance(segment.value, str)):
-            continue
-        # <category-resolver>(...) / "<seg>": the category comes from the call, not a literal.
-        resolved = _category_resolver(node.left)
-        if resolved is not None:
-            side, category = resolved
-            if not hermes_home_layout.is_declared_deep(side, f"{category}/{segment.value}"):
-                yield node.lineno
-            continue
-        # <home-ish> / "<category>" / "<seg>"
-        if segment.value not in hermes_home_layout.category_names("profile") \
-                and segment.value not in hermes_home_layout.category_names("data") \
-                and segment.value not in hermes_home_layout.category_names("install"):
-            continue
-        side = _home_side(_deep_leftmost(node.left))
-        if side is None or segment.value not in hermes_home_layout.category_names(side):
-            continue
-        parent = parents.get(node)
-        if not (isinstance(parent, ast.BinOp) and isinstance(parent.op, ast.Div)
-                and parent.left is node):
-            continue
-        child = parent.right
-        if not (isinstance(child, ast.Constant) and isinstance(child.value, str)):
-            continue
-        if not hermes_home_layout.is_declared_deep(side, f"{segment.value}/{child.value}"):
-            yield parent.lineno
+        for line in (
+            _deep_resolver_line(node),
+            _deep_join_call_line(node),
+            _deep_div_line(node, parents),
+        ):
+            if line is not None:
+                yield line
 
 
 def relocatable_home_entry(tree: ast.Module, ctx: Ctx) -> Iterable[int]:

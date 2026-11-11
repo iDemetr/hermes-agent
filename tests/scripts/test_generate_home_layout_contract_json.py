@@ -17,6 +17,7 @@ import json
 from pathlib import Path
 
 import hermes_home_layout as layout
+import hermes_home_layout_deep as deep
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "generate_home_layout_contract.py"
@@ -46,7 +47,7 @@ def test_json_covers_every_side_and_row():
             for e in layout.derived_entries(side)
         ]
         assert [(s["name"], s["parent"], tuple(s["entries"])) for s in view["subcategories"]] == [
-            (s.name, s.parent, s.entries) for s in layout.subcategories(side)
+            (s.name, s.parent, s.entries) for s in deep.subcategories(side)
         ]
 
 

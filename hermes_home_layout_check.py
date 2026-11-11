@@ -16,7 +16,7 @@ Five buckets, because they mean different things to whoever reads the report:
     declared relocatable (a ``state.db.<kind>.lock`` beside its database), or a
     declared category that is not a directory. This is the "we have work to do"
     bucket. A row whose destination sits inside a declared second-level grouping
-    names that grouping, read from ``hermes_home_layout.SUBCATEGORIES`` -- the one
+    names that grouping, read from ``hermes_home_layout_deep._SUBCATEGORIES`` -- the one
     place the report can say which grouping it is, since it never walks into one.
 ``undeclared``
     A name no table accounts for at all. This is the regression bucket: a new
@@ -54,6 +54,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import hermes_home_layout as layout
+import hermes_home_layout_deep as deep
 # The authority on "populated", imported rather than reimplemented. An EMPTY
 # legacy directory deliberately does not count: install scaffolding and a manual
 # mkdir both create bare stubs, and honouring one would shadow the canonical path
@@ -95,7 +96,7 @@ class Misplaced:
     (``cache/models``), or ``""``. The validator never walks INTO a category -- that is
     what keeps it off the junctions ``lsp`` and ``pets`` really are -- so this is the one
     place the report can say which grouping an entry belongs to, and it comes from
-    :data:`hermes_home_layout.SUBCATEGORIES` rather than from parsing the path.
+    :data:`hermes_home_layout_deep._SUBCATEGORIES` rather than from parsing the path.
     """
 
     name: str
@@ -263,7 +264,7 @@ def _grouping(side: str, name: str) -> str:
     grouping that exists only as a path prefix -- the state ``subcategory_disagreements``
     exists to catch -- cannot be reported as a grouping here.
     """
-    subcategory = layout.classify_subcategory(side, name)
+    subcategory = deep.classify_subcategory(side, name)
     return subcategory.name if subcategory is not None else ""
 
 
