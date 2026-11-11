@@ -44,10 +44,12 @@ _TRANSIENT_RUNNING_STATES = frozenset({"draining", "degraded"})
 # has not run is still being served from it, and a stale PID file the new gateway keeps
 # reading is exactly the confusion this function exists to remove.
 _STALE_RUNTIME_FILES = (("gateway.pid", "runtime"), ("processes.json", "state"))
-# Default-profile identity markers (mirrors ``hermes_constants.named_profile_has_identity``;
-# duplicated here — this module must not import the constants at load time). Deliberately
-# includes the PRE-REFACTOR loose names (``.env``/``auth.json``/``state.db``): this list is
-# what tells a volume whose default profile still sits AT the root from a migrated one.
+# ROOT-VOLUME identity markers. NOT a copy of ``hermes_constants.named_profile_has_identity``
+# (that predicate is the narrower ``_PROFILE_IDENTITY_MARKERS`` — config.yaml/SOUL.md/
+# profile.yaml — and answers "does this NAMED profile exist"). This list answers a different
+# question: does the default profile still sit AT the root, pre-refactor? It therefore keeps
+# the loose names ``.env``/``auth.json``/``state.db`` on purpose. Duplicated here because this
+# module is a container init script and must not import the constants at load time.
 _IDENTITY_MARKERS = ("config.yaml", ".env", "SOUL.md", "profile.yaml", "auth.json", "state.db")
 
 ReconcileActionLabel = Literal["started", "registered", "skipped"]
@@ -130,11 +132,15 @@ def reconcile_profile_gateways(
     container_argv: Sequence[str] | None = None) -> list[ReconcileAction]:
     """Recreate s6 service registrations for every persistent profile.
 
-    Always registers a ``gateway-default`` slot for the default profile (at
+    Registers a ``gateway-default`` slot for the default profile (at
     ``$HERMES_HOME/profiles/default``): ``hermes_cli.gateway`` maps an empty profile
     suffix to it, so it is what ``hermes gateway start`` (no ``-p``) targets.
+    The one exception is a PRE-REFACTOR volume (default-profile data still at the
+    root, ``profiles/default`` absent): there the slot is deliberately left
+    unregistered and the action reports ``migration-required`` (fail closed) until
+    the one-time migration has run.
 
-    Without it, bare ``hermes gateway start`` inside the container would land on ``s6-svc -u
+    Without the slot, bare ``hermes gateway start`` inside the container would land on ``s6-svc -u
     /run/service/gateway-default`` → uncaught ``CalledProcessError`` → traceback to the user (PR #30136
     review).
     """
