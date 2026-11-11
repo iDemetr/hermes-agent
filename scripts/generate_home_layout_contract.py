@@ -29,6 +29,7 @@ test guards, so run the generator locally before committing a table change.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
@@ -746,6 +747,67 @@ def target_path() -> Path:
     return REPO_ROOT / "website" / "docs" / "user-guide" / "home-layout-contract.md"
 
 
+def json_target_path() -> Path:
+    """The machine-readable contract the non-Python surfaces read.
+
+    The desktop app is the consumer that forced it: ``data-paths.mjs`` resolved the two ROOTS and
+    nothing below them, so every data-root NAME it needed (``logs/update_receipts`` for the
+    pm/update receipt, the spawn ledger before it) was re-spelled in TypeScript. A row in
+    ``hermes_home_layout`` cannot help a language that cannot import Python, so the same tables
+    are emitted here and imported statically — esbuild inlines the JSON into the bundle, so a
+    packaged desktop app carries the contract it was built with rather than reading a file that
+    only exists in a checkout.
+
+    It is a TARGET, not an ad-hoc export: ``--check`` compares it like the page, so a table edit
+    that skips it fails the same gate. The shell shims are NOT wired to it yet — see TD-5's step 6
+    notes for why (they are spawned by an in-progress update, where a missing include is fatal).
+    """
+    return REPO_ROOT / "apps" / "desktop" / "electron" / "home-layout.contract.json"
+
+
+def _side_json(side: str) -> dict[str, object]:
+    return {
+        "categories": [
+            {"name": category.name, "purpose": category.purpose, "disposable": category.disposable}
+            for category in layout.categories(side)
+        ],
+        "root_entries": dict(layout.root_entries(side)),
+        "identity_files": list(layout.identity_files(side)),
+        "markers": list(layout.markers(side)),
+        "derived": [
+            {
+                "base": entry.base,
+                "prefix": entry.prefix,
+                "suffix": entry.suffix,
+                "category": entry.category,
+                "replaces_suffix": entry.replaces_suffix,
+                "dot_prefixed": entry.dot_prefixed,
+            }
+            for entry in layout.derived_entries(side)
+        ],
+        "subcategories": [
+            {"name": sub.name, "parent": sub.parent, "entries": list(sub.entries)}
+            for sub in layout.subcategories(side)
+        ],
+    }
+
+
+def render_json() -> str:
+    """The JSON twin of :func:`render_contract`, and deterministic for the same reason.
+
+    Key order is the table order rather than sorted: a row that moves in the table moves in the
+    file, so a diff of this artifact reads like a diff of the contract instead of an alphabetised
+    reshuffle.
+    """
+    payload = {
+        "schema": 1,
+        "generated_by": "scripts/generate_home_layout_contract.py",
+        "source": "hermes_home_layout.py",
+        "sides": {side: _side_json(side) for side in layout.sides()},
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+
+
 EXTRA_TARGETS: dict[Path, Callable[[], str]] = {
     AGENTS_ROOT / "skills" / "hermes-home-layout" / "references" / "contract.md": render_contract,
 }
@@ -753,7 +815,7 @@ EXTRA_TARGETS: dict[Path, Callable[[], str]] = {
 
 def _targets() -> dict[Path, Callable[[], str]]:
     """Every output, resolved fresh so a test can override ``target_path``."""
-    return {target_path(): render_contract, **EXTRA_TARGETS}
+    return {target_path(): render_contract, json_target_path(): render_json, **EXTRA_TARGETS}
 
 
 def check() -> tuple[Path, ...]:

@@ -42,6 +42,7 @@ def _isolated_generator(tmp_path: Path, monkeypatch):
     """
     module = _load()
     monkeypatch.setattr(module, "target_path", lambda: tmp_path / "home-layout-contract.md")
+    monkeypatch.setattr(module, "json_target_path", lambda: tmp_path / "home-layout.contract.json")
     monkeypatch.setattr(module, "EXTRA_TARGETS", {})
     return module
 

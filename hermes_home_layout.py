@@ -1021,6 +1021,24 @@ DATA_ROOT_ENTRIES: dict[str, str] = {
     # The install-wide receipts category, declared in place (see its category row): every
     # writer and the desktop reader resolve ``<data root>/logs`` already.
     "logs": "logs",
+    # The one CHILD of that category the contract places by name, and it is a row rather than a
+    # second-level grouping because every owner of it needs the whole path, not a grouping to
+    # describe: ``hermes_cli.update_receipt``, ``pm.receipt`` and ``update_handoff`` write it,
+    # ``hermes pm status`` reads it, and three desktop modules plus both desktop-update shims read
+    # ``latest.json`` out of it. Until this row existed each of those spelled
+    # ``<root>/logs/update_receipts`` by hand -- eleven sites in four languages, which is the
+    # surface TD-5's step 6 exists to close.
+    #
+    # Declared RELOCATABLE although nothing has ever written a copy at the data ROOT: a
+    # ``name -> name`` row would exempt the root spelling from the check, and the point of the row
+    # is that a reader asks for the name instead of re-spelling the destination. A stale root copy
+    # (if one ever appears) is then reported ``misplaced`` and carried by the ordinary data-root
+    # ``logs`` pass instead of being stranded.
+    #
+    # The per-PROFILE spelling is a different name on a different side and stays readable only:
+    # ``update_receipt._legacy_profile_receipt_dir`` is the ladder rung for an install that has
+    # not migrated, and nothing writes there.
+    "update_receipts": "logs/update_receipts",
     # The ``name -> name`` CATEGORY row, for the reason every other category row on this side is
     # one: ``desktop-plugins`` is a declared category, so it is exempt from the misplaced bucket by
     # its own name, and listing it means a reader sees it as declared rather than as an

@@ -1,0 +1,519 @@
+{
+  "schema": 1,
+  "generated_by": "scripts/generate_home_layout_contract.py",
+  "source": "hermes_home_layout.py",
+  "sides": {
+    "profile": {
+      "categories": [
+        {
+          "name": "cache",
+          "purpose": "Regenerable data: model catalogs, screenshots, tool spill, scratch. Safe to delete; nothing is lost.",
+          "disposable": true
+        },
+        {
+          "name": "state",
+          "purpose": "Runtime state (disposable) AND durable SQLite stores (not): the pid/lock/queue rows rebuild on the next run, while projects.db, verification_evidence.db, memory_store.db and response_store.db are this profile's only copies.",
+          "disposable": false
+        },
+        {
+          "name": "runtime",
+          "purpose": "Ephemeral process state: active sessions, sandboxes, spawn trees, the spawn ledger, install locks.",
+          "disposable": true
+        },
+        {
+          "name": "logs",
+          "purpose": "Append-only diagnostics: agent.log, errors.log, gateway.log, curator/.",
+          "disposable": true
+        },
+        {
+          "name": "backups",
+          "purpose": "Operator-recoverable copies, kept so a previous state can be restored: pre-update full archives, pre-update quick snapshots, config backups, the pre-update db .bak files, and the /rollback shadow store at checkpoints/ (git objects deduplicated across every working directory this profile has snapshotted).",
+          "disposable": false
+        },
+        {
+          "name": "platforms",
+          "purpose": "Per-platform adapter state: pairing stores, sessions, tokens, sidecars.",
+          "disposable": false
+        },
+        {
+          "name": "sessions",
+          "purpose": "Gateway session records and exports.",
+          "disposable": false
+        },
+        {
+          "name": "memories",
+          "purpose": "Long-lived agent memory: MEMORY.md, USER.md.",
+          "disposable": false
+        },
+        {
+          "name": "skills",
+          "purpose": "Agent-created and user skills.",
+          "disposable": false
+        },
+        {
+          "name": "plugins",
+          "purpose": "Installed plugins and their install metadata.",
+          "disposable": false
+        },
+        {
+          "name": "cron",
+          "purpose": "Scheduled jobs, job locks, execution ledger.",
+          "disposable": false
+        },
+        {
+          "name": "hooks",
+          "purpose": "User hooks.",
+          "disposable": false
+        },
+        {
+          "name": "lsp",
+          "purpose": "Regenerable npm staging tree for language servers: node_modules plus the linked binaries in bin/.",
+          "disposable": true
+        },
+        {
+          "name": "desktop",
+          "purpose": "Desktop app per-profile state.",
+          "disposable": false
+        },
+        {
+          "name": "gateway-service",
+          "purpose": "Generated service wrappers (gateway.cmd/.vbs).",
+          "disposable": false
+        },
+        {
+          "name": "skins",
+          "purpose": "User skins.",
+          "disposable": false
+        },
+        {
+          "name": "pets",
+          "purpose": "Pet mascots: one directory per slug holding pet.json and its spritesheet, plus cached thumbnails.",
+          "disposable": false
+        },
+        {
+          "name": "assets",
+          "purpose": "Profile display assets managed through the desktop/TUI: avatar images as assets/avatar.<png|jpg|webp>, written atomically by the profiles.set_asset RPC.",
+          "disposable": false
+        },
+        {
+          "name": "pastes",
+          "purpose": "Debug pastes and pending pastes.",
+          "disposable": true
+        },
+        {
+          "name": "pending",
+          "purpose": "Staged authored content awaiting /memory pending or /skills pending review: pending/<memory|skills>/<id>.json, each a proposed write nothing has applied yet.",
+          "disposable": false
+        },
+        {
+          "name": "scripts",
+          "purpose": "User scripts referenced by cron and webhooks.",
+          "disposable": false
+        },
+        {
+          "name": "pending-messages",
+          "purpose": "Outbound messages buffered during shutdown.",
+          "disposable": true
+        },
+        {
+          "name": "workspace",
+          "purpose": "The user project tree plugins keep state under, currently workspace/meetings/ for the google_meet plugin. User-authored; never relocated.",
+          "disposable": false
+        },
+        {
+          "name": "home",
+          "purpose": "Back-compat HOME for tool subprocesses (containers persist state here): hermes_constants.get_subprocess_home().",
+          "disposable": false
+        },
+        {
+          "name": "vault",
+          "purpose": "Encrypted, profile-scoped credential vault for browser autofill: vault.json.enc (Fernet-encrypted items), vault.key, and the .vault.lock guard.",
+          "disposable": false
+        },
+        {
+          "name": ".curator_backups",
+          "purpose": "Content-addressed skill-content blobs for tools/skill_ledger.py (blobs/). Distinct from the curator's tar snapshots under skills/.curator_backups/.",
+          "disposable": false
+        }
+      ],
+      "root_entries": {
+        "local-patches.stamp": "state/local-patches.stamp",
+        ".skills_prompt_snapshot.json": "cache/prompt-snapshot.json",
+        "models_dev_cache.json": "cache/models/models_dev.json",
+        "models_dev_cache.etag": "cache/models/models_dev.etag",
+        "provider_models_cache.json": "cache/models/provider.json",
+        "ollama_cloud_models_cache.json": "cache/models/ollama_cloud.json",
+        "context_length_cache.yaml": "cache/models/context_length.yaml",
+        "openrouter_model_metadata.json": "cache/models/openrouter_model_metadata.json",
+        "endpoint_model_metadata.json": "cache/models/endpoint_model_metadata.json",
+        "reasoning_caps.json": "cache/models/reasoning_caps.json",
+        "nous_recommended_cache.json": "cache/models/nous_recommended_cache.json",
+        "model_catalog.json": "cache/models/model_catalog.json",
+        "openrouter_curated_catalog.json": "cache/models/openrouter_curated_catalog.json",
+        "router_catalog.json": "cache/models/router_catalog.json",
+        "oauth_heal_clean.json": "cache/oauth_heal_clean.json",
+        "plugin_toolset_keys.json": "cache/plugin_toolset_keys.json",
+        "schema_columns.json": "cache/schema_columns.json",
+        "tool_discovery_cache.json": "cache/tool_discovery_cache.json",
+        "local_endpoint_probes.json": "cache/local_endpoint_probes.json",
+        "image_token_costs.json": "cache/image_token_costs.json",
+        "browser-use": "cache/browser-use",
+        "terminal": "cache/terminal",
+        "sticker_cache.json": "state/sticker_cache.json",
+        "processes.json": "state/processes.json",
+        "channel_directory.json": "state/channel_directory.json",
+        "channel_aliases.json": "state/channel_aliases.json",
+        "gateway_state.json": "state/gateway_state.json",
+        "gateway_voice_mode.json": "state/gateway_voice_mode.json",
+        "state.db": "state/state.db",
+        ".env": "state/.env",
+        "auth.json": "state/auth.json",
+        "gateway.heartbeat": "state/gateway.heartbeat",
+        "gateway.lifecycle.json": "state/gateway.lifecycle.json",
+        "gateway.start-attestation.json": "state/gateway.start-attestation.json",
+        "gateway.pid": "runtime/gateway.pid",
+        "gateway.lock": "runtime/gateway.lock",
+        ".backup.lock": "runtime/backup.lock",
+        ".mcp-discovery.lock": "runtime/mcp-discovery.lock",
+        ".sync.lock": "runtime/sync.lock",
+        "gateway-starts.log": "logs/gateway-starts.log",
+        "interrupt_debug.log": "logs/interrupt_debug.log",
+        "gateway.log": "logs/gateway.log",
+        "gateway.error.log": "logs/gateway.error.log",
+        "gateway-exit-diag.log": "logs/gateway-exit-diag.log",
+        "gateway-shutdown-watchdog.log": "logs/gateway-shutdown-watchdog.log",
+        "gateway_faulthandler.log": "logs/gateway_faulthandler.log",
+        "gateway-stdio.log": "logs/gateway-stdio.log",
+        "pending_messages": "pending-messages",
+        "plugin-update-checks": "cache/plugin-update-checks",
+        "sandboxes": "runtime/sandboxes",
+        "terminal-sessions": "runtime/terminal-sessions",
+        "spawn-trees": "runtime/spawn-trees",
+        "bot-desktop": "runtime/bot-desktop",
+        "projects.db": "state/projects.db",
+        "verification_evidence.db": "state/verification_evidence.db",
+        "response_store.db": "state/response_store.db",
+        "memory_store.db": "state/memory_store.db",
+        "a2a_audit.jsonl": "platforms/a2a/audit.jsonl",
+        "slack_tokens.json": "platforms/slack/tokens.json",
+        "google_token.json": "platforms/google_chat/token.json",
+        "google_chat_thread_counts.json": "platforms/google_chat/thread_counts.json",
+        "google_chat_bot_id.json": "platforms/google_chat/bot_id.json",
+        "google_chat_user_tokens": "platforms/google_chat/user_tokens",
+        "google_chat_user_oauth_pending": "platforms/google_chat/user_oauth_pending",
+        "feishu_comment_rules.json": "platforms/feishu/comment_rules.json",
+        "feishu_comment_pairing.json": "platforms/feishu/comment_pairing.json",
+        "feishu_seen_message_ids.json": "platforms/feishu/seen_message_ids.json",
+        "google_chat_user_token.json": "google_chat_user_token.json",
+        "google_chat_user_oauth_pending.json": "google_chat_user_oauth_pending.json",
+        "google_chat_user_client_secret.json": "google_chat_user_client_secret.json",
+        "google_client_secret.json": "google_client_secret.json",
+        "google_oauth_pending.json": "google_oauth_pending.json",
+        "honcho.json": "state/memory/honcho.json",
+        "mem0.json": "state/memory/mem0.json",
+        ".update_check": "state/update_check",
+        ".hermes_history": "state/history",
+        "moa-traces": "cache/moa-traces",
+        "telemetry": "state/telemetry",
+        ".gateway-launchd-unsupported": "state/.gateway-launchd-unsupported",
+        "gateway_migration.json": "state/gateway_migration.json",
+        "checkpoints": "backups/checkpoints",
+        "memories": "memories",
+        ".no-bundled-skills": "skills/.no-bundled-skills",
+        "skills": "skills",
+        "plugins": "plugins",
+        "cron": "cron",
+        "hooks": "hooks",
+        "logs": "logs",
+        "sessions": "sessions",
+        "backups": "backups",
+        "state-snapshots": "backups",
+        "lsp": "lsp",
+        "desktop": "desktop",
+        "gateway-service": "gateway-service",
+        "skins": "skins",
+        "pets": "pets",
+        "assets": "assets",
+        "pastes": "pastes",
+        "pending": "pending",
+        "workspace": "workspace",
+        "home": "home",
+        ".curator_backups": ".curator_backups",
+        "scripts": "scripts",
+        "platforms": "platforms",
+        "cache": "cache",
+        "state": "state",
+        "runtime": "runtime",
+        "vault": "vault"
+      },
+      "identity_files": [
+        "config.yaml",
+        "SOUL.md",
+        "profile.yaml",
+        "gateway.sock",
+        "gateway.sock.path",
+        ".gateway-planned-stop.json",
+        ".gateway-takeover.json"
+      ],
+      "markers": [],
+      "derived": [
+        {
+          "base": "state.db",
+          "prefix": "",
+          "suffix": "-wal",
+          "category": null,
+          "replaces_suffix": false,
+          "dot_prefixed": false
+        },
+        {
+          "base": "state.db",
+          "prefix": "",
+          "suffix": "-shm",
+          "category": null,
+          "replaces_suffix": false,
+          "dot_prefixed": false
+        },
+        {
+          "base": "state.db",
+          "prefix": "",
+          "suffix": "-journal",
+          "category": null,
+          "replaces_suffix": false,
+          "dot_prefixed": false
+        },
+        {
+          "base": "auth.json",
+          "prefix": "",
+          "suffix": ".lock",
+          "category": null,
+          "replaces_suffix": true,
+          "dot_prefixed": false
+        },
+        {
+          "base": "state.db",
+          "prefix": "",
+          "suffix": ".lock",
+          "category": "state",
+          "replaces_suffix": false,
+          "dot_prefixed": false
+        },
+        {
+          "base": "state.db",
+          "prefix": "",
+          "suffix": ".bak",
+          "category": "backups",
+          "replaces_suffix": false,
+          "dot_prefixed": false
+        },
+        {
+          "base": "config.yaml",
+          "prefix": ".bak-",
+          "suffix": "",
+          "category": "backups",
+          "replaces_suffix": false,
+          "dot_prefixed": false
+        }
+      ],
+      "subcategories": [
+        {
+          "name": "cache/models",
+          "parent": "cache",
+          "entries": [
+            "models_dev_cache.json",
+            "models_dev_cache.etag",
+            "provider_models_cache.json",
+            "ollama_cloud_models_cache.json",
+            "context_length_cache.yaml",
+            "openrouter_model_metadata.json",
+            "endpoint_model_metadata.json",
+            "reasoning_caps.json",
+            "nous_recommended_cache.json",
+            "model_catalog.json",
+            "openrouter_curated_catalog.json",
+            "router_catalog.json"
+          ]
+        },
+        {
+          "name": "backups/checkpoints",
+          "parent": "backups",
+          "entries": [
+            "checkpoints"
+          ]
+        }
+      ]
+    },
+    "data": {
+      "categories": [
+        {
+          "name": "profiles",
+          "purpose": "Every profile home, including the default.",
+          "disposable": false
+        },
+        {
+          "name": "kanban",
+          "purpose": "Kanban boards, workspaces and the kanban database.",
+          "disposable": false
+        },
+        {
+          "name": "platforms",
+          "purpose": "Cross-profile platform state and relay queues.",
+          "disposable": false
+        },
+        {
+          "name": "desktop-plugins",
+          "purpose": "App-level desktop plugin root: one directory per installed desktop plugin, each with its materialized desktop half and .hermes-package.json. App-wide by construction — never profile-scoped. Installed third-party code; not regenerable.",
+          "disposable": false
+        },
+        {
+          "name": "shared",
+          "purpose": "Cross-profile state the user manages: the shared credential stores and the shared state database.",
+          "disposable": false
+        },
+        {
+          "name": "backups",
+          "purpose": "Operator-recoverable copies at the data root: full pre-update and pre-migration archives, and quick snapshots of cross-profile state. Each is the only copy; nothing regenerates them.",
+          "disposable": false
+        },
+        {
+          "name": "cache",
+          "purpose": "Regenerable cross-profile data. Safe to delete.",
+          "disposable": true
+        },
+        {
+          "name": "state",
+          "purpose": "Cross-profile runtime state: the backup slot, install id and the TUI's boot hint.",
+          "disposable": true
+        },
+        {
+          "name": "logs",
+          "purpose": "Install-wide diagnostics with no single profile owner: the update and pm receipts under logs/update_receipts/, read by the CLI (hermes pm status) and the desktop. The per-profile logs/update_receipts/ spelling is legacy; nothing writes it.",
+          "disposable": true
+        },
+        {
+          "name": "runtimes",
+          "purpose": "Downloaded local runtimes (llama.cpp and friends).",
+          "disposable": true
+        },
+        {
+          "name": "models",
+          "purpose": "Downloaded model weights.",
+          "disposable": true
+        }
+      ],
+      "root_entries": {
+        "kanban.db": "kanban/kanban.db",
+        "shared-state.db": "shared/shared-state.db",
+        "spawn-ledger.json": "state/spawn-ledger.json",
+        "source-checks": "cache/source-checks",
+        "bot_relay": "platforms/relay",
+        "tui-theme-boot.json": "state/tui-theme-boot.json",
+        ".backup.lock": "state/.backup.lock",
+        "profiles": "profiles",
+        "kanban": "kanban",
+        "shared": "shared",
+        "platforms": "platforms",
+        "logs": "logs",
+        "update_receipts": "logs/update_receipts",
+        "desktop-plugins": "desktop-plugins",
+        "cache": "cache",
+        "state": "state",
+        "runtimes": "runtimes",
+        "models": "models"
+      },
+      "identity_files": [
+        "MIGRATED_TO_PROFILES_DEFAULT.md",
+        "active_profile",
+        "auth.json",
+        ".hermes-update-in-progress",
+        ".hermes-update-in-progress.mutex"
+      ],
+      "markers": [
+        "MIGRATED_TO_LAYOUT_CONTRACT.md"
+      ],
+      "derived": [
+        {
+          "base": "kanban.db",
+          "prefix": "",
+          "suffix": ".lock",
+          "category": null,
+          "replaces_suffix": false,
+          "dot_prefixed": false
+        },
+        {
+          "base": "auth.json",
+          "prefix": "",
+          "suffix": ".lock",
+          "category": null,
+          "replaces_suffix": true,
+          "dot_prefixed": false
+        }
+      ],
+      "subcategories": []
+    },
+    "install": {
+      "categories": [
+        {
+          "name": "hermes-agent",
+          "purpose": "The source checkout this install runs. Not regenerable: it IS the install.",
+          "disposable": false
+        },
+        {
+          "name": ".agents",
+          "purpose": "Hermes' own agent directory: user skills, plugins and agent state.",
+          "disposable": false
+        },
+        {
+          "name": "bin",
+          "purpose": "Installed launcher shims on PATH. Recreated by re-running the installer, not by deleting.",
+          "disposable": false
+        },
+        {
+          "name": "tools",
+          "purpose": "Managed language runtimes (Python, Node) downloaded per install.",
+          "disposable": true
+        },
+        {
+          "name": "installs",
+          "purpose": "Staged install payloads, one per resolved commit.",
+          "disposable": true
+        },
+        {
+          "name": "cache",
+          "purpose": "Install-side cache: partial downloads, uv cache and build stamps. Per-home scratch lives under each profile's cache/, not here.",
+          "disposable": true
+        },
+        {
+          "name": "logs",
+          "purpose": "Machine diagnostics that belong to no single profile: desktop.log.",
+          "disposable": true
+        }
+      ],
+      "root_entries": {
+        "install_id": "install_id",
+        "hermes-setup.exe": "hermes-setup.exe",
+        "electron-main.mjs": "electron-main.mjs",
+        "bootstrap-cache": "bootstrap-cache",
+        "hermes-agent": "hermes-agent",
+        ".agents": ".agents",
+        "bin": "bin",
+        "tools": "tools",
+        "installs": "installs",
+        "cache": "cache",
+        "logs": "logs"
+      },
+      "identity_files": [],
+      "markers": [],
+      "derived": [
+        {
+          "base": "install_id",
+          "prefix": "",
+          "suffix": ".lock",
+          "category": null,
+          "replaces_suffix": false,
+          "dot_prefixed": true
+        }
+      ],
+      "subcategories": []
+    }
+  }
+}

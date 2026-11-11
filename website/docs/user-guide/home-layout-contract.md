@@ -268,6 +268,7 @@ Entries that once sat at a home root and now live inside a category. Rows are or
 | --- | --- | --- |
 | `source-checks` | `cache/source-checks` | Regenerable cross-profile data. Safe to delete. |
 | `kanban.db` | `kanban/kanban.db` | Kanban boards, workspaces and the kanban database. |
+| `update_receipts` | `logs/update_receipts` | Install-wide diagnostics with no single profile owner: the update and pm receipts under logs/update_receipts/, read by the CLI (hermes pm status) and the desktop. The per-profile logs/update_receipts/ spelling is legacy; nothing writes it. |
 | `bot_relay` | `platforms/relay` | Cross-profile platform state and relay queues. |
 | `shared-state.db` | `shared/shared-state.db` | Cross-profile state the user manages: the shared credential stores and the shared state database. |
 | `.backup.lock` | `state/.backup.lock` | Cross-profile runtime state: the backup slot, install id and the TUI's boot hint. |
