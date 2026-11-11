@@ -47,11 +47,9 @@ SINGLE_PROFILE = TESTS + ("scripts/*", "skills/*", "optional-skills/*", "evals/*
 
 # Files that still join a relocatable home entry onto a home. HX014 is silent on them; every
 # entry must have at least one real site (asserted by tests/scripts/test_hx014_home_layout.py),
-# so the list can only shrink: remove the file when its last site is fixed.
-_HOME_LAYOUT_BURN_DOWN = (
-    "agent/auxiliary_client.py",
-    "hermes_cli/backup.py",
-)
+# so the list can only shrink: remove the file when its last site is fixed. EMPTY: every real
+# site is fixed and every correct one carries its own `# health: allow HX014 -- <why>`.
+_HOME_LAYOUT_BURN_DOWN = ()
 @dataclass(frozen=True)
 class Rule:
     id: str

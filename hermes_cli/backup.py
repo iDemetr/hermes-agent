@@ -1584,13 +1584,15 @@ def list_quick_snapshots(
 
 def _is_trusted_root_auth_alias(path: Path, home: Path) -> bool:
     """True only for a file symlink resolving to this restore home's default-root auth store."""
+    from hermes_cli.auth import auth_store_path_for
+
     if not path.is_symlink():
         return False
     try:
         root = get_default_hermes_root(home=home).resolve(strict=False)
         if home.resolve(strict=False) == root:
             return False
-        trusted = (root / "auth.json").resolve(strict=False)
+        trusted = auth_store_path_for(root).resolve(strict=False)
         trusted.relative_to(root)
         return path.resolve(strict=False) == trusted
     except (OSError, RuntimeError, ValueError):
