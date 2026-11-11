@@ -28,12 +28,12 @@ _STATE_DB_CANDIDATES = ("state/state.db", "state.db")
 
 
 def _resolve_state_db(home: Path) -> Path:
-    """First existing candidate, defaulting to the root spelling (fresh homes keep it)."""
-    for rel in _STATE_DB_CANDIDATES[:-1]:
+    """First existing candidate in list order, else the DESTINATION (a fresh home is born there)."""
+    for rel in _STATE_DB_CANDIDATES:
         candidate = home / rel
         if candidate.exists():
             return candidate
-    return home / _STATE_DB_CANDIDATES[-1]
+    return home / _STATE_DB_CANDIDATES[0]
 
 
 class _SQLiteBackupTimeout(RuntimeError):
@@ -133,7 +133,7 @@ def preflight_state_db(home: Path) -> dict:
     if not source.exists():
         return {"path": None, "message": "state.db not found (fresh install?)"}
     prefix = "state.db.pre-update-emergency-"
-    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H-%M-%S-%fZ")
+    stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H-%M-%S-%fZ")
     name = f"{prefix}{stamp}-{os.getpid()}.bak"
     directory = _emergency_snapshot_dir(home, name)
     try:

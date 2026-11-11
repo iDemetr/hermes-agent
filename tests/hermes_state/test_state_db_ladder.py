@@ -10,11 +10,12 @@ The three home shapes the ladder has to answer, and why the fallback is the ROOT
 
 * migrated — ``state/state.db`` exists, so it wins even if a root copy survived beside it;
 * not migrated — only the root copy exists, which the fallback rung keeps serving;
-* fresh — neither exists, and resolving to the root spelling is what makes the first write
-  land where the rest of the tree (and legacy-volume detection) already looks. The
-  destination wins only once a migration pass has actually moved the store, which is why
-  ``fallback`` is required rather than defaulting to the destination. End-to-end coverage of
-  the same rule: ``tests/hermes_state/test_state_db_location_ladder.py``.
+* fresh — neither exists, so resolution is the DESTINATION (``state/state.db``). That is the
+  spelling the contract gives the store and the one every by-name reader already resolves, so a
+  fresh home is born at the destination instead of being born legacy and moved later (TD-12 row
+  c). ``fallback`` is still required rather than defaulting in the helper, because the fallback
+  belongs to the name's own policy. End-to-end coverage of the same rule:
+  ``tests/hermes_state/test_state_db_location_ladder.py``.
 
 The predicate is plain existence on purpose: a zero-byte ``state.db`` is a damage signature
 the store opens and quarantines, not an empty stub to skip past (unlike ``.env``).
@@ -91,7 +92,7 @@ def test_the_predicate_decides_not_existence(tmp_path):
     [
         ("state/state.db", "state/state.db"),
         ("state.db", "state.db"),
-        (None, "state.db"),
+        (None, "state/state.db"),
     ],
 )
 def test_default_db_path_for_reads_the_same_ladder(tmp_path, spelling, expected):

@@ -176,10 +176,6 @@ _BARE_BILLING_PROVIDERS = frozenset({"auto", "custom"})
 
 T = TypeVar("T")
 
-# Import-time snapshot lets _default_db_path() detect a re-pointed DEFAULT_DB_PATH
-# (tests monkeypatch the constant directly).
-DEFAULT_DB_PATH = _IMPORT_DEFAULT_DB_PATH = get_hermes_home() / "state.db"
-
 # Back off from read-only opens after one fails: not per query, but short enough that
 # transient fd pressure doesn't strand the read pool.
 _READ_OPEN_RETRY_SECONDS = 60.0
@@ -203,9 +199,16 @@ _READ_BUSY_TIMEOUT_S = 5.0
 # rows stay beside the base wherever it resolves); the contract now carries its ``PROFILE_ROOT_ENTRIES``
 # row, and the destination below is read off that row rather than spelled again here.
 # Read-first-new: a home a migration pass has already moved is served from ``state/``, and a home it
-# has not keeps the root spelling it has always used. The fallback (neither copy exists) is the ROOT
-# spelling too: a fresh home must keep creating the copy the rest of the tree reads there until the
-# migration moves it.
+# has not keeps the root spelling it has always used. The fallback (neither copy exists) is the
+# DESTINATION: a fresh home is born where the contract places the store, so nothing has to migrate it
+# and the ladder answers a fresh home exactly like ``get_hermes_home_path`` does (TD-12 row c). The
+# root rung is then only what an unmigrated home is *served from*, never what a write creates.
+#
+# The recorded reason for the old root fallback ("identity detection reads the root spelling") no
+# longer holds: ``state.db`` left ``hermes_constants._PROFILE_IDENTITY_MARKERS``. The one reader
+# still spelling the root copy is ``container_boot._IDENTITY_MARKERS``, which asks "is this volume a
+# pre-refactor one?" -- and a pre-refactor volume has the root copy because the old code wrote it,
+# not because a fresh home must.
 #
 # The predicate is plain existence, and deliberately not the ``.env`` ladder's size gate: a zero-byte
 # or NUL-header ``state.db`` is the DAMAGE signature ``is_zeroed_state_db`` /
@@ -220,7 +223,14 @@ def _resolve_db_path_for(home: Path) -> Path:
     """The ``_STATE_DB_CANDIDATES`` ladder against an explicit home: shared by the ambient
     resolver below and the named-profile ``default_db_path_for`` (one ladder, not two)."""
     candidates = [home / rel for rel in _STATE_DB_CANDIDATES]
-    return first_existing_home_entry(candidates, fallback=candidates[-1])
+    return first_existing_home_entry(candidates, fallback=candidates[0])
+
+
+# Import-time snapshot lets _default_db_path() detect a re-pointed DEFAULT_DB_PATH
+# (tests monkeypatch the constant directly). Its VALUE is the ladder's answer at import, not a
+# spelling of its own: the root rung serves a home whose migration has not run yet, and a fresh
+# one resolves the destination (TD-12 row c).
+DEFAULT_DB_PATH = _IMPORT_DEFAULT_DB_PATH = _resolve_db_path_for(get_hermes_home())
 
 
 def _default_db_path() -> Path:

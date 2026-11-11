@@ -48,7 +48,10 @@ _STALE_RUNTIME_FILES = (("gateway.pid", "runtime"), ("processes.json", "state"))
 # (that predicate is the narrower ``_PROFILE_IDENTITY_MARKERS`` — config.yaml/SOUL.md/
 # profile.yaml — and answers "does this NAMED profile exist"). This list answers a different
 # question: does the default profile still sit AT the root, pre-refactor? It therefore keeps
-# the loose names ``.env``/``auth.json``/``state.db`` on purpose. Duplicated here because this
+# the loose names ``.env``/``auth.json``/``state.db`` on purpose. A FRESH home no longer writes
+# the root ``state.db`` (TD-12 row c: `hermes_state._STATE_DB_CANDIDATES` resolves a fresh home
+# to the destination), and that does not weaken the signal: a pre-refactor volume holds the root
+# copy because the old code wrote it. Duplicated here because this
 # module is a container init script and must not import the constants at load time.
 _IDENTITY_MARKERS = ("config.yaml", ".env", "SOUL.md", "profile.yaml", "auth.json", "state.db")
 

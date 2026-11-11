@@ -7,12 +7,15 @@ home can be in while that is true:
 
 * migrated (the ``state/`` copy exists) — read and written there;
 * not migrated (only the root copy) — unchanged behaviour, which is the whole point of a fallback;
-* fresh (neither copy) — the ROOT spelling, because a first ``SessionDB()`` that created
-  ``state/state.db`` would leave identity detection reading a file nobody created, and the profile
-  would stop being live.
+* fresh (neither copy) — the DESTINATION spelling, ``state/state.db``: the contract places the
+  store there and a fresh home is born at the destination, so nothing has to migrate it. The old
+  root fallback existed because identity detection was said to read the root copy; ``state.db``
+  is not an identity marker any more (``hermes_constants._PROFILE_IDENTITY_MARKERS``), and the
+  one reader that still spells the root copy (``container_boot._IDENTITY_MARKERS``) asks about
+  pre-refactor volumes, which have that copy from the old code.
 
-The default-to-root rung is the one that cannot be exercised by a passing run, so the fresh-home
-case is asserted directly: it is the assertion that fails first if the ladder is ever written
+The fresh-home case is the one that cannot be exercised by a passing run of an upgraded install,
+so it is asserted directly: it is the assertion that fails first if the ladder is ever written
 new-first-last.
 
 The sidecars need no assertion of their own and are deliberately not given one. ``-wal``/``-shm`` are
@@ -104,19 +107,19 @@ def test_the_new_spelling_wins_when_both_copies_exist(home):
     assert _marker(home / "state.db") == "root", "the root image must not have been written to"
 
 
-def test_a_fresh_home_writes_the_identity_marker_spelling(home):
-    """Neither copy exists, so resolution must land on the ROOT spelling rather than on the
-    destination: a first ``SessionDB()`` that creates ``state/state.db`` leaves profile liveness
-    (``_PROFILE_IDENTITY_MARKERS``) and every home probe reading a file that was never written."""
+def test_a_fresh_home_writes_the_contract_destination(home):
+    """Neither copy exists, so resolution lands on ``state/state.db``: the contract's row for the
+    store and the path every by-name reader resolves. A fresh home is born at the destination
+    rather than legacy at the root and moved later (TD-12 row c)."""
     assert not (home / "state").exists()
 
-    assert _default_db_path() == home / "state.db"
+    assert _default_db_path() == home / "state" / "state.db"
 
     with SessionDB() as db:
         db.create_session("s_fresh", source="cli")
 
-    assert (home / "state.db").exists()
-    assert not (home / "state" / "state.db").exists()
+    assert (home / "state" / "state.db").exists()
+    assert not (home / "state.db").exists()
 
 
 def test_a_repointed_default_constant_and_an_explicit_path_both_win_over_the_ladder(home, monkeypatch):
@@ -188,17 +191,16 @@ def test_the_new_spelling_wins_for_a_named_home_when_both_copies_exist(tmp_path)
     assert default_db_path_for(str(named)) == named / "state" / "state.db"
 
 
-def test_a_fresh_named_home_defaults_to_the_identity_marker_spelling(tmp_path):
-    """Neither copy exists, so the explicit-home ladder defaults to the ROOT spelling: a write
-    through the resolver on a fresh profile must land where identity detection reads, or the
-    profile stops being live on the very first session it stores."""
+def test_a_fresh_named_home_defaults_to_the_contract_destination(tmp_path):
+    """Neither copy exists, so the explicit-home ladder defaults to ``state/state.db``: a write
+    through the resolver on a fresh profile lands at the contract destination (TD-12 row c)."""
     named = tmp_path / "profiles" / "work"
     named.mkdir(parents=True)
 
-    assert default_db_path_for(named) == named / "state.db"
+    assert default_db_path_for(named) == named / "state" / "state.db"
 
     with SessionDB(db_path=default_db_path_for(named)) as db:
         db.create_session("s_fresh_named", source="cli")
 
-    assert (named / "state.db").exists()
-    assert not (named / "state" / "state.db").exists()
+    assert (named / "state" / "state.db").exists()
+    assert not (named / "state.db").exists()
