@@ -50,16 +50,7 @@ SINGLE_PROFILE = TESTS + ("scripts/*", "skills/*", "optional-skills/*", "evals/*
 # so the list can only shrink: remove the file when its last site is fixed.
 _HOME_LAYOUT_BURN_DOWN = (
     "agent/auxiliary_client.py",
-    "agent/context_references.py",
-    "gateway/shutdown_flush.py",
     "hermes_cli/backup.py",
-    "hermes_cli/env_loader.py",
-    "hermes_cli/left_core_migration.py",
-    "hermes_cli/web_server_gateway.py",
-    "hermes_cli/welcome_trial.py",
-    "hermes_state.py",
-    "tools/kanban_tools.py",
-    "ui-tui/scripts/native_canonical_probe.py",
 )
 @dataclass(frozen=True)
 class Rule:
@@ -128,7 +119,13 @@ RULES: tuple[Rule, ...] = (
          "`get_hermes_home_path(\"<name>\", category=\"<cat>\", home=...)`"
          " (`hermes_constants`): the contract relocates this name -- its destination differs"
          " from the name -- while `home / \"<name>\"` stays the home-root path the rest of the"
-         " process no longer reads", "ast",
+         " process no longer reads. EXCEPTION (D11): a store that has its own ladder takes it,"
+         " never this resolver -- `state.db` -> `hermes_state.default_db_path_for(home)`,"
+         " `auth.json` -> `hermes_cli.auth.auth_store_path_for(home)` / `_auth_file_path()`,"
+         " `.env` -> `hermes_constants.default_env_path_for(home)` / `get_env_path()`. The"
+         " generic resolver prefers a populated root copy; for these three that splits the"
+         " reader from the writer (the CLI opens the stale store while the gateway writes"
+         " `state/`), and for the spool it loses queued messages", "ast",
          exclude=SINGLE_PROFILE + ("hermes_constants.py",) + _HOME_LAYOUT_BURN_DOWN),
     Rule("HX002", "new HERMES_* environment variable", "behavioural settings go in"
          " config.yaml, secrets through the secret scope; `.env` is for credentials only",

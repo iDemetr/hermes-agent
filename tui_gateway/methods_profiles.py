@@ -574,9 +574,11 @@ def _mirror_launch_credentials(path, params: dict) -> dict:
                 "voice": False}
     if not is_truthy_value(params.get("mirror_credentials", True)):
         return mirrored
+    from hermes_constants import default_env_path_for
     launch_home = get_hermes_home()
-    # .env: only over the seeded comment-only stub (never a clone's secrets).
-    mirrored["env"] = _try(lambda: _mirror_secret(launch_home / ".env", path / ".env",
+    # .env: only over the seeded comment-only stub (never a clone's secrets). Both ends go through
+    # the store ladder: a migrated launch profile keeps its secrets in `state/.env`.
+    mirrored["env"] = _try(lambda: _mirror_secret(default_env_path_for(launch_home), default_env_path_for(path),
                                                   lambda src, dst: (
         _env_has_content(src) and not _try(lambda: _env_has_content(dst), False))), False)
     if mirrored["env"] and not is_truthy_value(params.get("clone_channels", False)):

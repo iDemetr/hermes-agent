@@ -20,7 +20,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from hermes_cli.home_data_layout import contract_relpaths
 from hermes_home_layout_remove import remove_tree_unless_link
 from hermes_constants import (
-    LOCAL_RUNTIME_ROOT_DIRS, _get_platform_default_hermes_home, get_default_hermes_root, get_hermes_home,
+    LOCAL_RUNTIME_ROOT_DIRS, _get_platform_default_hermes_home, default_env_path_for, get_default_hermes_root, get_hermes_home,
     get_hermes_home_path,
     display_hermes_home,
 )
@@ -907,7 +907,7 @@ def run_import(args) -> Optional[int]:
                         continue
                     profile_name = entry.name
                     # Only create wrappers for directories with config
-                    if not (entry / "config.yaml").exists() and not (entry / ".env").exists():
+                    if not (entry / "config.yaml").exists() and not default_env_path_for(entry).exists():
                         continue
                     collision = check_alias_collision(profile_name)
                     if collision:

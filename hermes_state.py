@@ -26,7 +26,7 @@ from pathlib import Path
 from hermes_dir_acl import make_user_dir
 import hermes_home_layout as home_layout
 
-from hermes_constants import first_existing_home_entry, get_hermes_home, mkdir_under_hermes_home
+from hermes_constants import first_existing_home_entry, get_hermes_home, mkdir_under_hermes_home, get_hermes_category_path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, TypeVar, cast
 
 from hermes_state_common import (
@@ -484,7 +484,7 @@ def divert_session_transcript_jsonl(session_id: str, messages) -> Optional[Path]
     sid = str(session_id or "").strip()
     if not sid or not messages:
         return None
-    sessions_dir = get_hermes_home() / "sessions"
+    sessions_dir = get_hermes_category_path("sessions")
     make_user_dir(sessions_dir, parents=True, exist_ok=True)
     path = sessions_dir / f"{sid}.jsonl"
     with path.open("a", encoding="utf-8") as handle:

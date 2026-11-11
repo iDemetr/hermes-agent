@@ -12,6 +12,10 @@ import json
 
 import pytest
 
+# P16: a test-time import of the state/CLI stack lets ``hermes_bootstrap`` probe
+# ``<install>/manifest.json``, outside the IO guard's allowlist; collection runs before the guard.
+import hermes_bootstrap
+
 
 # ---------------------------------------------------------------------------
 # Gating
@@ -1225,16 +1229,18 @@ def test_create_tui_subscription_binds_to_live_session_after_compaction_fork(mon
 
 
 def test_live_tui_session_key_uses_profile_store(monkeypatch, tmp_path):
-    """A named-profile session's lineage lives in profiles/<x>/state.db, not the default
-    store: resolution must open THAT store."""
+    """A named-profile session's lineage lives in ``profiles/<x>/state/state.db`` (the migrated
+    spelling), not the default store and not the pre-move root file: resolution must open THAT
+    store through its own ladder (D11)."""
     from hermes_cli import profiles as profiles_mod
     from hermes_state import SessionDB
     from tools import kanban_tools as kt
 
     stale, live = "stale-teamx", "live-teamx"
     store = tmp_path / "profiles" / "teamx"
-    store.mkdir(parents=True)
-    db = SessionDB(store / "state.db")
+    (store / "state").mkdir(parents=True)
+    db = SessionDB(store / "state" / "state.db")
+    assert not (store / "state.db").exists()
     db.create_session(stale, source="tui")
     db.append_message(stale, role="user", content="pre-fork turn")
     db.end_session(stale, "compression")

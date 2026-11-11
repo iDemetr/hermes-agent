@@ -62,7 +62,7 @@ def _cleanup(model, first, children, daemon, startup, ensured_pid, home, receipt
             daemon.wait(timeout=5)
     if startup and not ensured_pid:
         from gateway.status import get_running_pid_identity_strict
-        identity = get_running_pid_identity_strict(home / 'gateway.pid')
+        identity = get_running_pid_identity_strict(home / 'gateway.pid')  # health: allow HX014 -- dev probe; ui-tui/scripts is not in SINGLE_PROFILE and home is a scratch dir
         ensured_pid = identity[0] if identity else None
     if ensured_pid:
         import psutil
@@ -199,7 +199,7 @@ def run():
                     time.sleep(.1)
                 (Path(sys.argv[1]) / 'startup.pty').write_bytes(first[2])
                 from gateway.status import get_running_pid_identity_strict
-                identity = get_running_pid_identity_strict(home / 'gateway.pid')
+                identity = get_running_pid_identity_strict(home / 'gateway.pid')  # health: allow HX014 -- dev probe, as above
                 assert identity is not None, bytes(first[2]).decode(errors='replace')[-8000:]
                 ensured_pid = identity[0]
                 async def created_session():

@@ -571,8 +571,8 @@ def first_existing_home_entry(
 ) -> Path:
     """The first candidate the caller's predicate accepts, else ``fallback``.
 
-    One parameterised walk for the relocatable-home ladders (``state.db`` today; ``.env`` and
-    ``auth.json`` as their lanes land): the destination spelling first, the pre-move one as the
+    One parameterised walk for the relocatable-home ladders (``state.db``, ``.env`` and
+    ``auth.json``): the destination spelling first, the pre-move one as the
     legacy fallback, so a name's location stays a table row and a caller cannot grow a second
     spelling of the walk.
 
@@ -1615,10 +1615,8 @@ def _resolve_env_path_for(home: Path) -> Path:
     empty ``state/.env`` is a state Hermes itself produces, so it falls through to the root
     spelling rather than shadowing populated secrets behind nothing (the size gate in this
     ladder is what keeps an empty ``state/.env`` from shadowing populated root secrets)."""
-    return next(
-        (candidate for rel in _ENV_FILE_CANDIDATES[:-1] if _has_secrets(candidate := home / rel)),
-        home / _ENV_FILE_CANDIDATES[-1],
-    )
+    candidates = [home / rel for rel in _ENV_FILE_CANDIDATES]
+    return first_existing_home_entry(candidates, accept=_has_secrets, fallback=candidates[-1])
 
 
 def get_env_path() -> Path:

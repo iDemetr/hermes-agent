@@ -150,8 +150,8 @@ def grandfather_existing_guest() -> bool:
     # destination first like the store it used to hold.
     root = get_default_hermes_root()
     legacy_home_db = next(
-        (p for p in (root / "state" / "state.db", root / "state.db") if p.is_file()),
-        root / "state.db",
+        (p for p in (root / "state" / "state.db", root / "state.db") if p.is_file()),  # health: allow HX014 -- the pre-profiles DATA root has no contract row; both spellings are probed deliberately
+        root / "state.db",  # health: allow HX014 -- same legacy home, fallback spelling
     )
     candidates = (default_db_path_for(get_hermes_home()), legacy_home_db)
     if not any(_chatted_on_welcome(path) for path in dict.fromkeys(candidates)):

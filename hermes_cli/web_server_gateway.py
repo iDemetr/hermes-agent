@@ -404,8 +404,9 @@ def _profile_action_environment(
             source_homes = {str(get_default_hermes_root()), str(get_hermes_home())}
         except Exception:
             source_homes = set()
+        from hermes_constants import default_env_path_for
         for source_home in source_homes:
-            profile_keys.update(_env_keys_defined_in_dotenv(Path(source_home) / ".env"))
+            profile_keys.update(_env_keys_defined_in_dotenv(default_env_path_for(source_home)))
             # Secret managers contribute locally named credentials that never appear in .env;
             # the dashboard already hydrated its own sources, so their key names are a boundary too.
             profile_keys.update(get_secret_source_values(source_home).keys())

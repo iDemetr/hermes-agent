@@ -91,7 +91,7 @@ def homeassistant_in_use(home: Path, *, process_env: bool = False) -> bool:
     another platform or in the top-level ``toolsets`` list. *process_env* (the active home at startup only)
     also counts a ``HASS_TOKEN`` the process received from its environment (systemd unit, Docker, shell export)."""
     from agent.secret_scope import load_env_file
-    if (load_env_file(home / ".env").get("HASS_TOKEN") or "").strip():
+    if (load_env_file(home / ".env").get("HASS_TOKEN") or "").strip():  # health: allow HX014 -- this module migrates PRE-layout data; the old spelling is its input
         return True
     if process_env:
         try:
@@ -112,7 +112,7 @@ def spotify_in_use(home: Path, *, process_env: bool = False) -> bool:
     for a platform. The tools were opt-in and login-gated, so a client id alone is not use."""
     import json
     try:
-        store = json.loads((home / "auth.json").read_text(encoding="utf-8-sig"))
+        store = json.loads((home / "auth.json").read_text(encoding="utf-8-sig"))  # health: allow HX014 -- pre-layout input, as above
     except (OSError, ValueError):  # missing/unreadable/invalid JSON: no login we can see
         store = {}
     providers = store.get("providers") if isinstance(store, dict) else None

@@ -873,7 +873,8 @@ _PATH_WRAPPERS = frozenset({"Path", "PurePath"})
 _HOME_ISH_NAMES = frozenset({
     "home", "profile_home", "root", "base", "_home", "hermes_home",
     "data_root", "install_root", "default_home", "prof", "profile_dir",
-    "home_path", "source_home", "global_root",
+    "home_path", "source_home", "global_root", "source_root",
+    "launch_home", "new_dir",
 })
 _JOINERS = frozenset({"os.path.join"})  # canonicalization spells it `os.path.join`
 # The names ``hermes_home_layout.PROFILE_ROOT_ENTRIES`` relocates (``dest != name``), filled on

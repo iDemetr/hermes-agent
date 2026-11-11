@@ -30,6 +30,9 @@ def _hits(src: str) -> list[int]:
     'os.path.join(home, "state.db")\n',
     'Path(get_profile_dir(profile)) / "state.db"\n',
     'root / "telemetry"\n',
+    'launch_home / ".env"\n',
+    'new_dir / "honcho.json"\n',
+    'source_root / "state.db"\n',
 ])
 def test_relocatable_join_shapes_are_flagged(src: str) -> None:
     assert _hits(src), src
@@ -67,6 +70,18 @@ def test_non_relocatable_or_deep_joins_are_not_flagged(src: str) -> None:
 ])
 def test_scope(path: str, applies: bool) -> None:
     assert rule_applies(RULES_BY_ID["HX014"], path) is applies
+
+
+# --- fix text -------------------------------------------------------------
+
+
+def test_fix_text_carries_the_d11_exception() -> None:
+    """An agent that follows the fix text must not apply the generic resolver to the three
+    names whose store ladder outranks it (D11): doing so splits reader from writer."""
+    fix = RULES_BY_ID["HX014"].fix
+    for needle in ("D11", "default_db_path_for", "auth_store_path_for", "_auth_file_path",
+                   "default_env_path_for", "get_env_path"):
+        assert needle in fix, f"HX014 fix text must name {needle}"
 
 
 # --- burn-down list invariant -------------------------------------------
