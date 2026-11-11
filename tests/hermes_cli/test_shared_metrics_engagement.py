@@ -14,6 +14,7 @@ from hermes_cli.observability import relay_shared_metrics
 from hermes_cli.observability import shared_metrics_engagement as engagement
 from hermes_cli.observability.shared_metrics import SharedMetricsStore
 from tests.hermes_cli.test_relay_shared_metrics_runtime import (
+    _store_root,
     _stored_values,
     direct_runtime,
 )
@@ -68,7 +69,7 @@ def test_a_closed_day_reports_active_time_surfaces_and_primary_model_once(direct
     _flush()
     assert not _stored_values(tmp_path, "hermes.engagement.day.count"), "emitted before the day closed"
 
-    root = tmp_path / "hermes-home" / "telemetry" / "shared_metrics"
+    root = _store_root(tmp_path / "hermes-home")
     other_process = SharedMetricsStore(root / "metrics.sqlite3", root / "outbox")
     resource = {"architecture": "x86_64", "hermes_version": "0.0.0", "install_method": "git", "os_family": "linux"}
     clock["now"] = DAY1 + 86_400
@@ -126,7 +127,7 @@ def test_collection_off_writes_no_engagement_state(direct_runtime, tmp_path, clo
     clock["now"] = DAY1 + 86_400
     _turn("s1", "t2", clock=clock, at=DAY1 + 86_400)
     lifecycle.finalize_session(session_id="s1")
-    assert not (tmp_path / "hermes-home" / "telemetry").exists()
+    assert not _store_root(tmp_path / "hermes-home").exists()
 
 
 def test_a_compressed_conversation_is_one_session_row_with_its_whole_volume(direct_runtime, tmp_path):
