@@ -1772,6 +1772,12 @@ class TestResolveGatewayLiveness:
         ignore the HERMES_HOME contextvar override (#56986), so the profile
         directory must be threaded through explicitly or a scoped request
         silently reports a DIFFERENT profile's gateway (#71211).
+
+        Both paths come from the layout contract: a fresh profile dir resolves
+        the destination spellings (``runtime/``, ``state/``). The root copy is
+        only the migration fallback ``get_hermes_home_path`` serves while it
+        has content, which is why the assertion names the destination rather
+        than pinning the legacy shape.
         """
         profile_dir = tmp_path / "profiles" / "worker"
         profile_dir.mkdir(parents=True)
@@ -1794,8 +1800,8 @@ class TestResolveGatewayLiveness:
             runtime_pid_probe=_runtime_pid,
         )
 
-        assert seen["pid_path"] == profile_dir / "gateway.pid"
-        assert seen["status_path"] == profile_dir / "gateway_state.json"
+        assert seen["pid_path"] == profile_dir / "runtime" / "gateway.pid"
+        assert seen["status_path"] == profile_dir / "state" / "gateway_state.json"
         # expected_home is what stops a recycled PID belonging to another
         # profile's live gateway from being reported as this profile's.
         assert seen["expected_home"] == profile_dir
