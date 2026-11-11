@@ -26,15 +26,13 @@ _HERMES_HOME_SUBDIRS = config._HERMES_HOME_SUBDIRS
 # odd one out — the code writes ``platforms/pairing`` now.
 _LEGACY_NAMES = frozenset({"image_cache", "audio_cache", "pairing"})
 
-# Names ``_PROFILE_DIRS`` bootstraps that are NOT layout categories, each with a
-# reader outside the layout's vocabulary. An undeclared name that is NOT in here is
-# drift, and the contract's whole point is that a category nobody declared never
-# reaches a fresh home:
-#   home      — the back-compat/Docker HOME for tool subprocesses
-#               (hermes_constants.get_subprocess_home()).
-#   workspace — the user project tree the google_meet plugin keeps state under
-#               ($HERMES_HOME/workspace/meetings/, plugins/google_meet/node/registry.py).
-_PROFILE_EXTRAS = frozenset({"home", "workspace"})
+# Empty on purpose: the two names this set used to carry are now declared categories.
+# ``home`` and ``workspace`` became ``Category`` rows when the layout took ownership of
+# their in-place spellings (see the bottom of ``PROFILE_CATEGORIES`` and their reason
+# there), so ``_PROFILE_DIRS`` no longer bootstraps anything the contract does not name.
+# Keeping the set as the test's one place to point at means a future exception still has
+# to be written down here rather than hidden in a blanket allowlist.
+_PROFILE_EXTRAS = frozenset()
 
 
 def _categories(directories):
@@ -57,11 +55,11 @@ def test_the_home_skeleton_no_longer_carries_the_legacy_names():
 
 
 def test_the_profile_skeleton_bootstraps_nothing_the_contract_does_not_declare():
-    """A fresh profile creates only declared categories, plus the two documented
-    extras. Equality in BOTH directions: an undeclared name sneaking in and a
+    """A fresh profile creates only declared categories, plus the documented extras
+    (none today). Equality in BOTH directions: an undeclared name sneaking in and a
     documented one being dropped are the same class of bug, and the extras are
-    readers, not categories — they are listed here so the check has somewhere to
-    point instead of a blanket allowlist."""
+    readers, not categories — they are listed in ``_PROFILE_EXTRAS`` so the check has
+    somewhere to point instead of a blanket allowlist."""
     declared = set(layout.category_names(layout.PROFILE))
     extras = _categories(_PROFILE_DIRS) - declared
     assert extras == set(_PROFILE_EXTRAS), (
