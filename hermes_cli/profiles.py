@@ -1327,15 +1327,26 @@ def _copytree_keep_junctions(src: Path, dst: Path, ignore, dirs_exist_ok: bool =
     """``shutil.copytree(symlinks=True)`` that re-creates NTFS junctions as junctions instead of
     traversing them. A ``skills/foo`` junction into a ``skills.external_dirs`` root copied as a
     physical tree is a second same-named candidate and ``locate_skill`` refuses to guess (#113471).
-    A junction whose target is gone is skipped with a warning, never a crash."""
+    A junction whose target is gone is skipped with a warning, never a crash.
+
+    The destination is ignored by IDENTITY, not by name: a ``--clone-all`` of the root stages
+    inside ``<root>/profiles`` and would otherwise copy the staging tree into itself, recursing
+    until ``RecursionError`` (Windows first; POSIX only hides it when staging lands outside the
+    source). Skipping exactly the directory being written leaves every other entry's copy
+    behaviour untouched."""
     junctions: dict[str, str] = {}
+    dst_key = os.path.normcase(os.path.realpath(dst))
 
     def _ignore(directory: str, names: list[str]) -> set:
         ignored = set(ignore(directory, names))
         for name in names:
-            target = _junction_target(os.path.join(directory, name))
+            full = os.path.join(directory, name)
+            if os.path.normcase(os.path.realpath(full)) == dst_key:
+                ignored.add(name)
+                continue
+            target = _junction_target(full)
             if target is not None:
-                junctions[os.path.join(directory, name)] = target
+                junctions[full] = target
                 ignored.add(name)
         return ignored
 
