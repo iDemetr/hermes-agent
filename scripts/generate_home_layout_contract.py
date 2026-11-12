@@ -38,7 +38,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-import hermes_home_layout as layout  # noqa: E402  (the repo root has to be importable first)
+import hermes_home_layout as layout  # the repo root has to be importable first
 import hermes_home_layout_deep as deep
 
 GENERATED_MARKER = (
@@ -714,6 +714,20 @@ def _shared_link_section() -> str:
     return "\n\n".join(blocks) if len(blocks) > 2 else ""
 
 
+def _deep_path_cell(path: str) -> str:
+    """The rendered path of a deep entry; a markdown FILE is split into directory + name.
+
+    ``memories/MEMORY.md`` is a data file, not a page in this repo, but a backticked
+    ``<dir>/<name>.md`` reads as a document link to the docs guideline checker
+    (``.agents/state/guidelines/check_docs.py``) and fails to resolve. Rendering the directory
+    and the bare name as two spans keeps the row exact and the checker honest.
+    """
+    head, _, tail = path.rpartition("/")
+    if head and tail.endswith(".md"):
+        return f"`{head}/` `{tail}`"
+    return f"`{path}`"
+
+
 def _deep_section() -> str:
     """The declared SECOND-LEVEL names, with the promise each kind makes.
 
@@ -746,7 +760,7 @@ def _deep_section() -> str:
                 why,
                 _table(
                     ["Path", "What it is"],
-                    [(f"`{entry.path}`", entry.purpose) for entry in rows],
+                    [(_deep_path_cell(entry.path), entry.purpose) for entry in rows],
                 ),
             ]
     if len(blocks) == 2:

@@ -458,6 +458,36 @@
           "purpose": "Scheduler admission ledgers, one file per admission kind."
         },
         {
+          "path": "cron/deliveries.db",
+          "kind": "file",
+          "purpose": "The queued-delivery store (cron.delivery_queue), drained per profile by the gateway."
+        },
+        {
+          "path": "cron/notepad.db",
+          "kind": "file",
+          "purpose": "Per-job durable KV notepad carried across cron wake-ups (cron.notepad)."
+        },
+        {
+          "path": "cron/suggestions.json",
+          "kind": "file",
+          "purpose": "Pending cron job suggestions (cron.suggestions), reviewed by the agent."
+        },
+        {
+          "path": "cron/bot_chat_pending",
+          "kind": "subtree",
+          "purpose": "Parked Bot Chat outputs, one <delivery-id>.json per undelivered record."
+        },
+        {
+          "path": "memories/MEMORY.md",
+          "kind": "file",
+          "purpose": "The built-in memory store: facts about the environment (tools.memory_tool)."
+        },
+        {
+          "path": "memories/USER.md",
+          "kind": "file",
+          "purpose": "The built-in user profile store: persona and preferences (tools.memory_tool)."
+        },
+        {
           "path": "desktop/interrupted_turns.json",
           "kind": "file",
           "purpose": "The interrupted-turn marker tui_gateway.turn_marker keeps across backends."

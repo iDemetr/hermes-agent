@@ -364,7 +364,9 @@ class AgentImporter:
         """Extract entries from ``files`` (None = source missing) and merge into memories/MEMORY.md.
         An unreadable file records an error; a directory import then still reports "no entries"
         when nothing was extracted, while a single-file import stops at the error."""
-        destination = self.target_root / "memories" / "MEMORY.md"
+        from hermes_constants import get_hermes_deep_path
+
+        destination = get_hermes_deep_path("memories/MEMORY.md", home=self.target_root)
         if files is None:
             self.record(kind, None, destination, "skipped", missing_reason)
             return

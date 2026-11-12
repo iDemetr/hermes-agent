@@ -811,7 +811,7 @@ def run_import(args) -> Optional[int]:
 
         # Check for existing installation
         has_config = (hermes_root / "config.yaml").exists()
-        has_env = (hermes_root / ".env").exists()
+        has_env = default_env_path_for(hermes_root).exists()
 
         if (has_config or has_env) and not args.force:
             print()

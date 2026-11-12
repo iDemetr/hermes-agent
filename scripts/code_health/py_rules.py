@@ -878,11 +878,15 @@ _CATEGORY_RESOLVERS = frozenset({
 # Joining a name onto a *category* directory is the correct deep spelling, so the category
 # resolvers (`get_hermes_home_path`, `get_data_root_path`) are deliberately NOT home-ish.
 _PATH_WRAPPERS = frozenset({"Path", "PurePath"})
+# Zero-argument methods that return the same path in another form. They keep the "this is a
+# Hermes root" fact, so a join onto one is judged exactly like a join onto their receiver: the
+# common spelling ``get_hermes_home().resolve() / "cron" / "x.db"`` used to be invisible.
+_PATH_NORMALISERS = frozenset({"resolve", "expanduser", "absolute", "expandvars"})
 _HOME_ISH_NAMES = frozenset({
     "home", "profile_home", "root", "base", "_home", "hermes_home",
     "data_root", "install_root", "default_home", "prof", "profile_dir",
     "home_path", "source_home", "global_root", "source_root",
-    "launch_home", "new_dir",
+    "launch_home", "new_dir", "target_root", "hermes_root",
 })
 # The deep arm asks a narrower question than the depth-1 arm, so a bare ``root``/``base`` is
 # NOT a home there: ``root / "scripts"`` is a project tree in an unrelated module far more often
@@ -904,18 +908,35 @@ def _relocatable_entries() -> frozenset[str]:
     return _RELOCATABLE
 
 
+def _unwrap_path(node: ast.AST) -> ast.AST:
+    """Peel the wrappers a path can legitimately wear before a join.
+
+    ``Path(x)``/``PurePath(x)`` construct one from a root, and a zero-argument normaliser
+    (``.resolve()``, ``.expanduser()``, ``.absolute()``, ``.expandvars()``) returns the same root
+    in another form. Both preserve the question the arms ask -- "is this a Hermes root?" -- so
+    both are peeled the same way, and a new normaliser is one name in :data:`_PATH_NORMALISERS`.
+    """
+    while isinstance(node, ast.Call):
+        tail = _call_name(node).rsplit(".", 1)[-1]
+        if tail in _PATH_WRAPPERS and len(node.args) == 1 and not node.keywords:
+            node = node.args[0]
+            continue
+        if (tail in _PATH_NORMALISERS and not node.args and not node.keywords
+                and isinstance(node.func, ast.Attribute)):
+            node = node.func.value
+            continue
+        break
+    return node
+
+
 def _home_ish(node: ast.AST) -> bool:
+    node = _unwrap_path(node)
     if isinstance(node, ast.Name):
         return node.id in _HOME_ISH_NAMES
     if isinstance(node, ast.Attribute):
         return node.attr in _HOME_ISH_NAMES
     if isinstance(node, ast.Call):
-        tail = _call_name(node).rsplit(".", 1)[-1]
-        if tail in _HOME_RESOLVERS:
-            return True
-        if tail in _PATH_WRAPPERS and len(node.args) == 1 and not node.keywords:
-            return _home_ish(node.args[0])
-        return False
+        return _call_name(node).rsplit(".", 1)[-1] in _HOME_RESOLVERS
     return False
 
 
@@ -926,6 +947,7 @@ def _home_side(node: ast.AST) -> str | None:
     assumed to be the PROFILE side (that is the common spelling and the safe default, because
     a category that does not belong to the assumed side is then skipped rather than flagged).
     """
+    node = _unwrap_path(node)
     if isinstance(node, ast.Call):
         tail = _call_name(node).rsplit(".", 1)[-1]
         if tail in _DATA_HOME_RESOLVERS:
@@ -934,8 +956,6 @@ def _home_side(node: ast.AST) -> str | None:
             return "install"
         if tail in _HOME_RESOLVERS:
             return "profile"
-        if tail in _PATH_WRAPPERS and len(node.args) == 1 and not node.keywords:
-            return _home_side(node.args[0])
         return None
     if isinstance(node, ast.Name):
         return "profile" if node.id in _DEEP_HOME_NAMES else None
@@ -1104,7 +1124,9 @@ def relocatable_home_entry(tree: ast.Module, ctx: Ctx) -> Iterable[int]:
     where *name* has a destination that differs from its name. Deeper joins
     (``home / "state" / "state.db"``, ``os.path.join(home, "state", "state.db")``) are not
     flagged by THIS arm, and ``Path(...)`` / ``PurePath(...)`` wrappers around a home-ish value
-    are unwrapped.
+    are unwrapped -- as are the zero-argument normalisers (``.resolve()``, ``.expanduser()``,
+    ``.absolute()``, ``.expandvars()``), so the common
+    ``get_hermes_home().resolve() / "state.db"`` spelling is judged like the bare one.
 
     The second arm is the depth-2 question TD-13 answered: a ``<home>/<category>/<segment>``
     join (or a ``get_hermes_deep_path("<path>")`` call, or a join onto a category resolver) is

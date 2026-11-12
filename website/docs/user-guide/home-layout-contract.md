@@ -162,6 +162,11 @@ One name, one reader, one path. The writer and the reader must agree on it, whic
 | `cron/jobs.json` | The scheduler's job definitions (cron.jobs), read by curator backups and status. |
 | `cron/executions.db` | The execution ledger store (cron.executions). |
 | `cron/.tick.lock` | The scheduler's tick lock, created and unlinked by the running scheduler. |
+| `cron/deliveries.db` | The queued-delivery store (cron.delivery_queue), drained per profile by the gateway. |
+| `cron/notepad.db` | Per-job durable KV notepad carried across cron wake-ups (cron.notepad). |
+| `cron/suggestions.json` | Pending cron job suggestions (cron.suggestions), reviewed by the agent. |
+| `memories/` `MEMORY.md` | The built-in memory store: facts about the environment (tools.memory_tool). |
+| `memories/` `USER.md` | The built-in user profile store: persona and preferences (tools.memory_tool). |
 | `desktop/interrupted_turns.json` | The interrupted-turn marker tui_gateway.turn_marker keeps across backends. |
 | `logs/dashboard-auth.log` | The dashboard authentication audit log. |
 | `logs/dashboard-restart.log` | The dashboard restart log. |
@@ -191,6 +196,7 @@ The directory is placed; everything inside belongs to its owner, whose member na
 | `cache/whisper.cpp` | The whisper.cpp transcription model tree. |
 | `cron/output` | Job output, <job>/<timestamp>.md under gateway delivery. |
 | `cron/admissions` | Scheduler admission ledgers, one file per admission kind. |
+| `cron/bot_chat_pending` | Parked Bot Chat outputs, one <delivery-id>.json per undelivered record. |
 | `logs/curator` | Curator run reports, <stamp>/run.json and REPORT.md. |
 | `logs/process-output` | Per-process output logs (tools.process_registry_output_log). |
 | `logs/process-results` | Per-process result records (tools.process_registry_results). |

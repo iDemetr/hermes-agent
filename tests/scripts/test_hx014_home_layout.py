@@ -33,6 +33,13 @@ def _hits(src: str) -> list[int]:
     'launch_home / ".env"\n',
     'new_dir / "honcho.json"\n',
     'source_root / "state.db"\n',
+    # TD-17: the common spelling — a zero-argument normaliser between the resolver and the join.
+    'get_hermes_home().resolve() / "state.db"\n',
+    'get_hermes_home().expanduser() / ".env"\n',
+    'get_hermes_home().absolute() / "auth.json"\n',
+    'Path(get_hermes_home()).expandvars() / "state.db"\n',
+    'hermes_root / ".env"\n',
+    'target_root / ".env"\n',
 ])
 def test_relocatable_join_shapes_are_flagged(src: str) -> None:
     assert _hits(src), src
@@ -50,6 +57,9 @@ def test_relocatable_join_shapes_are_flagged(src: str) -> None:
     'Path(tmp) / "state.db"\n',
     'home / "notes.txt"\n',
     'home / f"{x}.db"\n',
+    'get_hermes_home().resolve() / "state" / "state.db"\n',
+    'Path(work).resolve() / "state.db"\n',
+    'get_hermes_home().resolve().parent / "state.db"\n',
 ])
 def test_non_relocatable_or_deep_joins_are_not_flagged(src: str) -> None:
     assert not _hits(src), src
@@ -62,6 +72,10 @@ def test_non_relocatable_or_deep_joins_are_not_flagged(src: str) -> None:
     'get_hermes_deep_path("cron/outbox")\n',
     'get_hermes_home_path("logs", category="logs") / "invented.log"\n',
     'get_default_hermes_root() / "logs" / "invented.log"\n',
+    # TD-17: the resolved spelling is the same question.
+    'get_hermes_home().resolve() / "cron" / "invented.db"\n',
+    'target_root / "memories" / "AGENTS.md"\n',
+    'hermes_root / "cron" / "invented.json"\n',
 ])
 def test_undeclared_second_level_names_are_flagged(src: str) -> None:
     """TD-13: a deep join is a defect when no table declares <category>/<segment>."""
@@ -74,6 +88,14 @@ def test_undeclared_second_level_names_are_flagged(src: str) -> None:
     'home / "skills" / "my-skill" / "SKILL.md"\n',
     'os.path.join(home, "cron", "output")\n',
     'get_hermes_deep_path("cron/output")\n',
+    # TD-17: the five names the review found, and the resolved spelling of a declared one.
+    'get_hermes_home().resolve() / "cron" / "notepad.db"\n',
+    'get_hermes_home().resolve() / "cron" / "deliveries.db"\n',
+    'get_hermes_home().resolve() / "cron" / "suggestions.json"\n',
+    'get_hermes_home().resolve() / "cron" / "bot_chat_pending"\n',
+    'get_hermes_home().resolve() / "cron" / "executions.db"\n',
+    'target_root / "memories" / "MEMORY.md"\n',
+    'target_root / "memories" / "USER.md"\n',
 ])
 def test_declared_second_level_names_pass(src: str) -> None:
     assert not _hits(src), src
@@ -135,6 +157,12 @@ def test_new_site_blocks(tmp_path, capsys) -> None:
 
 
 def test_listed_file_is_silent(tmp_path, capsys) -> None:
+    """A burn-down row waives the same shape in that file. With an EMPTY list there is no
+    listed file to prove it on, and asserting the opposite would just duplicate
+    ``test_new_site_blocks`` — TD-10 pruned the last row after fixing it."""
+    if not _HOME_LAYOUT_BURN_DOWN:
+        pytest.skip("the burn-down list is empty: no file is waived, so nothing to prove")
     repo, base = _repo(tmp_path)
-    code, out = _verdict(repo, base, {"hermes_cli/main.py": "home = 1\np = home / \"state.db\"\n"}, capsys)
+    rel = _HOME_LAYOUT_BURN_DOWN[0]
+    code, out = _verdict(repo, base, {rel: "home = 1\np = home / \"state.db\"\n"}, capsys)
     assert code == 0, out
