@@ -58,10 +58,10 @@ def split_install(tmp_path):
 
 def test_payload_moves_and_user_data_stays(split_install):
     install_root, data_root = split_install
-    launcher = _stamp(data_root / "bin" / "hermes.exe", 0)
-    uv = _stamp(data_root / "bin" / "uv.exe", 0)
-    store = _stamp(data_root / "tools" / "uv-0.12.3-win32-x64" / "uv.exe", 0)
-    identity = _stamp(data_root / "install_id", 0)
+    _stamp(data_root / "bin" / "hermes.exe", 0)
+    _stamp(data_root / "bin" / "uv.exe", 0)
+    _stamp(data_root / "tools" / "uv-0.12.3-win32-x64" / "uv.exe", 0)
+    _stamp(data_root / "install_id", 0)
     # User data that must not move: the profile tree, the shared auth store and
     # the databases the profile owns.
     config = _stamp(data_root / "profiles" / "default" / "config.yaml", 0)
@@ -155,7 +155,7 @@ def test_legacy_split_root_is_probed_but_only_for_a_recognizable_store(tmp_path)
     # A hand-made directory of the same name next to it is not ours.
     stranger = _stamp(hermes_root / "tools-extra" / "notes.txt", 0)
 
-    report = migrate_machine_root(install_root, data_root)
+    migrate_machine_root(install_root, data_root)
 
     assert (install_root / "tools" / "uv-0.12.3-win32-x64" / "uv.exe").is_file()
     assert not store.exists()
@@ -360,6 +360,11 @@ def test_a_refused_adjacent_name_is_reported_once_per_run_not_once_per_category(
     that says the same thing three times is one nobody reads. The refusal itself is unchanged --
     these are genuinely not relocated on their own -- so what is pinned is that a name survives
     a run once, in a stable order, and that a second run over the same home says the same thing.
+
+    The base here belongs to a category this run does NOT walk (``state``), and that is what keeps
+    the refusal true: a pass over ``cache``/``runtime`` must not touch a ``state/`` entry. The run
+    that DOES own the base moves the sidecars with it and reports no refusal -- that half is
+    ``test_a_sidecar_whose_base_moves_is_not_reported_as_kept``.
     """
     home = tmp_path / "home"
     home.mkdir()
@@ -367,7 +372,7 @@ def test_a_refused_adjacent_name_is_reported_once_per_run_not_once_per_category(
     (home / "auth.json").write_text("{}", encoding="utf-8")
     for name in ("auth.lock", "state.db-shm", "state.db-wal"):
         (home / name).write_bytes(b"")
-    categories = ("cache", "state", "runtime")
+    categories = ("cache", "runtime")
 
     report = migrate_profile_home(home, categories=categories)
 
@@ -375,9 +380,30 @@ def test_a_refused_adjacent_name_is_reported_once_per_run_not_once_per_category(
         f"{home / name} (adjacent to its base; never relocated on its own)"
         for name in ("auth.lock", "state.db-shm", "state.db-wal")
     ], report.kept
-    assert (home / "state.db").is_file(), "the pinned base does not move, so its sidecars do not"
+    assert (home / "state.db").is_file(), "a category this run does not walk leaves its base alone"
     second = migrate_profile_home(home, categories=categories)
     assert second.kept == report.kept, "an unchanged home must produce an identical report"
+
+
+def test_a_sidecar_whose_base_moves_is_not_reported_as_kept(tmp_path):
+    """The refusal and the move cannot both be true in one run.
+
+    ``state.db`` relocates into ``state/`` and its ``-wal``/``-shm`` travel with it as one unit.
+    The ``cache`` pass reaches the sidecars first and refuses them; the ``state`` pass then moves
+    them with the base. The whole-run report has to drop that sentence once the run is assembled,
+    or it tells an operator the same path was kept and moved.
+    """
+    home = tmp_path / "home"
+    home.mkdir()
+    for name in ("state.db", "state.db-shm", "state.db-wal"):
+        (home / name).write_bytes(b"")
+
+    report = migrate_profile_home(home, categories=("cache", "state"))
+
+    assert report.kept == [], report.kept
+    assert not (home / "state.db").exists()
+    assert (home / "state" / "state.db").is_file()
+    assert (home / "state" / "state.db-wal").is_file()
 
 
 def test_a_lock_travelling_with_its_base_is_not_reported_as_refused(tmp_path):

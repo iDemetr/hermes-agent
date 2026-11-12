@@ -618,7 +618,12 @@ PROFILE_CATEGORIES_WITHOUT_A_HOME_ROOT_PASS: tuple[str, ...] = ()
 # because they are the ones a pre-update home has most of, and a category that moves a live
 # SQLite file — ``kanban``, and now ``shared`` for the cross-profile room database — wants its
 # companions resolved before the file does (see ``migrate_category_root``).
-RELOCATED_DATA_ROOT_CATEGORIES: tuple[str, ...] = ("kanban", "platforms", "cache", "shared", "state")
+# ``logs`` is here for the one row that points into it: ``update_receipts`` (TD-4). The row is
+# declared relocatable even though nothing writes a data-root copy today, so a stale one is
+# ``misplaced`` and has to be carried by this pass; without ``logs`` in the tuple no pass asks for
+# that category and the file would stay stranded. The profile tuple already walks ``logs`` for the
+# same reason.
+RELOCATED_DATA_ROOT_CATEGORIES: tuple[str, ...] = ("kanban", "platforms", "cache", "shared", "state", "logs")
 
 
 def category_relocations(
@@ -750,6 +755,12 @@ def adjacent_derived_names(home: Path, side: str = layout.PROFILE) -> tuple[str,
 # rather than by a contract row. The data side declares no rows for its own databases' sidecars
 # precisely because the relocation of the database accounts for them: they move with it.
 _SQLITE_SIDECAR_SUFFIXES: tuple[str, ...] = ("-wal", "-shm", "-journal")
+
+# The one sentence ``report.kept`` carries for an ADJACENT name, kept as a constant because the
+# whole-run pass has to read the path back out of it (see ``migrate_profile_home``): a sidecar is
+# refused by every category pass that does not own its base, and the run that DOES own it moves it
+# with the base, so the refusal is only true until the run is assembled.
+_ADJACENT_REFUSAL = " (adjacent to its base; never relocated on its own)"
 
 
 def adjacent_companions(home: Path, base: str, side: str = layout.PROFILE) -> tuple[PayloadEntry, ...]:
@@ -934,9 +945,7 @@ def migrate_category_root(
         derived = layout.classify_derived(side, name)
         if derived is not None and derived[1] in relocating:
             continue  # travels with its base below; naming it as refused would be a lie
-        report.kept.append(
-            f"{base / name} (adjacent to its base; never relocated on its own)"
-        )
+        report.kept.append(f"{base / name}{_ADJACENT_REFUSAL}")
 
     for entry in literal:
         src, dst = base / entry.relpath, _category_destination(base, side, entry.relpath)
@@ -1180,6 +1189,12 @@ def migrate_profile_home(
     report = MigrationReport(install_root=base, data_root=base)
     for category in categories:
         _merge_category_report(report, migrate_category_root(base, category=category))
+    # A sidecar's refusal is true only if THIS RUN did not move it. A category pass cannot know:
+    # the ``cache`` pass reaches ``state.db-wal`` before the ``state`` pass moves it with its base,
+    # so the same run would report the path both ``kept`` and ``moved``. Collapse it once the run
+    # is assembled -- the refusal line names the source path, which is what ``moved`` records.
+    settled = {*report.moved, *report.merged, *report.identical}
+    report.kept = [line for line in report.kept if line.removesuffix(_ADJACENT_REFUSAL) not in settled]
     report.sources.append(base)
     if report.blocked:
         # A refusal that leaves no trace is a refusal nobody learns about. The
