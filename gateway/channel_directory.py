@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from hermes_cli.config import get_hermes_home
-from hermes_constants import get_hermes_home_path
+from hermes_constants import get_hermes_home_path, get_hermes_category_path
 from utils import atomic_json_write
 
 logger = logging.getLogger(__name__)
@@ -371,7 +371,7 @@ def _build_from_sessions_db(platform_name: str) -> list[dict[str, str]]:
 
 def _build_from_sessions_json(platform_name: str) -> list[dict[str, str]]:
     """Legacy fallback: pull channels/contacts from sessions.json origin data."""
-    sessions_path = get_hermes_home() / "sessions" / "sessions.json"
+    sessions_path = get_hermes_category_path("sessions") / "sessions.json"
     if not sessions_path.exists():
         return []
     def _origins() -> Iterable[tuple[dict[str, Any], Any]]:

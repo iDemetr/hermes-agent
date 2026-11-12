@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from hermes_constants import get_hermes_home
+from hermes_constants import get_hermes_home, get_hermes_category_path
 
 logger = logging.getLogger(__name__)
 
@@ -363,7 +363,7 @@ def _profile_config() -> dict:
 
 
 def _skins_dir() -> Path:
-    return get_hermes_home() / "skins"
+    return get_hermes_category_path("skins")
 
 
 def _load_skin_from_yaml(path: Path) -> Optional[dict[str, Any]]:

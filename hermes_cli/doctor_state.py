@@ -13,6 +13,7 @@ from hermes_cli.doctor_report import (
 from hermes_cli.sizefmt import format_bytes as _human_bytes
 from hermes_state_common import FTS_STORAGE_VERSION
 from hermes_state_holders import read_only_db_uri
+from hermes_constants import get_hermes_category_path
 
 
 def _doctor_memory_config(hermes_home: Path | None = None) -> dict:
@@ -553,7 +554,7 @@ def _check_update_provenance(should_fix: bool, f: Finding) -> None:
     from hermes_constants import get_hermes_home
 
     printers = {"warn": check_warn, "ok": check_ok, "info": lambda text, detail: check_info(f"{text} {detail}".rstrip())}
-    for kind, text, detail in _plugin_provenance_rows(get_hermes_home() / "plugins"):
+    for kind, text, detail in _plugin_provenance_rows(get_hermes_category_path("plugins")):
         printers[kind](text, detail)
 
 

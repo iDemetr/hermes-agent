@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from hermes_cli._subprocess_compat import windows_detach_flags, windows_detach_flags_without_breakaway
 from hermes_cli.config import get_hermes_home
+from hermes_constants import get_hermes_category_path
 
 # Same logger the code used before extraction (record parity).
 _log = logging.getLogger("hermes_cli.web_server")
@@ -296,7 +297,7 @@ def _display_system_platform(*, system: str, release: str, version: str, platfor
 # returns immediately; stdin is DEVNULL so stray input() fails fast; stdout/stderr stream to
 # ~/.hermes/logs/<action>.log which the dashboard tails.
 
-_ACTION_LOG_DIR: Path = get_hermes_home() / "logs"
+_ACTION_LOG_DIR: Path = get_hermes_category_path("logs")
 
 # Short ``name`` (from the URL) → log file name under _ACTION_LOG_DIR.
 _ACTION_LOG_FILES: dict[str, str] = {

@@ -17,6 +17,7 @@ from pathlib import Path
 from hermes_cli.cli_output import print_truncated
 from hermes_cli.sessions_cmd_browse import _relative_time, _session_browse_picker
 from hermes_state_errors import SessionActiveWriteGuardError
+from hermes_constants import get_hermes_category_path
 
 
 def get_hermes_home():
@@ -25,7 +26,7 @@ def get_hermes_home():
 
 
 def _sessions_dir() -> Path:
-    return get_hermes_home() / "sessions"
+    return get_hermes_category_path("sessions")
 
 
 def _size_mb(path) -> float:

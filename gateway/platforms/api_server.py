@@ -26,6 +26,7 @@ import uuid
 from datetime import datetime, timezone, UTC
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from hermes_constants import get_hermes_category_path
 
 # _resolve_request_profile result for a /p/<profile>/ prefix this gateway does not serve (-> 404);
 # distinct from None (no prefix / multiplexing off -> default profile).
@@ -3198,7 +3199,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         sessions_dir = None
         try:
             from hermes_constants import get_hermes_home
-            sessions_dir = Path(get_hermes_home()) / "sessions"
+            sessions_dir = get_hermes_category_path("sessions")
         except Exception:
             logger.debug("sessions dir unavailable for delete of %s", session_id, exc_info=True)
         try:

@@ -27,6 +27,7 @@ from agent.secret_scope import build_profile_secret_scope, reset_secret_scope, s
 from hermes_constants import (
     get_hermes_home, get_hermes_home_override, get_hermes_home_path, get_process_hermes_home,
     profile_name_for_home,
+    get_hermes_category_path,
     reset_hermes_home_override, set_hermes_home_override)
 from hermes_cli.env_loader import load_hermes_dotenv
 from utils import file_signature, is_truthy_value
@@ -1890,7 +1891,7 @@ def _pet_state_rows(spritesheet) -> list[str]:
 
 def _pet_gen_root():
     """Profile-scoped staging dir for in-progress generation drafts."""
-    root = get_hermes_home() / "cache" / "pet-gen"
+    root = get_hermes_category_path("cache") / "pet-gen"
     root.mkdir(parents=True, exist_ok=True)
     return root
 
