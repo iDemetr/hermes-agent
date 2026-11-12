@@ -484,7 +484,7 @@ class ProjectFacts:
 def detect_project_facts(root: Path) -> ProjectFacts:
     """Detect manifests, package manager(s), verify commands, context files (single source of truth)."""
     verify: list[str] = []
-    if (root / "scripts" / "run_tests.sh").is_file():
+    if (root / "scripts" / "run_tests.sh").is_file():  # health: allow HX015 -- root is a project checkout, not a Hermes home: `scripts/` here is the repo's test runner
         verify.append("scripts/run_tests.sh")
     if (root / "package.json").is_file():
         try:

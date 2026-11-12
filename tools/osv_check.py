@@ -14,6 +14,7 @@ import time
 import urllib.request
 from pathlib import Path
 from typing import Optional, Tuple
+from hermes_constants import get_hermes_category_path
 logger = logging.getLogger(__name__)
 
 _OSV_ENDPOINT = os.getenv("OSV_ENDPOINT", "https://api.osv.dev/v1/query")
@@ -55,7 +56,7 @@ def _disk_cache_path() -> Optional[Path]:
     except Exception:
         return None
     try:
-        cache_dir = home / "cache"
+        cache_dir = get_hermes_category_path("cache", home=home)
         cache_dir.mkdir(parents=True, exist_ok=True)
         return cache_dir / "osv_check.json"
     except Exception:

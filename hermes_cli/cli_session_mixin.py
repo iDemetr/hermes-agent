@@ -449,9 +449,9 @@ class CLISessionMixin:
         if getattr(self, "conversation_history", None):
             return False
         try:
-            from hermes_constants import get_hermes_home as _ghh
+            from hermes_constants import get_hermes_category_path
             return self._session_db.delete_session_if_empty(
-                session_id, sessions_dir=_ghh() / "sessions")
+                session_id, sessions_dir=get_hermes_category_path("sessions"))
         except Exception:
             logger.debug("Could not prune empty session %s", session_id, exc_info=True)
             return False

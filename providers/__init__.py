@@ -360,7 +360,7 @@ def _plugin_dir_stamps(home: Path) -> tuple:
             return os.stat(path).st_mtime_ns
         except OSError:
             return None
-    return (stamp(home / "plugins"), stamp(home / "plugins" / "model-providers"))
+    return (stamp(get_hermes_category_path("plugins", home=home)), stamp(get_hermes_category_path("plugins", home=home) / "model-providers"))
 
 
 def _user_plugins_dir() -> Path | None:

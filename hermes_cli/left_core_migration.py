@@ -266,7 +266,7 @@ _undelivered: dict[str, list[str]] = {}
 
 def plugin_present(plugin: str, home: Path) -> bool:
     """Installed in *home* (enabled or not: a user who disabled it chose to). Read-only."""
-    return (home / "plugins" / plugin).is_dir()
+    return (home / "plugins" / plugin).is_dir()  # health: allow HX015 -- this module migrates PRE-layout data, as its `.env`/`auth.json` readers do; the old spelling is its input
 
 
 def _core_carried(feature: LeftCoreFeature, selection: list) -> bool:

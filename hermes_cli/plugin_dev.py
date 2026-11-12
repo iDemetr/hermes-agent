@@ -41,7 +41,7 @@ def _doctor_runtime(plugin_path: Path):
         # copytree) removes it instead of stranding a hermes-plugin-doctor-* directory.
         home = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="hermes-plugin-doctor-")))
         bundled = home / "bundled-plugins"
-        plugins_root = home / "plugins"
+        plugins_root = get_hermes_category_path("plugins", home=home)
         bundled.mkdir(parents=True)
         plugins_root.mkdir(parents=True)
         copied = plugins_root / plugin_path.name

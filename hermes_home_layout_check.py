@@ -90,7 +90,7 @@ import hermes_home_layout_deep as deep
 # reimplementation here would drift from that rule the first time it was
 # rationalised differently -- and the rule is the whole reason a legacy entry is
 # not simply "a name that exists".
-from hermes_constants import _legacy_path_has_content
+from hermes_constants import _legacy_path_has_content, get_hermes_category_path
 # The journal's file name, imported from the module that WRITES it: a second literal here
 # would be a filename nobody renames together.
 from hermes_home_layout_safety import CONFLICT_JOURNAL_NAME
@@ -497,7 +497,7 @@ def _conflicts(home: Path) -> tuple[str, ...]:
     mid-write.
     """
     try:
-        payload = json.loads((home / "logs" / CONFLICT_JOURNAL_NAME).read_text(encoding="utf-8"))
+        payload = json.loads((get_hermes_category_path("logs", home=home) / CONFLICT_JOURNAL_NAME).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return ()
     entries = payload.get("conflicts") if isinstance(payload, dict) else None

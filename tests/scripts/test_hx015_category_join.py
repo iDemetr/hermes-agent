@@ -85,6 +85,11 @@ def test_new_site_blocks(tmp_path, capsys) -> None:
 
 
 def test_listed_file_is_silent(tmp_path, capsys) -> None:
+    """A burn-down row waives the same shape in that file. With an EMPTY list there is no
+    listed file to prove it on, and asserting the opposite would just duplicate
+    ``test_new_site_blocks`` — TD-24 pruned the last row after fixing it."""
+    if not _CATEGORY_BURN_DOWN:
+        pytest.skip("the burn-down list is empty: no file is waived, so nothing to prove")
     repo, base = _repo(tmp_path)
     rel = _CATEGORY_BURN_DOWN[0]
     code, out = _verdict(repo, base, {rel: 'home = 1\np = home / "logs"\n'}, capsys)

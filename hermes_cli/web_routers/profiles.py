@@ -48,6 +48,7 @@ from hermes_cli.web_models import (
     ProfileSoulUpdate, ProfileDescriptionUpdate, ProfileModelUpdate, ProfileDescribeAuto,
     SessionPrScanBody)
 from hermes_cli.web_server_profiles import _config_profile_scope, _hermes_home_scope
+from hermes_constants import get_hermes_category_path
 
 # Same logger the handlers used before extraction (identical logger object).
 _log = logging.getLogger("hermes_cli.web_server")
@@ -157,7 +158,7 @@ def _disable_unselected_skills(profile_dir: Path, keep: list[str]) -> int:
     from hermes_cli.skills_config import get_disabled_skills, save_disabled_skills
     keep_set = {s.strip() for s in keep if s and s.strip()}
     with _hermes_home_scope(profile_dir), _CONFIG_MUTATION_LOCK:  # RMW span
-        skills_root = profile_dir / "skills"
+        skills_root = get_hermes_category_path("skills", home=profile_dir)
         installed = ([md.parent.name for md in skills_root.rglob("SKILL.md")]
                      if skills_root.is_dir() else [])
         cfg = load_config()

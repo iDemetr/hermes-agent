@@ -219,7 +219,7 @@ def _check_directory_structure(should_fix: bool, f: Finding) -> None:
             f.fixed += 1
     # Only enabled built-in stores: users can disable either legacy file target, and stale migration files
     # must not read as active memory usage.
-    memories_dir = hermes_home / "memories"
+    memories_dir = get_hermes_category_path("memories", home=hermes_home)
     if not memory_on:
         return check_info("Built-in memory files disabled by config")
     existed = memories_dir.exists()
@@ -244,7 +244,7 @@ def unpruned_cache_hogs(hermes_home: Path, min_bytes: int = _UNPRUNED_CACHE_WARN
     because only ``scratch/`` and ``terminal/`` are reaped; doctor is where that shows."""
     from hermes_constants import scratch_dir_usage_bytes
 
-    cache = hermes_home / "cache"
+    cache = get_hermes_category_path("cache", home=hermes_home)
     hogs: list[tuple[str, int]] = []
     try:
         entries = [e for e in cache.iterdir() if e.is_dir() and not e.is_symlink() and e.name not in _PRUNED_CACHE_DIRS]

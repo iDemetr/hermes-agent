@@ -9,6 +9,7 @@ import logging
 import sqlite3
 
 from .method_ctx import HandlerRegistry, bind_module
+from hermes_constants import get_hermes_category_path
 
 _registry = HandlerRegistry()
 method = _registry.method
@@ -297,7 +298,7 @@ def _profile_ui_meta_fields(row: dict, profile_dir) -> None:
 
     row.update(cached_ui_meta_fields(profile_dir, _read))
     # Cheap existence flag so rosters skip a get_asset probe per paint.
-    row["has_avatar"] = _try(lambda: any((profile_dir / "assets" / f"avatar.{e}").is_file() for e in _ASSET_EXTS), False)
+    row["has_avatar"] = _try(lambda: any((get_hermes_category_path("assets", home=profile_dir) / f"avatar.{e}").is_file() for e in _ASSET_EXTS), False)
 
 
 @_profile_handler("profiles.list", 5061)
@@ -380,7 +381,7 @@ def _(rid, params: dict) -> dict:
         from hermes_cli.skills_config import get_disabled_skills
         cfg = load_config() or {}
         disabled = {s.lower() for s in get_disabled_skills(cfg)}
-        skills_root = profile_dir / "skills"
+        skills_root = get_hermes_category_path("skills", home=profile_dir)
         installed = [
             {"name": md.parent.name, "enabled": md.parent.name.lower() not in disabled}
             for md in (iter_skill_index_files(skills_root, "SKILL.md") if skills_root.is_dir() else ())]
@@ -444,7 +445,7 @@ def _(rid, params: dict) -> dict:
     _name, profile_dir, err = _resolve_profile(rid, params)
     if err is not None:
         return err
-    assets_dir = profile_dir / "assets"
+    assets_dir = get_hermes_category_path("assets", home=profile_dir)
     if is_truthy_value(params.get("clear", False)):
         return _ok(rid, {"ok": True, "asset": asset, "size": 0, "removed": _unlink_asset_files(assets_dir, asset)})
     data = str(params.get("data") or "")
@@ -477,7 +478,7 @@ def _(rid, params: dict) -> dict:
     if err is not None:
         return err
     for ext, mime in _ASSET_EXTS.items():
-        target = profile_dir / "assets" / f"{asset}.{ext}"
+        target = get_hermes_category_path("assets", home=profile_dir) / f"{asset}.{ext}"
         if target.is_file():
             blob = target.read_bytes()
             return _ok(rid, {"found": True, "mime": mime, "size": len(blob),

@@ -35,6 +35,7 @@ from hermes_cli.web_server_files import (
 from hermes_cli.web_models import (
     ChatImageUpload, FsWriteText, ManagedDirectoryCreate, ManagedFileDelete, ManagedFileUpload,
 )
+from hermes_constants import get_hermes_category_path
 
 router = APIRouter()
 
@@ -325,7 +326,7 @@ def _media_serve_roots() -> list[Path]:
     client reading image-suffixed files anywhere else on disk."""
     home = get_hermes_home()
     out: list[Path] = []
-    for root in (home / "images", home / "screenshots", home / "cache"):
+    for root in (home / "images", home / "screenshots", get_hermes_category_path("cache", home=home)):
         try:
             out.append(root.resolve())
         except (OSError, RuntimeError):

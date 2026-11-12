@@ -99,7 +99,7 @@ def run():
     expected = b'LOCAL_ACK' if kind == 'text' else (kind.upper() + '_FINISHED').encode()
     with tempfile.TemporaryDirectory(prefix='ink-native-authority-') as temp:
         base = Path(temp)
-        home = base / 'state'
+        home = base / 'state'  # health: allow HX015 -- a dev probe whose `base` is a scratch directory it created, not a Hermes home
         home.mkdir(mode=0o700)
         user = base / 'user'
         user.mkdir()

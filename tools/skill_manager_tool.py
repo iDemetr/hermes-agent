@@ -308,8 +308,8 @@ def _find_skill_in_other_profiles(name: str) -> list[tuple[str, Path]]:
     # path cannot be resolved is skipped (not a fatal error); is_dir() checks stay unguarded.
     candidates: list[tuple[str, Path]] = []
     with suppress(OSError, RuntimeError):
-        if (root / "skills").resolve() != active_dir:
-            candidates.append(("default", root / "skills"))
+        if (get_hermes_category_path("skills", home=root)).resolve() != active_dir:
+            candidates.append(("default", get_hermes_category_path("skills", home=root)))
     if (root / "profiles").is_dir():
         with suppress(OSError):
             for entry in (root / "profiles").iterdir():
