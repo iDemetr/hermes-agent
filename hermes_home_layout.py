@@ -1561,6 +1561,43 @@ UNMANAGED_ENTRIES: dict[str, tuple[str, ...]] = {
     INSTALL: (".machine-root-migrated.json", ".pytest_cache", "AGENTS.md"),
 }
 
+@dataclass(frozen=True)
+class RetiredPath:
+    """A ``<category>/<name>`` path the operator has RETIRED: its presence is expected, not a failure.
+
+    The shape this exists for is TD-23's second pair: a relocation whose destination was moved
+    again leaves the PREVIOUS destination populated and addressless. Nothing points at it, no
+    resolver returns it, and no table row covers it -- so the validator's only honest verdict would
+    be "a stray path", which is exactly wrong for a directory the operator has decided to keep.
+    Naming it here moves the report line from ``shadow`` to ``retired``.
+
+    It is NOT a ratchet and NOT a baseline. There is no counter, no per-file tuple, and no
+    "only shrinks" mechanic: a path retired here that disappears and comes back is still reported
+    as retired, because the point is the REPORT, not preventing the reappearance. Deleting the
+    directory is the operator's call, and so is adding a row; the layout engine never merges,
+    moves or removes a retired path.
+
+    ``since`` is an ISO date, not a timestamp: the question a later reader asks is "was this
+    already retired when I hit it", and a day is the precision that answers it.
+    """
+
+    path: str
+    reason: str
+    since: str
+
+
+#: Retired paths per side, spelled relative to that side's root (``state/runtime``).
+#: EMPTY ON PURPOSE at the time this table landed (TD-23): the three pairs it was measured
+#: against -- ``telemetry``/``state/telemetry``, ``runtime``/``state/runtime`` and
+#: ``platforms/relay``/``state/bot_relay`` -- are all still unreconciled, and what happens to
+#: each is an operator decision with data in it, not a validator's. A row is added when the
+#: operator decides to keep the path where it is; until then the check keeps reporting it.
+RETIRED_LAYOUT_PATHS: dict[str, tuple[RetiredPath, ...]] = {
+    PROFILE: (),
+    DATA: (),
+    INSTALL: (),
+}
+
 # The ``get_hermes_dir(new_subpath, old_name)`` pairs the codebase already knows,
 # as a contract copy. It exists so the validator can prove no call site invents a
 # pair that is not declared here, and so a future rename is a one-line change
@@ -1753,6 +1790,12 @@ def root_entries(side: str) -> dict[str, str]:
 def identity_files(side: str) -> tuple[str, ...]:
     """Names PINNED to the home root of *side* — never relocated, with the reason at the row."""
     return _IDENTITY_FILES[side]
+
+
+def retired_paths(side: str) -> tuple[RetiredPath, ...]:
+    """Paths of *side* the operator has retired — reported by the validator, never enforced."""
+    _require_side(side)
+    return RETIRED_LAYOUT_PATHS[side]
 
 
 def markers(side: str) -> tuple[str, ...]:
