@@ -908,6 +908,105 @@ def _relocatable_entries() -> frozenset[str]:
     return _RELOCATABLE
 
 
+# The profile side's first-level directory names (``logs``, ``skills``, ``state``...), filled on
+# first use. A reader may not spell one: the level has its own resolver so a relocation is a
+# table edit rather than a sweep (TD-21).
+_PROFILE_CATEGORIES: frozenset[str] | None = None
+
+
+def _profile_categories() -> frozenset[str]:
+    global _PROFILE_CATEGORIES
+    if _PROFILE_CATEGORIES is None:
+        import hermes_home_layout as layout
+
+        _PROFILE_CATEGORIES = frozenset(layout.category_names(layout.PROFILE))
+    return _PROFILE_CATEGORIES
+
+
+# Names that unambiguously belong to a side other than the profile: the depth-1 arm's
+# ``_home_side`` treats every vocabulary name as PROFILE (the safe default for a *relocatable*
+# entry, because a category of another side is then skipped), but a CATEGORY arm must be the
+# other way round -- ``get_default_hermes_root() / "cache"`` is the data root's cache, and
+# flagging it would be a false positive on the one side the rule does not own.
+_DATAISH_HOME_NAMES = frozenset({"data_root", "global_root", "source_root", "default_root"})
+_INSTALLISH_HOME_NAMES = frozenset({"install_root"})
+
+
+def _category_side(node: ast.AST) -> str | None:
+    """Which side's home *node* roots, for the category arm.
+
+    Stricter than :func:`_home_side`: an explicit data/install name is honoured before the
+    profile default, and only the document's own home vocabulary counts at all. The extra
+    names are the ones a module actually uses for the data root; a bare ``root``/``base``
+    stays PROFILE (its 11 remaining sites are burn-down rows a human reads, never silently
+    waived).
+    """
+    node = _unwrap_path(node)
+    if isinstance(node, ast.Call):
+        tail = _call_name(node).rsplit(".", 1)[-1]
+        if tail in _DATA_HOME_RESOLVERS:
+            return "data"
+        if tail in _INSTALL_HOME_RESOLVERS:
+            return "install"
+        if tail in _HOME_RESOLVERS:
+            return "profile"
+        return None
+    if isinstance(node, ast.Name):
+        if node.id in _DATAISH_HOME_NAMES:
+            return "data"
+        if node.id in _INSTALLISH_HOME_NAMES:
+            return "install"
+        return "profile" if node.id in _HOME_ISH_NAMES else None
+    if isinstance(node, ast.Attribute):
+        if node.attr in _DATAISH_HOME_NAMES:
+            return "data"
+        if node.attr in _INSTALLISH_HOME_NAMES:
+            return "install"
+        return "profile" if node.attr in _HOME_ISH_NAMES else None
+    return None
+
+
+def category_join(tree: ast.Module, ctx: Ctx) -> Iterable[int]:
+    """A PROFILE category joined by hand instead of resolved by name (TD-21).
+
+    Two spellings, one question: does this expression know where ``logs``/``skills``/``state``
+    lives, rather than asking :func:`hermes_constants.get_hermes_category_path`? A category has
+    no destination of its own today (it IS its name), which is why HX014 cannot see it -- so a
+    table edit that moves one is invisible to every gate and becomes a reader sweep.
+
+    The second half closes the *pair* hole: ``get_hermes_dir(old_name, new_subpath)`` used to
+    trust two call-site strings, so a typo served a path nothing migrates. The runtime now
+    asks :data:`hermes_home_layout.LEGACY_ALIASES`; this reports the same drift before a test
+    has to reach it.
+
+    Only constant names are judged: a segment held in a variable is a path the rule cannot
+    answer without running the code, and guessing is how a ratchet earns its waivers.
+    """
+    categories = _profile_categories()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            right = node.right
+            if (isinstance(right, ast.Constant) and isinstance(right.value, str)
+                    and right.value in categories
+                    and _category_side(node.left) == "profile"):
+                yield node.lineno
+        elif isinstance(node, ast.Call) and _call_name(node) == "os.path.join":
+            if (len(node.args) == 2 and isinstance(node.args[1], ast.Constant)
+                    and node.args[1].value in categories
+                    and _category_side(node.args[0]) == "profile"):
+                yield node.lineno
+        elif isinstance(node, ast.Call) and _call_name(node).rsplit(".", 1)[-1] == "get_hermes_dir":
+            if len(node.args) < 2 or not all(
+                isinstance(arg, ast.Constant) and isinstance(arg.value, str)
+                for arg in node.args[:2]
+            ):
+                continue
+            from hermes_home_layout import LEGACY_ALIASES
+
+            if (node.args[1].value, node.args[0].value) not in LEGACY_ALIASES:
+                yield node.lineno
+
+
 def _unwrap_path(node: ast.AST) -> ast.AST:
     """Peel the wrappers a path can legitimately wear before a join.
 
@@ -1166,4 +1265,5 @@ CHECKERS: dict[str, Callable[[ast.Module, Ctx], Iterable[int]]] = {
     "HX012": raw_thread,
     "HX013": wall_clock_sleep,
     "HX014": relocatable_home_entry,
+    "HX015": category_join,
 }

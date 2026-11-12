@@ -18,6 +18,10 @@ from pathlib import Path
 # destination is a table row rather than a path a caller already knows.
 import hermes_home_layout as home_layout
 import hermes_home_layout_deep as home_layout_deep
+from hermes_constants_categories import (
+    get_hermes_category_path,
+    get_hermes_subcategory_path,
+)
 
 _profile_fallback_warned: bool = False
 _UNSET = object()
@@ -558,7 +562,20 @@ def get_hermes_dir(new_subpath: str, old_name: str, *, home: Path | None = None)
     scaffolds, manual ``mkdir`` work, and cleared-then-abandoned locations all create empty stubs that would
     otherwise silently shadow real data populated at ``<new_subpath>/``. See #27602 for the pairing-store
     regression where a dormant empty ``pairing/`` orphaned approved-user data in ``platforms/pairing/``.
+
+    The pair is a CLAIM, not an answer: ``(old_name, new_subpath)`` must be a row of
+    :data:`hermes_home_layout.LEGACY_ALIASES`, and a pair the table does not hold is a
+    ``KeyError``. That is the whole point of the table — a caller can no longer carry a second
+    spelling of a relocation (``get_hermes_dir("cache/imags", "image_cache")`` would have
+    silently served a path nothing migrates).
     """
+    if (old_name, new_subpath) not in home_layout.LEGACY_ALIASES:
+        raise KeyError(
+            f"({old_name!r}, {new_subpath!r}) is not a LEGACY_ALIASES row of the home contract. "
+            f"Declare the pair in hermes_home_layout.LEGACY_ALIASES (alias, canonical) before "
+            f"resolving it here: the pair at the call site is a claim, and the table is the "
+            f"authority on where an old name's content actually migrated."
+        )
     home = home or get_hermes_home()
     old_path = home / old_name
     return old_path if _legacy_path_has_content(old_path) else home / new_subpath
