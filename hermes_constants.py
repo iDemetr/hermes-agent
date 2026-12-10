@@ -18,8 +18,10 @@ from pathlib import Path
 # destination is a table row rather than a path a caller already knows.
 import hermes_home_layout as home_layout
 import hermes_home_layout_deep as home_layout_deep
+import hermes_home_layout_entities as home_layout_entities
 from hermes_constants_categories import (
     get_hermes_category_path,
+    get_hermes_path,
     get_hermes_subcategory_path,
 )
 
@@ -635,9 +637,13 @@ def _contract_home_path(side: str, name: str, *, category: str, base: Path) -> P
     check, the refusal to resolve an ADJACENT name — is the behaviour documented on
     :func:`get_hermes_home_path`.
     """
-    resolved = home_layout.classify(side, name)
-    if resolved is not None and resolved[0] == category and resolved[1] != name:
-        target = resolved[1]
+    row = home_layout_entities.placement_by_source(name, side=side)
+    if (
+        row is not None
+        and row.location != name
+        and row.location.split("/", 1)[0] == category
+    ):
+        target = row.location
         # A declared SECOND-LEVEL grouping (``home_layout_deep._SUBCATEGORIES``) gets the same
         # root-while-populated treatment one level down, because the same pre-migration shape
         # exists there: a file that was loose in ``cache/`` before the contract grouped it
@@ -734,14 +740,25 @@ def get_hermes_deep_path(path: str, *, home: Path | None = None) -> Path:
     place: an undeclared deep name is how a feature invents ``<category>/<anything>/``, which is
     the state TD-13 exists to end.
     """
-    if home_layout_deep.classify_deep(home_layout.PROFILE, path) is None:
+    row = home_layout_entities.placement_by_location(
+        path,
+        side=home_layout.PROFILE,
+        kinds=(
+            home_layout_entities.KIND_FILE,
+            home_layout_entities.KIND_SUBTREE,
+            home_layout_entities.KIND_CONTAINER,
+        ),
+    )
+    if row is None:
         raise KeyError(
             f"{path!r} is not a declared second-level name of the profile home. Declare it in "
             f"hermes_home_layout_deep._DEEP_ENTRIES before resolving it here "
             f"(DEEP_FILE for a name a reader must find, DEEP_SUBTREE for a directory the "
             f"writer owns)."
         )
-    return (home or get_hermes_home()) / path.strip("/")
+    from hermes_constants_categories import get_hermes_path
+
+    return get_hermes_path(row.entity, home=home, side=home_layout.PROFILE)
 
 
 def get_data_root_path(name: str, *, category: str, root: Path | None = None) -> Path:

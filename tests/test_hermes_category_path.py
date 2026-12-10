@@ -10,11 +10,19 @@ from __future__ import annotations
 import pytest
 
 import hermes_home_layout as layout
+import hermes_home_layout_entities as entities
 from hermes_constants import (
     get_hermes_category_path,
     get_hermes_dir,
     get_hermes_subcategory_path,
 )
+
+
+@pytest.fixture
+def contract_edit():
+    """A simulated contract edit must not outlive its test: the projection is cached at import."""
+    yield
+    entities.refresh()
 
 
 # --- category -------------------------------------------------------------
@@ -30,7 +38,7 @@ def test_undeclared_or_other_side_name_is_a_keyerror(tmp_path, name):
         get_hermes_category_path(name, home=tmp_path)
 
 
-def test_relocated_category_follows_the_table(tmp_path, monkeypatch):
+def test_relocated_category_follows_the_table(tmp_path, monkeypatch, contract_edit):
     """Delete the Category row, add a placement row: the SAME call must follow it."""
     monkeypatch.setattr(
         layout,
@@ -39,6 +47,7 @@ def test_relocated_category_follows_the_table(tmp_path, monkeypatch):
          layout.PROFILE: tuple(c for c in layout._CATEGORIES[layout.PROFILE] if c.name != "logs")},
     )
     monkeypatch.setitem(layout._ROOT_ENTRIES[layout.PROFILE], "logs", "diagnostics/logs")
+    entities.refresh()
 
     assert get_hermes_category_path("logs", home=tmp_path) == tmp_path / "diagnostics" / "logs"
 
@@ -48,7 +57,7 @@ def test_relocated_category_follows_the_table(tmp_path, monkeypatch):
     assert get_hermes_category_path("logs", home=tmp_path) == tmp_path / "logs"
 
 
-def test_empty_legacy_category_does_not_shadow_the_destination(tmp_path, monkeypatch):
+def test_empty_legacy_category_does_not_shadow_the_destination(tmp_path, monkeypatch, contract_edit):
     monkeypatch.setattr(
         layout,
         "_CATEGORIES",
@@ -56,6 +65,7 @@ def test_empty_legacy_category_does_not_shadow_the_destination(tmp_path, monkeyp
          layout.PROFILE: tuple(c for c in layout._CATEGORIES[layout.PROFILE] if c.name != "logs")},
     )
     monkeypatch.setitem(layout._ROOT_ENTRIES[layout.PROFILE], "logs", "diagnostics/logs")
+    entities.refresh()
     (tmp_path / "logs").mkdir()
     assert get_hermes_category_path("logs", home=tmp_path) == tmp_path / "diagnostics" / "logs"
 
