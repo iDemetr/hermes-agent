@@ -984,8 +984,25 @@ def render_json() -> str:
     return json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
 
 
+SKILL_CONTRACT_FRONTMATTER = """---
+name: contract
+description: >-
+  Answers what lives where under a Hermes home: every category, pinned name and relocated entry, per side.
+genre: reference
+mode: DocumentMode
+status: generated
+---
+
+"""
+
+
+def render_skill_contract() -> str:
+    """The skill copy: the page plus the frontmatter the doc gate expects."""
+    return SKILL_CONTRACT_FRONTMATTER + render_contract()
+
+
 EXTRA_TARGETS: dict[Path, Callable[[], str]] = {
-    AGENTS_ROOT / "skills" / "hermes-home-layout" / "references" / "contract.md": render_contract,
+    AGENTS_ROOT / "skills" / "hermes-home-layout" / "references" / "contract.md": render_skill_contract,
 }
 
 
