@@ -1154,8 +1154,9 @@ def _gateway_home_for_pid(pid: int):
     with suppress(Exception):
         from hermes_cli.update_receipt import _profile_homes
         from gateway.status import read_runtime_status
+        from hermes_constants import get_hermes_home_path
         for _profile, home in _profile_homes():
-            record = read_runtime_status(home / "gateway_state.json") or {}
+            record = read_runtime_status(get_hermes_home_path("gateway_state.json", category="state", home=home)) or {}
             if record.get("pid") == pid:
                 return home
     return None
@@ -1768,6 +1769,8 @@ def _restart_gateway_fleet_after_update(_pre_update_plan, gateway_mode: bool):
     return out
 
 
+
+
 def _restart_phase_failure_is_incomplete(surviving, pre_restart_pids) -> bool:
     """Whether an escaped restart-phase exception must fail the update.
 
@@ -1835,6 +1838,9 @@ def _wait_for_service_active(scope_cmd_: list, svc_name_: str, timeout: float = 
             return False
         _time.sleep(0.5)
 from hermes_cli.update_cmd_fleet_verify import (
+    _collect_fleet_snapshot,
+    _fleet_row_identity_pending,
     _print_legacy_units_warning,
+    _restarted_units_gone,
     _verify_fleet_after_update,
 )

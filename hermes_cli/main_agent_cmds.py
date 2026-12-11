@@ -120,10 +120,10 @@ def cmd_tools(args):
 def cmd_insights(args):
     db = None
     try:
-        from hermes_state import SessionDB
+        from hermes_constants import get_hermes_home
+        from hermes_state import SessionDB, default_db_path_for
         from agent.insights import InsightsEngine
-        from hermes_cli.config import get_hermes_home
-        path = get_hermes_home() / "state.db"
+        path = default_db_path_for(get_hermes_home())
         if not path.exists():
             from agent.i18n import t
             print(f"  {t('cli.insights.no_session_data')}")

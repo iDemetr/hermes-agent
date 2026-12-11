@@ -17,7 +17,6 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
-_MARKERS_DIR = "plugin-update-checks"
 _DEFAULT_INTERVAL_HOURS = 24
 
 
@@ -25,9 +24,9 @@ def _marker_path() -> Path:
     """The last-run marker, resolved per call (tests monkeypatch
     get_hermes_home). Derivation only — NO mkdir: a due-check or any
     read path must not create user state."""
-    from hermes_constants import get_hermes_home
+    from hermes_constants import get_hermes_cache_path
 
-    return get_hermes_home() / _MARKERS_DIR / "last-run"
+    return get_hermes_cache_path("plugin-update-checks") / "last-run"
 
 
 def _markers_dir() -> Path:

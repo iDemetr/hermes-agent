@@ -57,11 +57,16 @@ def _has_ledger_rows(db_path: Path) -> bool:
 def _pre_runtime_snapshot(home: Path) -> str | None:
     """Newest quick snapshot of ``home`` holding a state.db from before the runtime ledger."""
     from hermes_cli.backup import _quick_snapshot_root
+    from hermes_cli.home_data_layout import contract_relpaths
     from hermes_state_holders import read_only_db_uri
     root = _quick_snapshot_root(home)
     for snap in sorted(root.iterdir(), reverse=True) if root.is_dir() else ():
-        db = snap / "state.db"
-        if snap.name.startswith(".") or not db.is_file():
+        if snap.name.startswith("."):
+            continue
+        # A snapshot mirrors the home-relative path, so the store is at ``state/state.db``
+        # on a migrated home and at the snapshot root only before the move.
+        db = next((snap / rel for rel in contract_relpaths("state.db") if (snap / rel).is_file()), None)
+        if db is None:
             continue
         try:
             with closing(sqlite3.connect(read_only_db_uri(db), uri=True)) as conn:
@@ -87,19 +92,24 @@ def downgrade_refusal(git_cmd, root: Path, target_ref: str, home: Path | None = 
     while this profile's or a sibling profile's state.db holds runtime ledger rows."""
     from hermes_cli.backup import _sibling_profile_homes
     from hermes_constants import get_hermes_home
+    from hermes_state import default_db_path_for
 
     home = Path(home or get_hermes_home())
     profiles = [(_named_profile(home), home), *_sibling_profile_homes(home)]
-    ledgered = [(name, h) for name, h in profiles if _has_ledger_rows(h / "state.db")]
+    ledgered = []
+    for name, h in profiles:
+        store = default_db_path_for(h)
+        if _has_ledger_rows(store):
+            ledgered.append((name, h, store))
     if not ledgered or not target_predates_runtime(git_cmd, root, target_ref):
         return None
     lines = [f"✗ Refusing to move this install to {target_ref[:12]}: that release predates the gateway runtime "
              "these session stores now use. Downgrading is unsupported.",
-             *(f"  {h / 'state.db'} has gateway runtime history." for _name, h in ledgered),
+             *(f"  {store} has gateway runtime history." for _name, _h, store in ledgered),
              "  The older release could not delete or prune those sessions.",
              "  To go back anyway: run `hermes gateway stop`, check out the older release with git, then put back "
              "each store's copy from before the upgrade:"]
-    for name, h in ledgered:
+    for name, h, _store in ledgered:
         snapshot = _pre_runtime_snapshot(h)
         hermes = f"hermes -p {name}" if name else "hermes"
         lines.append(f"    {h}: run `{hermes}` and enter `/snapshot restore {snapshot}`." if snapshot else
