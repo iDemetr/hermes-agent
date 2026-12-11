@@ -27,7 +27,7 @@ from agent.prompt_builder import (
 )
 from agent import prompt_builder as _pb
 from agent.runtime_cwd import resolve_agent_cwd, resolve_context_cwd
-from hermes_constants import get_default_hermes_root, get_hermes_home
+from hermes_constants import get_default_hermes_root, get_hermes_home, get_hermes_category_path
 from utils import is_truthy_value
 
 logger = logging.getLogger(__name__)
@@ -261,7 +261,7 @@ def _agent_home(agent: Any) -> Optional[Path]:
 def _agent_skills_dir(agent: Any) -> Optional[Path]:
     """The agent's own ``<home>/skills`` dir, or None to use ambient home."""
     home = _agent_home(agent)
-    return home / "skills" if home is not None else None
+    return get_hermes_category_path("skills", home=home) if home is not None else None
 
 
 def _profile_name_for_home(home: Path) -> str:
