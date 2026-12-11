@@ -2324,31 +2324,6 @@ def get_profile_export_path(name: str, *, timestamp: Optional[str] = None) -> Pa
     return export_dir / f"{canon}-{stamp}.tar.gz"
 
 
-def _default_export_ignore(root_dir: Path):
-    """copytree ignore for the default-profile export: root-level allow-list
-    (``_DEFAULT_EXPORT_INCLUDE_ROOT``) plus universal exclusions. Surviving text files are
-    then force-redacted by :func:`_scrub_export_secrets`.
-
-    * **Root-level allow-list** тАФ only entries whose name appears in ``_DEFAULT_EXPORT_INCLUDE_ROOT``
-    survive. Everything else (such as an unrelated ``x11-dev/`` directory in a Docker deployment where
-    HERMES_HOME equals the cwd) is excluded. Blacklisting was tried first and proved unable to anticipate
-    every non-Hermes file the user may have lying alongside HERMES_HOME (#58394). * **Universal exclusions
-    at any depth** тАФ ``__pycache__``, sockets and other special files, temp files
-    (:func:`_non_exportable_entries`); plus npm lockfiles, which may appear at the root.
-    """
-
-    def _ignore(directory: str, contents: list) -> set:
-        # Universal exclusions and credential names (any depth) plus npm lockfiles that can appear at root.
-        ignored = _non_exportable_entries(directory, contents)
-        ignored.update({"package.json", "package-lock.json"} & set(contents))
-        ignored.update(_export_credential_entries(directory, contents))
-        if Path(directory) == root_dir:
-            ignored.update(entry for entry in contents if entry not in _DEFAULT_EXPORT_INCLUDE_ROOT)
-        return ignored
-
-    return _ignore
-
-
 # Credential names dropped at ANY depth of every profile export, on top of the root-relative
 # PROFILE_CREDENTIAL_PATHS. ``bot-desktop`` is the screen's runtime state:
 # its persistent Chromium profile (Cookies, Login Data тАФ the bot's live web sessions), Xauthority, sockets.
@@ -2363,12 +2338,6 @@ def _export_credential_entries(directory: str, contents: list) -> set:
     parts = Path(directory).parts
     return {entry for entry in contents for store in _EXPORT_CREDENTIAL_PARTS
             if entry == store[-1] and parts[len(parts) + 1 - len(store):] == store[:-1]}
-# Credential files dropped from profile exports (every profile, default included:
-# the default profile is an isolated ``profiles/default/`` dir now, so the old
-# root-level allow-list for Docker-style ``HERMES_HOME == cwd`` checkouts is retired).
-# ``bot-desktop`` is the screen's runtime state: its persistent Chromium profile
-# (Cookies, Login Data тАФ the bot's live web sessions), Xauthority, sockets.
-_EXPORT_CREDENTIAL_FILES = frozenset({"auth.json", ".env", "bot-desktop"})
 
 # Text/config suffixes secret-scrubbed on export; binary DBs, images etc. are left alone.
 _EXPORT_REDACT_SUFFIXES = frozenset({
