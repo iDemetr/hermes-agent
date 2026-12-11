@@ -18,6 +18,7 @@ from xml.sax.saxutils import escape
 from datetime import UTC
 
 from hermes_cli import gateway_service_owner
+from hermes_constants import get_hermes_category_path
 
 
 def _gw():
@@ -119,7 +120,7 @@ def _launchctl_bootstrap(domain: str, plist_path, label: str, *, timeout: int = 
 
 def _launchd_reload_log_path() -> Path:
     """Path the launchd reload watchdog tails for persistent-orphan detection."""
-    return _gw().get_hermes_home() / "logs" / "launchd-reload.log"
+    return get_hermes_category_path("logs") / "launchd-reload.log"
 
 
 def _append_launchd_reload_log(message: str) -> None:

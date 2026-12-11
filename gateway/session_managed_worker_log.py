@@ -10,6 +10,7 @@ import logging
 import os
 from pathlib import Path
 import threading
+from hermes_constants import get_hermes_category_path
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +26,7 @@ _locks_guard = threading.Lock()
 def worker_log_path(profile_id):
     """The owning profile's sink, or None when the authority has no home path (test doubles)."""
     home = Path(str(profile_id))
-    return home / 'logs' / LOG_NAME if home.is_absolute() else None
+    return get_hermes_category_path("logs", home=home) / LOG_NAME if home.is_absolute() else None
 
 
 def _lock_for(path):

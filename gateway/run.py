@@ -1577,6 +1577,7 @@ from hermes_constants import (
     get_hermes_home_override,
     get_hermes_home_path,
     get_process_hermes_home,
+    get_hermes_category_path,
 )
 # The PROCESS's own home, never an import-time ContextVar: a multiplexed backend (``hermes serve``)
 # first imports this module lazily from a session's agent build, under that session's routed profile
@@ -4412,7 +4413,7 @@ def _profile_sessions_dir(launch: Optional[tuple[Path, Path]]) -> Path:
     home = get_hermes_home()
     if launch is not None and Path(launch[0]) == home:
         return Path(launch[1])
-    return home / "sessions"
+    return get_hermes_category_path("sessions", home=home)
 
 
 def _housekeeping_state_db_maintenance(launch: Optional[tuple[Path, Path]] = None) -> None:
