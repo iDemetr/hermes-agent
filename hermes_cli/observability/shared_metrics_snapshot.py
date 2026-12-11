@@ -95,7 +95,8 @@ def _first_session_started_at(home: Path | None = None) -> float | None:
     home = home or get_hermes_home()
     if str(home) in _first_session_at:
         return _first_session_at[str(home)]
-    database = home / "state.db"
+    from hermes_state import default_db_path_for
+    database = default_db_path_for(home)
     if not database.exists():
         return time.time()
     with contextlib.closing(

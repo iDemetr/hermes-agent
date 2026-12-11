@@ -188,7 +188,11 @@ def _collect_profile_gateway_topology() -> dict[str, Any]:
         except Exception:
             continue
         try:
-            runtime = read_runtime_status(home / "gateway_state.json")
+            from hermes_constants import get_hermes_home_path
+
+            runtime = read_runtime_status(
+                get_hermes_home_path("gateway_state.json", category="state", home=home)
+            )
         except Exception:
             runtime = None
         served = [str(p) for p in ((runtime or {}).get("served_profiles") or [])]
@@ -608,7 +612,8 @@ def _has_own_gateway(profile_dir: Path) -> bool:
         return True
     liveness = resolve_gateway_liveness(
         profile_dir=profile_dir, use_cache=False,
-        pid_probe=lambda path: get_running_pid(path, cleanup_stale=False))
+        pid_probe=lambda path: get_running_pid(
+            path, cleanup_stale=False, expected_home=profile_dir))
     return liveness.running and liveness.pid != served[0]
 
 

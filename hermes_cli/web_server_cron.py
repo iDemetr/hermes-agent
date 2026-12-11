@@ -319,8 +319,9 @@ def _fire_cron_job_for_profile(profile: str, job_id: str, *, force: bool = False
 def _profile_env_value(home: Path, key: str) -> str:
     """One value from a profile's .env (``""`` when absent/unreadable)."""
     from agent.secret_scope import load_env_file
+    from hermes_constants import default_env_path_for
 
-    return load_env_file(home / ".env").get(key, "")
+    return load_env_file(default_env_path_for(home)).get(key, "")
 
 
 def _gateway_fire_endpoint(profile: str, home: Path) -> str:
@@ -427,8 +428,15 @@ def _gateway_intentionally_stopped(profile: Optional[str]) -> bool:
     Any resolution or parse failure returns False (fail open toward retry).
     """
     import json as _json
+
+    from hermes_constants import get_hermes_home_path
+
     try:
-        data = _json.loads((_cron_profile_home(profile)[1] / "gateway_state.json").read_text(encoding="utf-8-sig"))
+        data = _json.loads(
+            get_hermes_home_path(
+                "gateway_state.json", category="state", home=_cron_profile_home(profile)[1]
+            ).read_text(encoding="utf-8-sig")
+        )
         return isinstance(data, dict) and data.get("desired_state") == "stopped"
     except Exception:
         return False

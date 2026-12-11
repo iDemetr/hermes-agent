@@ -12,6 +12,7 @@ from contextlib import contextmanager, nullcontext
 from fastapi import HTTPException
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
+from hermes_constants import default_env_path_for
 from hermes_cli.config import DEFAULT_CONFIG, get_process_hermes_home
 from hermes_cli.web_models import MCPServerCreate
 from hermes_cli.web_server_gateway import _ACTION_LOG_FILES
@@ -164,7 +165,7 @@ def _fallback_profile_dicts(profiles_mod) -> list[dict[str, Any]]:
     if default_home.is_dir():
         profiles.append(_fallback_profile_entry(
             profiles_mod, "default", default_home, is_default=True,
-            has_env=(default_home / ".env").exists(),
+            has_env=default_env_path_for(default_home).exists(),
             gateway_running=lambda: profiles_mod._check_gateway_running(default_home)))
 
     profiles_root = profiles_mod._get_profiles_root()
@@ -180,7 +181,7 @@ def _fallback_profile_dicts(profiles_mod) -> list[dict[str, Any]]:
                 continue
             profiles.append(_fallback_profile_entry(
                 profiles_mod, entry.name, home, is_default=False,
-                has_env=_safe(lambda: (home / ".env").exists(), False),
+                has_env=_safe(lambda: default_env_path_for(home).exists(), False),
                 gateway_running=lambda home=home, name=entry.name: (
                     profiles_mod._check_gateway_running(home)
                     or profiles_mod._served_by_running_multiplexer(name))))

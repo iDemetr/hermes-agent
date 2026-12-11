@@ -27,6 +27,7 @@ from hermes_cli.web_models import (
 from hermes_cli.web_routers._common import (
     CORRUPT_STORE_DETAIL, corrupt_store_as_status, log as _log, destructive_profile, http_failure,
 )
+from hermes_constants import profile_home_for_store
 from hermes_state import is_malformed_db_error
 from hermes_state_errors import SessionActiveWriteGuardError, StateDbReplacedError, is_transient_sqlite_error
 from hermes_state_health import STORAGE_CORRUPT, note_storage_error, storage_state
@@ -206,8 +207,11 @@ def get_sessions(
             # Source scoping: the desktop splits recents (exclude=cron) from
             # the cron-jobs section (source=cron) into two independent lists.
             source_list = _csv(sources)
+            # ``profile_home_for_store``, not ``.parent``: a migrated store lives at
+            # ``<profile>/state/state.db``, so the parent is the ``state`` CATEGORY and the
+            # profile's ``config.yaml`` one level up was never read.
             include_subagents, exclude_list = subagent_listing_scope(
-                Path(db.db_path).parent, source=source or None, sources=source_list or None,
+                profile_home_for_store(Path(db.db_path)), source=source or None, sources=source_list or None,
                 exclude_sources=_csv(exclude_sources) or None)
             scope = dict(
                 source=source or None, sources=source_list or None,
