@@ -106,7 +106,24 @@ uv_version="$(pin version)"
 py_version="$(pin version python | cut -d+ -f1 | cut -d. -f1,2)"
 [ -n "$uv_version" ] || { echo -e "${RED}✗${NC} no uv pin in pm/lock.json" >&2; exit 1; }
 
-store="${HERMES_RUNTIME_DIR:-$HOME/.hermes/tools}"
+# The pm store slot is machine payload on the INSTALL root -- pm resolves it as
+# get_install_root_dir()/tools -- so it follows HERMES_INSTALL_DIR, never
+# HERMES_HOME (the DATA root, or a profile) and never a hardcoded ~/.hermes.
+# Unset, the install root is the platform default, which on a fresh machine is
+# exactly $HOME/.hermes as before.
+_hermes_install_root="${HERMES_INSTALL_DIR:-}"
+if [ -z "$_hermes_install_root" ]; then
+    if [ "$os" = win32 ]; then
+        _hermes_install_root="${LOCALAPPDATA:-$HOME/AppData/Local}/hermes"
+    else
+        _hermes_install_root="$HOME/.hermes"
+    fi
+fi
+_hermes_install_root="${_hermes_install_root%/}"
+case "${_hermes_install_root##*/}" in
+    hermes-agent) _hermes_install_root="${_hermes_install_root%/*}" ;;
+esac
+store="${HERMES_RUNTIME_DIR:-$_hermes_install_root/tools}"
 entry="$store/uv-$uv_version-$target"
 uv="$entry/uv"; [ "$os" = win32 ] && uv="$entry/uv.exe"
 
@@ -215,7 +232,9 @@ echo -e "${CYAN}→${NC} Setting up hermes command..."
 # Reuse the bootstrap interpreter only to run the shared launcher writer.
 bin_dir="$HOME/.local/bin"
 if [ "$os" = win32 ]; then
-    bin_dir="$(cygpath -am "${HERMES_HOME:-${LOCALAPPDATA:-$HOME/AppData/Local}/hermes}/bin")"
+    # Windows publishes the launcher on the INSTALL root ($_hermes_install_root,
+    # resolved above), never on HERMES_HOME.
+    bin_dir="$(cygpath -am "$_hermes_install_root/bin")"
 fi
 if ! "$boot_py" -I -X utf8 hermes_cli/_launchers.py "$bin_dir"; then
     echo -e "${RED}✗${NC} launcher publication failed" >&2

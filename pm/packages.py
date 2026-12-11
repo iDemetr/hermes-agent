@@ -329,19 +329,19 @@ def _copy_seed_file(src: str | os.PathLike, dst: str | os.PathLike) -> str | os.
 
 def uv_cache_dir() -> Path:
     """The hermes-owned uv cache: machine-scoped and shared (keyed by
-    content — two profiles reuse one cache), anchored to the DEFAULT
-    hermes root like partials_root(). A bundle ships a seeded copy at
-    the payload root (uv-cache/); the first call under each uv.lock
-    merges it into the writable machine cache (the read-only payload
+    content — two profiles reuse one cache), anchored to the INSTALL
+    root like partials_root(). A bundle ships a seeded copy at
+    the payload root (uv-cache/); the first call on a sealed install
+    copies it out to the writable machine cache (the read-only payload
     can't serve uv's working cache), and a warm `uv sync --offline`
     from it is near-free (probed: 0.4s vs 1.2s cold) — the blow-away-
     on-update contract depends on it. uv's default cache location is
     per-user/platform-opinionated and never used by pm."""
-    from hermes_constants import get_default_hermes_root
+    from hermes_constants import get_install_root_dir
 
     from pm.paths import repo_root, store_root
 
-    machine_cache = get_default_hermes_root() / "cache" / "uv"
+    machine_cache = get_install_root_dir() / "cache" / "uv"
     marker = machine_cache / ".seeded"
     # The marker names the lock whose payload was merged. An update ships a new payload cache for
     # a new lock; a bare "done" marker skipped it forever, so plugin rebuilds fetched the new pins

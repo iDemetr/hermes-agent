@@ -11,7 +11,8 @@
  *     installStamp,        // INSTALL_STAMP from main.ts (may be null in dev)
  *     activeRoot,          // ACTIVE_HERMES_ROOT
  *     sourceRepoRoot,      // SOURCE_REPO_ROOT (for dev install.ps1 lookup)
- *     hermesHome,          // HERMES_HOME
+ *     hermesHome,          // HERMES_HOME (the data root)
+ *     installRoot,         // INSTALL_ROOT (where bootstrap-cache lives)
  *     logRoot,             // HERMES_HOME/logs
  *     emit: ev => {...}    // event sink (sender.send or similar)
  *   })
@@ -204,8 +205,15 @@ function resolveLocalInstallScript(sourceRepoRoot) {
   }
 }
 
-function bootstrapCacheDir(hermesHome) {
-  return path.join(hermesHome, 'bootstrap-cache')
+// bootstrap-cache holds the downloaded install script for this run — machine
+// payload the layout contract declares on the INSTALL side, beside the
+// installer's other caches, NOT user data. It is derived from the install root
+// (the caller passes main.ts's INSTALL_ROOT) rather than from HERMES_HOME, which
+// is the data root or a profile: a re-homed HERMES_HOME otherwise relocates the
+// cache away from the installer that has to refresh it
+// (`hermes_cli/update_cmd_windows.py` reads the same directory).
+function bootstrapCacheDir(installRoot) {
+  return path.join(installRoot, 'bootstrap-cache')
 }
 
 function hasExistingGitCheckout(activeRoot) {
@@ -220,8 +228,8 @@ function hasExistingGitCheckout(activeRoot) {
   }
 }
 
-function cachedScriptPath(hermesHome, cacheKey) {
-  return path.join(bootstrapCacheDir(hermesHome), `install-${cacheKey}.${process.platform === 'win32' ? 'ps1' : 'sh'}`)
+function cachedScriptPath(installRoot, cacheKey) {
+  return path.join(bootstrapCacheDir(installRoot), `install-${cacheKey}.${process.platform === 'win32' ? 'ps1' : 'sh'}`)
 }
 
 function downloadInstallScript(ref, destPath) {
@@ -313,7 +321,7 @@ function downloadInstallScript(ref, destPath) {
 async function resolveInstallScript({
   installStamp,
   sourceRepoRoot,
-  hermesHome,
+  installRoot,
   emit,
   pinCommit = true,
   _download = downloadInstallScript
@@ -341,7 +349,7 @@ async function resolveInstallScript({
     )
   }
 
-  const cached = cachedScriptPath(hermesHome, installRef.cacheKey)
+  const cached = cachedScriptPath(installRoot, installRef.cacheKey)
   const resolvedCommit = installRef.pinned ? installRef.ref : null
 
   // The cache is only this run's -File target, never a source of truth.
@@ -859,6 +867,7 @@ async function runBootstrap(opts) {
     activeRoot,
     sourceRepoRoot,
     hermesHome,
+    installRoot,
     logRoot,
     onEvent,
     abortSignal,
@@ -925,7 +934,7 @@ async function runBootstrap(opts) {
     }
 
     // 1. Resolve the platform installer.
-    const scriptInfo = await resolveInstallScript({ installStamp, sourceRepoRoot, hermesHome, emit, pinCommit })
+    const scriptInfo = await resolveInstallScript({ installStamp, sourceRepoRoot, installRoot, emit, pinCommit })
     abortSignal?.throwIfAborted()
 
     const installerKind = scriptInfo.kind || 'powershell'

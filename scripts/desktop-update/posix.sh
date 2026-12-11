@@ -95,9 +95,19 @@ TARGET_ARGS=(--branch "$BRANCH")
 [ -z "$CHANNEL" ] || TARGET_ARGS=(--channel "$CHANNEL")
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# HERMES_HOME is the DATA root (or a profile) and the update marker is a
+# machine-wide, profile-independent signal, so it belongs THERE -- deliberately
+# NOT on the install root. This stays as it is.
 HERMES_HOME="${HERMES_HOME:-${INSTALL_ROOT:+$(dirname "$INSTALL_ROOT")}}"
 HERMES_HOME="${HERMES_HOME:-${TMPDIR:-/tmp}}"
 export HERMES_HOME
+# The INSTALL root is machine payload: the checkout is <install root>/hermes-agent,
+# so its parent IS the install root, and that is also what HERMES_INSTALL_DIR
+# names when it is set. Launchers live here -- probing $HERMES_HOME/bin looked in
+# a data root the migration drained, so the probe never found this
+# installation's own launcher. Unset on a fresh single-tree install the two are
+# the same directory, so this changes nothing there.
+INSTALL_ROOT_PARENT="${INSTALL_ROOT:+$(dirname "$INSTALL_ROOT")}"
 MARKER="$HERMES_HOME/.hermes-update-in-progress"
 LOG_DIR="$HERMES_HOME/logs"; mkdir -p "$LOG_DIR" 2>/dev/null || true
 LOG="$LOG_DIR/desktop-update-handoff.log"
@@ -1118,7 +1128,9 @@ select_update_invoke() {
   if [ -f "$INSTALL_ROOT/hermes_cli/_launchers.py" ]; then
     local candidate version reported expected
     expected="$(cd "$INSTALL_ROOT" && pwd -P)" || return 1
-    for candidate in "$HOME/.local/bin/hermes" "$HERMES_HOME/bin/hermes"; do
+    local -a published=("$HOME/.local/bin/hermes")
+    [ -n "$INSTALL_ROOT_PARENT" ] && published+=("$INSTALL_ROOT_PARENT/bin/hermes")
+    for candidate in "${published[@]}"; do
       [ -x "$candidate" ] || continue
       version="$(run_bounded 60 "$candidate" --version)" || continue
       reported="$(printf '%s\n' "$version" | sed -n 's/^Install directory: //p')"

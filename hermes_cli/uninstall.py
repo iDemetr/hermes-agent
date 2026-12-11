@@ -6,7 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from hermes_constants import get_hermes_home
+from hermes_constants import get_env_path, get_hermes_home
+from hermes_home_layout_remove import remove_tree_unless_link
 
 from hermes_cli.colors import Colors, color
 
@@ -367,12 +368,25 @@ _GATEWAY_SERVICE_REMOVERS = {
 
 
 def _hermes_path_markers(hermes_home: Path, *, include_managed_bin: bool = False) -> list[str]:
-    r"""Prefixes identifying Hermes-owned User-PATH entries (prefix match sweeps git\cmd, git\bin,
-    node...). ``include_managed_bin`` adds ``<root>\bin`` (launchers + managed uv) — only when that
-    dir is about to be deleted, so a keep-data uninstall keeps the working uv resolvable."""
-    root = str(hermes_home).rstrip("\\/")
-    subs = ("hermes-agent", "git", "node", "venv") + (("bin",) if include_managed_bin else ())
-    return [f"{root}\\{sub}" for sub in subs]
+    """Prefixes identifying Hermes-owned User-PATH entries (prefix match sweeps git\cmd, git\bin,
+    node...). ``include_managed_bin`` adds each root's ``bin`` (launchers + managed uv) — only when
+    that dir is about to be deleted, so a keep-data uninstall keeps the working uv resolvable. On a
+    split install the canonical bin is the INSTALL root's while the data root may still name a stale
+    one, so both roots contribute the marker."""
+    roots = [str(hermes_home).rstrip("\\/")]
+    if include_managed_bin:
+        try:
+            from hermes_constants import get_install_root_dir
+
+            install_root = str(Path(get_install_root_dir()).resolve()).rstrip("\\/")
+            if install_root.casefold() not in {r.casefold() for r in roots}:
+                roots.append(install_root)
+        except Exception:  # noqa: BLE001 - an unresolvable anchor must not block the sweep
+            pass
+    subs = ("hermes-agent", "git", "node", "venv")
+    if include_managed_bin:
+        return [f"{root}\\{sub}" for root in roots for sub in (*subs, "bin")]
+    return [f"{root}\\{sub}" for root in roots for sub in subs]
 
 
 def remove_path_from_windows_registry(hermes_home: Path, *, include_managed_bin: bool = False) -> list[str]:
@@ -434,7 +448,7 @@ def remove_portable_tooling_windows(hermes_home: Path) -> list[Path]:
     """Delete the PortableGit / Node / gateway-service dirs the Windows installer created under
     ``hermes_home`` (isolated from any system Git / Node, so nothing else breaks)."""
     targets = (hermes_home / sub for sub in ("git", "node", "gateway-service"))
-    return _remove_each((t for t in targets if t.exists()), lambda t: shutil.rmtree(t) or True)
+    return _remove_each((t for t in targets if t.exists()), _rmtree_if_exists)
 
 
 def _xdg_leftover_paths(full_uninstall: bool) -> tuple[list[Path], list[Path]]:
@@ -489,7 +503,9 @@ def _remove_path_or_tree(path: Path) -> bool:
         if path.is_symlink() or path.is_file():
             path.unlink()
         else:
-            shutil.rmtree(path)
+            # A junction answers True to ``is_symlink()`` on some versions and False on others;
+            # the link-aware removal settles it by reparse tag instead of guessing.
+            remove_tree_unless_link(path)
         return True
     except OSError:
         return False
@@ -514,7 +530,7 @@ def remove_legacy_runtime_trees(hermes_home: Path) -> list[Path]:
     node_tree = hermes_home / "node"
     if node_tree.is_dir():
         try:
-            shutil.rmtree(node_tree, ignore_errors=False)
+            remove_tree_unless_link(node_tree)
             removed.append(node_tree)
         except Exception as e:
             log_warn(f"Could not remove {node_tree}: {e}")
@@ -553,8 +569,8 @@ def remove_windows_bin_launchers(*, windows: bool | None = None) -> list[Path]:
     if not windows:
         return []
     try:
-        from hermes_constants import get_default_hermes_root
-        bin_dir = get_default_hermes_root() / "bin"
+        from hermes_constants import get_install_root_dir
+        bin_dir = get_install_root_dir() / "bin"
     except Exception as e:
         log_warn(f"Could not locate the managed binary dir: {e}")
         return []
@@ -587,10 +603,13 @@ def _is_windows() -> bool:
 
 
 def _is_default_hermes_home(hermes_home: Path) -> bool:
-    """Return True when ``hermes_home`` points at the default (non-profile) root."""
+    """Return True when ``hermes_home`` is the install scope: the bare root (pre-move
+    installs) or the default profile home (``<root>/profiles/default``)."""
     try:
-        from hermes_constants import get_default_hermes_root
-        return hermes_home.resolve() == get_default_hermes_root().resolve()
+        from hermes_constants import get_default_hermes_root, get_default_profile_home
+        resolved = hermes_home.resolve()
+        return resolved == get_default_hermes_root().resolve() \
+            or resolved == get_default_profile_home().resolve()
     except Exception:
         return False
 
@@ -793,7 +812,7 @@ def run_uninstall(args):
     print(color("Current Installation:", Colors.CYAN, Colors.BOLD))
     print(f"  Code:    {project_root}")
     print(f"  Config:  {hermes_home / 'config.yaml'}")
-    print(f"  Secrets: {hermes_home / '.env'}")
+    print(f"  Secrets: {get_env_path()}")
     print(f"  Data:    {hermes_home / 'cron/'}, {hermes_home / 'sessions/'}, {hermes_home / 'logs/'}")
     from hermes_cli.gui_uninstall import desktop_userdata_dir
     if (desktop_userdata := desktop_userdata_dir()).exists():
@@ -904,10 +923,14 @@ def _remove_step(label: str, remove, success_fmt: str, none_msg: str) -> None:
 
 
 def _rmtree_step(path: Path, *, indent: str = "", fully: bool = True) -> None:
-    """Best-effort ``rmtree`` with the shared success/warning lines."""
+    """Best-effort removal with the shared success/warning lines.
+
+    Link-aware, and the ``_rmtree_step(hermes_home)`` call is the reason: a profile home may
+    hold a category that is a junction to a shared tree, and this is the routine that deletes
+    a home. A plain ``rmtree`` would follow it and take the shared assets with it."""
     try:
         if path.exists():
-            shutil.rmtree(path)
+            remove_tree_unless_link(path)
             log_success(f"{indent}Removed {path}")
     except Exception as e:
         log_warn(f"{indent}Could not {'fully ' if fully else ''}remove {path}: {e}")
@@ -934,7 +957,7 @@ def _rmtree_if_exists(path: Path) -> bool:
     """``_remove_each`` remover: True (after removing) when *path* exists, else False."""
     if not path.exists():
         return False
-    shutil.rmtree(path)
+    remove_tree_unless_link(path)
     return True
 
 
