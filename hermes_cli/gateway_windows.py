@@ -25,7 +25,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 from xml.sax.saxutils import escape
 
-from hermes_constants import get_hermes_home_path
+from hermes_constants import get_hermes_home_path, get_hermes_category_path
 from hermes_cli._subprocess_compat import (
     _WINDOWS_GATEWAY_BREAKAWAY_ENV,
     windows_detach_flags,
@@ -1720,7 +1720,7 @@ def _print_deep_probes() -> None:
     running_pid = _probe_running_pid()
     _probe_pid_exists(running_pid if running_pid is not None else pid_value)
     _probe_state_file(get_hermes_home_path("gateway_state.json", category="state", home=home))
-    _probe_exit_diag(home / "logs" / "gateway-exit-diag.log")
+    _probe_exit_diag(get_hermes_category_path("logs", home=home) / "gateway-exit-diag.log")
 
 
 def status(deep: bool = False) -> None:

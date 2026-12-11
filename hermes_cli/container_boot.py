@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Literal, Sequence
 
 from hermes_cli.gateway_multiplex_s6 import AUTOSTART_STATES as _AUTOSTART_STATES, fold_named_slot_intent
+from hermes_constants import get_hermes_category_path
 
 log = logging.getLogger(__name__)
 
@@ -418,7 +419,7 @@ def _write_reconcile_log(hermes_home: Path, actions: list[ReconcileAction]) -> N
     item O3).
     """
     import time
-    log_dir = hermes_home / "logs"
+    log_dir = get_hermes_category_path("logs", home=hermes_home)
     log_dir.mkdir(parents=True, exist_ok=True)
     log_path = log_dir / "container-boot.log"
     try:
