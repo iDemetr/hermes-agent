@@ -15,6 +15,7 @@ import time
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Callable, List, Optional, Tuple
+from hermes_constants import get_hermes_category_path
 
 _log = logging.getLogger(__name__)
 
@@ -82,7 +83,7 @@ def user_plugins_dir() -> Optional[Path]:
     """Return ``$HERMES_HOME/plugins/`` or None if unavailable."""
     try:
         from hermes_constants import get_hermes_home
-        d = get_hermes_home() / "plugins"
+        d = get_hermes_category_path("plugins")
         return d if d.is_dir() else None
     except Exception:
         return None

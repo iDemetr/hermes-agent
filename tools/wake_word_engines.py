@@ -19,6 +19,7 @@ import os
 from contextlib import suppress
 from pathlib import Path
 from typing import Any, Dict, Optional
+from hermes_constants import get_hermes_category_path
 
 logger = logging.getLogger("tools.wake_word")
 
@@ -151,7 +152,7 @@ _SHERPA_KWS_MODEL_DIR = "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
 
 def _sherpa_model_root() -> Path:
     from hermes_constants import get_hermes_home
-    return get_hermes_home() / "cache" / "wakewords"
+    return get_hermes_category_path("cache") / "wakewords"
 
 
 def _ensure_sherpa_model(root: Optional[Path] = None) -> Path:

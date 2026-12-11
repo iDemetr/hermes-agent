@@ -7,6 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .method_ctx import HandlerRegistry, bind_module
+from hermes_constants import get_hermes_category_path
 
 _registry = HandlerRegistry()
 
@@ -368,11 +369,11 @@ def _pairing_roots(home: Path) -> list:
     if cached is not None and cached[0] == home and cached[1] == dir_mtime and now - cached[2] < _PAIRING_ROOTS_TTL_S:
         return cached[3]
     from hermes_constants import named_profile_is_live
-    roots = [home / "pairing", home / "platforms" / "pairing"]
+    roots = [home / "pairing", get_hermes_category_path("platforms", home=home) / "pairing"]
     with contextlib.suppress(OSError):
         for profile_dir in profiles_dir.iterdir():
             if named_profile_is_live(profile_dir):
-                roots += [profile_dir / "pairing", profile_dir / "platforms" / "pairing"]
+                roots += [profile_dir / "pairing", get_hermes_category_path("platforms", home=profile_dir) / "pairing"]
     _pairing_roots_cache = (home, dir_mtime, now, roots)
     return roots
 
@@ -434,10 +435,10 @@ _CHANGE_WATCHES: dict[str, tuple[float, Any, Any]] = {
         lambda: _watcher_mtime_ns(
             _watcher_entry("gateway_state.json", "state")
         ),
-        lambda: {},
+        dict,
     ),
-    "projects.changed": (2.0, _projects_sig, lambda: {}),
-    "pairing.changed": (2.0, _pairing_sig, lambda: {}),
+    "projects.changed": (2.0, _projects_sig, dict),
+    "pairing.changed": (2.0, _pairing_sig, dict),
     # 1s so a queued DM envelope reaches the Desktop's push-triggered drain fast.
     "bot_relay.outbox.pending": (1.0, _bot_relay_outbox_sig, dict)}
 

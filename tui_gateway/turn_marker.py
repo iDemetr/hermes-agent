@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 from typing import Any
 from utils import atomic_json_write
+from hermes_constants import get_hermes_category_path
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +31,7 @@ _file_lock_holder = threading.local()
 
 
 def _marker_path(home: Path | str) -> Path:
-    return Path(home) / "desktop" / "interrupted_turns.json"
+    return get_hermes_category_path("desktop", home=Path(home)) / "interrupted_turns.json"
 
 
 def _cross_process_lock(path: Path):

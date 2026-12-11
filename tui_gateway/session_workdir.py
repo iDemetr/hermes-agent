@@ -307,7 +307,7 @@ def _is_other_profiles_cwd(cwd: str, profile_home) -> bool:
         return False
     if path == own or own in path.parents:
         return False
-    return path in (root, root / "home") or (root / "profiles") in path.parents or _is_install_tree(path)
+    return path in (root, root / "home") or (root / "profiles") in path.parents or _is_install_tree(path)  # health: allow HX015 -- root is get_default_hermes_root(); `home` there is the data root's directory, not a profile category
 
 
 def _resumable_stored_cwd(cwd, profile_home) -> str:
