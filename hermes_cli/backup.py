@@ -20,7 +20,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from hermes_cli.home_data_layout import contract_relpaths
 from hermes_home_layout_remove import remove_tree_unless_link
 from hermes_constants import (
-    LOCAL_RUNTIME_ROOT_DIRS, _get_platform_default_hermes_home, get_default_hermes_root, get_hermes_home,
+    LOCAL_RUNTIME_ROOT_DIRS, _get_platform_default_hermes_home, default_env_path_for, get_default_hermes_root, get_hermes_home,
     get_hermes_home_path,
     display_hermes_home,
 )
@@ -811,7 +811,7 @@ def run_import(args) -> Optional[int]:
 
         # Check for existing installation
         has_config = (hermes_root / "config.yaml").exists()
-        has_env = (hermes_root / ".env").exists()
+        has_env = default_env_path_for(hermes_root).exists()
 
         if (has_config or has_env) and not args.force:
             print()
@@ -907,7 +907,7 @@ def run_import(args) -> Optional[int]:
                         continue
                     profile_name = entry.name
                     # Only create wrappers for directories with config
-                    if not (entry / "config.yaml").exists() and not (entry / ".env").exists():
+                    if not (entry / "config.yaml").exists() and not default_env_path_for(entry).exists():
                         continue
                     collision = check_alias_collision(profile_name)
                     if collision:
@@ -1584,13 +1584,15 @@ def list_quick_snapshots(
 
 def _is_trusted_root_auth_alias(path: Path, home: Path) -> bool:
     """True only for a file symlink resolving to this restore home's default-root auth store."""
+    from hermes_cli.auth import auth_store_path_for
+
     if not path.is_symlink():
         return False
     try:
         root = get_default_hermes_root(home=home).resolve(strict=False)
         if home.resolve(strict=False) == root:
             return False
-        trusted = (root / "auth.json").resolve(strict=False)
+        trusted = auth_store_path_for(root).resolve(strict=False)
         trusted.relative_to(root)
         return path.resolve(strict=False) == trusted
     except (OSError, RuntimeError, ValueError):

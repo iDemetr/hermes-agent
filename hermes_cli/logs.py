@@ -28,7 +28,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional, Sequence
 
-from hermes_constants import display_hermes_home, get_default_hermes_root, get_hermes_home
+from hermes_constants import display_hermes_home, get_default_hermes_root, get_hermes_home, get_hermes_category_path
 
 # Known log files (name → filename)
 LOG_FILES = {
@@ -73,7 +73,7 @@ def _log_dir(log_name: str | None = None) -> Path:
         from hermes_constants import get_install_root_dir
 
         return get_install_root_dir() / "logs"
-    return get_hermes_home() / "logs"
+    return get_hermes_category_path("logs")
 
 
 def log_file_path(log_name: str) -> Optional[Path]:
@@ -349,7 +349,7 @@ def _age_label(mtime: datetime) -> str:
 
 def list_logs() -> None:
     """Print available log files with sizes (plus the root home's update logs under a profile)."""
-    log_dir = get_hermes_home() / "logs"
+    log_dir = get_hermes_category_path("logs")
     root_logs = [path for name in sorted(ROOT_HOME_LOGS)
                  if (path := log_file_path(name)).parent != log_dir and path.is_file()]
     if not log_dir.exists() and not root_logs:

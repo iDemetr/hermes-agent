@@ -15,7 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Optional
 
-from hermes_constants import get_hermes_home
+from hermes_constants import get_hermes_home, get_hermes_category_path
 from hermes_cli.debug_redaction import redact_debug_support_text
 from utils import atomic_json_write
 
@@ -40,7 +40,7 @@ _PENDING_LOCK_HOLDER = threading.local()
 
 
 def _pending_file() -> Path:
-    return get_hermes_home() / "pastes" / "pending.json"
+    return get_hermes_category_path("pastes") / "pending.json"
 
 
 def _load_pending() -> list[dict]:

@@ -6,6 +6,7 @@ from pathlib import Path
 import stat
 
 from hermes_home_layout_remove import is_reparse_point
+from hermes_constants import get_hermes_category_path
 
 
 @dataclass(frozen=True)
@@ -49,7 +50,7 @@ def plan_data_removal(home: Path, project: Path, userdata: Path | None = None) -
         machine / "state" / "spawn-ledger.json",
         get_hermes_home_path("gateway.lock", category="runtime", home=home),
         get_hermes_home_path(".backup.lock", category="runtime", home=home),
-        home / "runtime" / "active_sessions.lock", home / "cron" / ".tick.lock",
+        get_hermes_category_path("runtime", home=home) / "active_sessions.lock", get_hermes_category_path("cron", home=home) / ".tick.lock",
         store_lock_path(get_hermes_home_path("checkpoints", category="backups", home=home)),
     }
     if home == machine:

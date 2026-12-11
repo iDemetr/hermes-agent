@@ -14,6 +14,7 @@ from contextlib import suppress
 from datetime import datetime, timezone, UTC
 from pathlib import Path
 from typing import Optional
+from hermes_constants import get_hermes_category_path
 
 logger = logging.getLogger(__name__)
 
@@ -124,7 +125,7 @@ def _emergency_snapshot_dir(home: Path, name: str) -> Path:
             return home / derived[0]
     except Exception:  # a precaution must not depend on a table being importable
         logger.warning("Could not read the home layout contract; snapshotting into backups/")
-    return home / "backups"
+    return get_hermes_category_path("backups", home=home)
 
 
 def preflight_state_db(home: Path) -> dict:

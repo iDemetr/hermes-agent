@@ -13,7 +13,7 @@ import shutil
 import sys
 
 from agent.i18n import t
-from hermes_constants import get_hermes_home
+from hermes_constants import get_hermes_home, get_hermes_category_path
 from hermes_state_ids import new_session_id
 from pathlib import Path
 from rich.console import Console
@@ -449,9 +449,9 @@ class CLISessionMixin:
         if getattr(self, "conversation_history", None):
             return False
         try:
-            from hermes_constants import get_hermes_home as _ghh
+            from hermes_constants import get_hermes_category_path
             return self._session_db.delete_session_if_empty(
-                session_id, sessions_dir=_ghh() / "sessions")
+                session_id, sessions_dir=get_hermes_category_path("sessions"))
         except Exception:
             logger.debug("Could not prune empty session %s", session_id, exc_info=True)
             return False
@@ -671,7 +671,7 @@ class CLISessionMixin:
 
             session_data = redact_session_data(session_data)
 
-        saved_dir = get_hermes_home() / "sessions" / "saved"
+        saved_dir = get_hermes_category_path("sessions") / "saved"
         try:
             saved_dir.mkdir(parents=True, exist_ok=True)
         except Exception as e:

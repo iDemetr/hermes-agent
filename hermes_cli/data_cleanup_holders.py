@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 import time
+from hermes_constants import get_hermes_category_path
 
 
 _OWNER_STOP_HINTS = {
@@ -80,7 +81,7 @@ def _refuse_cron_writers(home: Path) -> None:
     import sqlite3
     from gateway.status import get_process_start_time, _pid_exists
 
-    path = home / "cron" / "executions.db"
+    path = get_hermes_category_path("cron", home=home) / "executions.db"
     try:
         path.stat()
     except FileNotFoundError:
@@ -145,14 +146,14 @@ def quiescent_home(home: Path):
         if not _try_acquire_file_lock(gateway_lock):
             raise RuntimeError(f"gateway is still active for {home}")
         stack.callback(_release_file_lock, gateway_lock)
-        stack.enter_context(_FileLock(home / "runtime" / "active_sessions.lock"))
-        sessions = _prune_dead(_read_entries(home / "runtime" / "active_sessions.json", strict=True), strict=True)
+        stack.enter_context(_FileLock(get_hermes_category_path("runtime", home=home) / "active_sessions.lock"))
+        sessions = _prune_dead(_read_entries(get_hermes_category_path("runtime", home=home) / "active_sessions.json", strict=True), strict=True)
         if sessions:
             pids = sorted({entry["pid"] for entry in sessions})
             raise RuntimeError(f"live chat sessions still own {home} (PIDs {pids}); close them before retrying")
         for path in (
             get_hermes_home_path(".backup.lock", category="runtime", home=home),
-            home / "cron" / ".tick.lock",
+            get_hermes_category_path("cron", home=home) / ".tick.lock",
         ):
             path.parent.mkdir(parents=True, exist_ok=True)
             handle = stack.enter_context(path.open("a+b"))
