@@ -84,7 +84,18 @@ _HANDLE_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
 
 
 def relay_root(root: Path | str) -> Path:
-    return Path(root) / RELAY_DIR_NAME
+    """The one place this module's directory name is spelled.
+
+    ``bot_relay`` is a DATA-root root entry the contract places at ``platforms/relay``, and
+    every writer and reader here goes through this function, so the row is read once instead
+    of being re-spelled per call site. A *root* that is not the data root is a tree the
+    contract does not describe (an ``HERMES_KANBAN_HOME``-shaped override, a test's temp
+    directory) and keeps the plain join; a populated ``<root>/bot_relay`` is still served until
+    the data-root migration runs, which is the same fallback every other relocated name has.
+    """
+    from hermes_constants import get_data_root_path
+
+    return get_data_root_path(RELAY_DIR_NAME, category="platforms", root=Path(root))
 
 
 def _ensure_dirs(root: Path | str) -> Path:

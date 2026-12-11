@@ -139,11 +139,17 @@ def test_swr_refresh_runs_as_the_profile_that_spawned_it(homes):
         models._spawn_swr_refresh("custom:https://gw.example/v1#fp", refresh)
     assert done.wait(5)
     assert seen["home"] == str(b)
+    # The path comes from the layout contract, so ask the reader rather than spelling a
+    # per-home literal: the assertion is about WHICH home the refresh wrote to.
+    import hermes_constants
+
+    in_b = hermes_constants.get_hermes_cache_path("provider_models_cache.json", home=b)
+    in_a = hermes_constants.get_hermes_cache_path("provider_models_cache.json", home=a)
     deadline = time.monotonic() + 5
-    while not (b / "provider_models_cache.json").exists() and time.monotonic() < deadline:
+    while not in_b.exists() and time.monotonic() < deadline:
         time.sleep(0.05)
-    assert (b / "provider_models_cache.json").exists()
-    assert not (a / "provider_models_cache.json").exists()
+    assert in_b.exists()
+    assert not in_a.exists()
 
 
 def _write_manifest(home, model_id: str, mtime: float) -> None:

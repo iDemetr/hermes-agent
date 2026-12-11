@@ -2,9 +2,10 @@
 
 ``_get_flush_dir`` follows the active HERMES_HOME, and a routed turn on a multiplexed gateway runs
 inside its profile's scope, so a transcript backlog spooled while that profile's store is unwritable
-lands in ``profiles/<name>/pending_messages/``. Boot recovery only scanned the launch home, and the
-runtime drain keys on an in-memory set that a restart empties: after a restart nothing read those
-files again, and the messages never reached state.db.
+lands in ``profiles/<name>/pending-messages/`` (the contract's category, not the pre-relocation
+``pending_messages`` root spelling). Boot recovery only scanned the launch home, and the runtime
+drain keys on an in-memory set that a restart empties: after a restart nothing read those files
+again, and the messages never reached state.db.
 """
 
 from datetime import datetime
@@ -19,6 +20,11 @@ from gateway.platforms.base import Platform, SessionSource
 from gateway.session import SessionEntry, SessionStore
 from gateway.shutdown_flush import recover_gateway_pending, spool_dropped_transcript_message
 from hermes_constants import get_hermes_home, reset_hermes_home_override, set_hermes_home_override
+
+# P16: ``recover_gateway_pending`` imports the facade for its profile list, and that import lets
+# ``hermes_bootstrap`` probe ``<install>/manifest.json`` — outside the guard's allowlist while it
+# renders another failure. Collection happens before the guard fixture installs; pay it here.
+import gateway.run
 
 
 @pytest.fixture
@@ -56,7 +62,9 @@ def _spool_under(home, sid: str, text: str) -> None:
         assert spool_dropped_transcript_message(sid, {"role": "user", "content": text})
     finally:
         reset_hermes_home_override(token)
-    assert list((home / "pending_messages").glob("*.json"))
+    # The writer's directory is the contract's category; a migrated home has no root spelling.
+    assert list((home / "pending-messages").glob("*.json"))
+    assert not (home / "pending_messages").exists()
 
 
 def test_boot_recovery_replays_a_routed_profiles_spooled_backlog(multiplex_homes):
@@ -77,5 +85,5 @@ def test_boot_recovery_replays_a_routed_profiles_spooled_backlog(multiplex_homes
     assert recovered == 2
     assert [m["content"] for m in default_db.get_messages(default_sid)] == ["default while locked"]
     assert [m["content"] for m in work_db.get_messages(work_sid)] == ["work while locked"]
-    assert not list(root.glob("**/pending_messages/*.json"))
+    assert not list(root.glob("**/pending-messages/*.json"))
     assert get_hermes_home() == root  # A→B→A: the launch scope is restored after the routed pass

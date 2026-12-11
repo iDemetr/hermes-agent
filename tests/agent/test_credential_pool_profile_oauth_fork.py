@@ -584,6 +584,23 @@ def test_heal_never_deletes_the_only_surviving_copy(fleet):
     assert "anthropic" not in (json.loads((fleet["root"] / "auth.json").read_text())["credential_pool"])
 
 
+def test_heal_does_not_lock_a_root_store_that_is_not_there(fleet):
+    """``_file_lock`` CREATES the lock file it takes, so a profile-mode heal with no root
+    auth.json must not leave ``<root>/auth.lock`` guarding a store that does not exist."""
+    from hermes_cli.auth import heal_forked_single_use_oauth_grants
+
+    kid = _fork(fleet, "kid")
+    (fleet["root"] / "auth.json").unlink()
+    root_lock = fleet["root"] / "auth.lock"
+    root_lock.unlink(missing_ok=True)
+    fleet["use"](kid)
+
+    assert heal_forked_single_use_oauth_grants("anthropic") is None
+    assert not root_lock.exists()
+    # An absent root store holds nothing to consolidate, so the profile keeps its only copy.
+    assert fleet["rows"](kid)[0]["refresh_token"] == "sk-ant-ort-RT0"
+
+
 @pytest.mark.parametrize("shape", ["pool", "provider"])
 @pytest.mark.parametrize("claims", [True, False])
 def test_heal_preserves_independent_grants_for_same_account(fleet, shape, claims):
@@ -735,6 +752,64 @@ def test_heal_pkce_singleton_shape_commits_live_pair_to_root_singleton(fleet):
     fleet["use"](root)
     sel = load_pool("anthropic").select()
     assert sel is not None and sel.access_token == "sk-ant-oat01-AT2"
+    assert [e[0] for e in srv["log"]] == ["ROTATE"], srv["log"]
+
+
+def test_heal_finds_the_singletons_on_a_migrated_home(fleet):
+    """The same consolidation, on a home whose stores live in ``state/``.
+
+    The heal used to derive both homes as ``store.parent``. Once ``auth.json`` moves to
+    ``<home>/state/`` that is the ``state`` category, so both ``.anthropic_oauth.json`` files
+    were looked for under ``state/`` while every reader and writer keeps them at the home
+    root — the heal then never saw a forked singleton and never consolidated it (#100339).
+    """
+    from agent.credential_pool import load_pool
+    from hermes_cli.auth import auth_store_path_for
+
+    root = fleet["root"]
+    store = json.loads((root / "auth.json").read_text())
+    store["active_provider"] = "anthropic"
+    del store["credential_pool"]["anthropic"]
+    (root / "auth.json").write_text(json.dumps(store))
+    (root / ".anthropic_oauth.json").write_text(json.dumps({
+        "accessToken": "sk-ant-oat01-AT0", "refreshToken": "sk-ant-ort-RT0",
+        "expiresAt": int((time.time() - 3600) * 1000),
+    }))
+    fleet["use"](root)
+    load_pool("anthropic")  # seeds root's hermes_pkce row from the singleton
+
+    kid = _profile(fleet, "kid")
+    kid.mkdir(parents=True, exist_ok=True)
+    import shutil
+    shutil.copy2(root / "auth.json", kid / "auth.json")
+    (kid / ".anthropic_oauth.json").write_text(json.dumps({
+        "accessToken": "sk-ant-oat01-AT1", "refreshToken": "sk-ant-ort-RT1",
+        "expiresAt": int((time.time() - 60) * 1000),
+    }))
+    kstore = json.loads((kid / "auth.json").read_text())
+    kstore["credential_pool"]["anthropic"][0].update(
+        access_token="sk-ant-oat01-AT1", refresh_token="sk-ant-ort-RT1",
+        expires_at_ms=int((time.time() - 60) * 1000),
+    )
+    (kid / "auth.json").write_text(json.dumps(kstore))
+    srv = fleet["server"]
+    srv["spent"].add("sk-ant-ort-RT0"); srv["valid"] = {"sk-ant-ort-RT1"}; srv["n"] = 1
+
+    # The migration this test is about: both stores live under `state/`, both singletons stay
+    # at their home roots.
+    for home in (root, kid):
+        (home / "state").mkdir(parents=True, exist_ok=True)
+        (home / "auth.json").rename(home / "state" / "auth.json")
+    assert auth_store_path_for(kid) == kid / "state" / "auth.json"
+    assert auth_store_path_for(root) == root / "state" / "auth.json"
+
+    fleet["use"](kid)
+    sel = load_pool("anthropic").select()
+    assert sel is not None and sel.access_token == "sk-ant-oat01-AT2", sel
+    assert not (kid / ".anthropic_oauth.json").exists()
+    profile_rows = (json.loads(auth_store_path_for(kid).read_text()).get("credential_pool") or {}).get("anthropic")
+    assert not profile_rows, profile_rows
+    assert json.loads((root / ".anthropic_oauth.json").read_text())["refreshToken"] == "sk-ant-ort-RT2"
     assert [e[0] for e in srv["log"]] == ["ROTATE"], srv["log"]
 
 

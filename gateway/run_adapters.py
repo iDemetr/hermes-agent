@@ -1117,7 +1117,9 @@ class GatewayAdapterLifecycleMixin:
         if profile_home:
             try:
                 from agent.secret_scope import load_env_file
-                in_dotenv = (load_env_file(Path(profile_home) / ".env").get(env_name) or "").strip() == token
+                from hermes_constants import default_env_path_for
+
+                in_dotenv = (load_env_file(default_env_path_for(profile_home)).get(env_name) or "").strip() == token
             except Exception:
                 in_dotenv = False
         if in_dotenv:

@@ -178,8 +178,13 @@ class TestRulesFollowActiveProfile(unittest.TestCase):
             self.assertFalse(under(prof_b, fcr.load_config).enabled)
             self.assertTrue(under(prof_a, fcr.load_config).enabled)  # A's slot survives B
             self.assertTrue(under(prof_b, lambda: fcr.pairing_add("ou_b")))
-            self.assertTrue((prof_b / "feishu_comment_pairing.json").exists())
-            self.assertFalse((prof_a / "feishu_comment_pairing.json").exists())
+            # Assert WHERE it landed through the module's own resolver, not a spelled path: the
+            # store follows the contract's placement, and the invariant under test is per-profile
+            # separation, not a directory name.
+            pairing_b = under(prof_b, fcr._pairing_file)
+            self.assertTrue(pairing_b.exists())
+            self.assertEqual(pairing_b.parent.parent.parent, prof_b)
+            self.assertFalse(under(prof_a, fcr._pairing_file).exists())
             self.assertNotIn("ou_b", under(prof_a, fcr.pairing_list))
 
 

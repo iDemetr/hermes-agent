@@ -3,6 +3,7 @@
 import logging
 import os
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -119,6 +120,57 @@ def test_schtasks_encoding_falls_back_to_utf8(monkeypatch):
     assert gateway_windows._schtasks_encoding() == "utf-8"
 
 
+
+
+@pytest.mark.platforms("windows")
+def test_detached_gateway_inherits_the_declared_install_location(monkeypatch, tmp_path):
+    """A supervisor starts its child from a bare environment.
+
+    Everything the child needs to resolve the same install side must be baked
+    into the wrapper and the task env, exactly as HERMES_HOME already is. If
+    HERMES_INSTALL_DIR is not carried, a service on a machine that split
+    APP_DATA from USER_DATA silently re-anchors the payload onto the data root
+    and the migration and the launcher heal then fight each other.
+    """
+    project = tmp_path / "project"
+    scripts = project / "venv" / "Scripts"
+    base = tmp_path / "uv" / "python" / "cpython-3.11-windows-x86_64-none"
+    scripts.mkdir(parents=True)
+    base.mkdir(parents=True)
+    (scripts / "python.exe").write_text("", encoding="utf-8")
+    (project / "venv" / "pyvenv.cfg").write_text(
+        f"home = {base}\nimplementation = CPython\nuv = 0.11.14\nversion_info = 3.11.15\n",
+        encoding="utf-8",
+    )
+    install_dir = tmp_path / "appdata" / "hermes"
+    hermes_home = tmp_path / "userdata" / "current"
+    hermes_home.mkdir(parents=True)
+    import hermes_cli.gateway as gateway
+
+    monkeypatch.setattr(gateway, "PROJECT_ROOT", project)
+    monkeypatch.setenv("HERMES_INSTALL_DIR", str(install_dir))
+    assert gateway_windows._install_dir_env() == (("HERMES_INSTALL_DIR", str(install_dir)),)
+
+    python_path = str(scripts / "python.exe")
+    script = gateway_windows._build_gateway_cmd_script(
+        python_path, str(project), str(hermes_home), ""
+    )
+    assert f'set "HERMES_INSTALL_DIR={install_dir}"' in script
+    vbs = gateway_windows._build_gateway_vbs_script(
+        python_path, str(project), str(hermes_home), ""
+    )
+    assert "HERMES_INSTALL_DIR" in vbs
+
+    _, _, env_overlay = gateway_windows._build_gateway_argv(hermes_home)
+    assert env_overlay["HERMES_INSTALL_DIR"] == str(install_dir)
+
+    # Unset, the single-tree layout needs no statement: the data root is the
+    # install root, so an extra variable would only be noise in the wrapper.
+    monkeypatch.delenv("HERMES_INSTALL_DIR", raising=False)
+    assert gateway_windows._install_dir_env() == ()
+    assert "HERMES_INSTALL_DIR" not in gateway_windows._build_gateway_cmd_script(
+        python_path, str(project), str(hermes_home), ""
+    )
 
 
 @pytest.mark.platforms("windows")
@@ -646,7 +698,7 @@ def test_scheduled_task_drift_names_missing_hardening_leaves(monkeypatch):
 
     printed: list[str] = []
     monkeypatch.setattr(gateway_windows, "_exec_schtasks", lambda args: (0, _PRE_HARDENING_TASK_XML if "/XML" in args else "", ""))
-    monkeypatch.setattr(gateway_windows, "get_task_script_path", lambda: launcher.with_suffix(".cmd"))
+    monkeypatch.setattr(gateway_windows, "get_task_script_path", lambda home=None: launcher.with_suffix(".cmd"))
     monkeypatch.setattr(gateway_windows, "_resolve_task_user", lambda: r"PC\me")
     monkeypatch.setattr("builtins.print", lambda *a, **k: printed.append(" ".join(map(str, a))))
     gateway_windows._print_scheduled_task_drift("Hermes_Gateway")
@@ -690,8 +742,8 @@ def test_reconcile_scheduled_task_reregisters_only_on_drift(monkeypatch, tmp_pat
         return (0, "", "")
 
     monkeypatch.setattr(gateway_windows, "_exec_schtasks", fake_schtasks)
-    monkeypatch.setattr(gateway_windows, "_write_task_script", lambda: script_path)
-    monkeypatch.setattr(gateway_windows, "get_task_script_path", lambda: script_path)
+    monkeypatch.setattr(gateway_windows, "_write_task_script", lambda home=None: script_path)
+    monkeypatch.setattr(gateway_windows, "get_task_script_path", lambda home=None: script_path)
     monkeypatch.setattr(gateway_windows, "_resolve_task_user", lambda: r"PC\me")
     monkeypatch.setattr("builtins.print", lambda *a, **k: None)
 
@@ -868,3 +920,40 @@ def test_decode_schtasks_output_honours_a_utf16_bom():
     text = "Herm\u00e9s"
     assert gateway_windows._decode_schtasks_output(text.encode("utf-16")) == text
     assert gateway_windows._decode_schtasks_output(b"\xff\xfe<\x00?")
+
+
+def test_reconcile_renders_the_launcher_of_the_home_it_repairs(monkeypatch, tmp_path):
+    """A named-profile client repairs the default profile's multiplexer task, so the repair must
+    render THAT home's launcher. Rendering the caller's own home stamped `creator` into the
+    default profile's task; the next verification then read its own registration as a foreign
+    profile and answered a terminal `profile_mismatch`, which is what kept the Desktop off its
+    backend after every layout move/update."""
+    data_root = tmp_path / ".hermes"
+    default_home = data_root / "profiles" / "default"
+    creator_home = data_root / "profiles" / "creator"
+    default_home.mkdir(parents=True)
+    creator_home.mkdir(parents=True)
+
+    captured = {}
+    monkeypatch.setattr(gateway_windows, "_assert_windows", lambda: None)
+    monkeypatch.setattr(gateway_windows, "_hermes_home", lambda: creator_home)
+    monkeypatch.setattr(gateway_windows, "_query_scheduled_task_xml", lambda name: None)
+    # Interpreter/install-root discovery reads the live install manifest; this test pins the HOME
+    # the launcher is rendered for, not that resolution.
+    monkeypatch.setattr(gateway, "get_python_path", lambda: sys.executable)
+    monkeypatch.setattr(gateway_windows, "_install_dir_env", lambda: {})
+    monkeypatch.setattr(gateway_windows, "_resolve_detached_python", lambda path: (path, "", []))
+    monkeypatch.setattr(
+        gateway_windows, "_install_scheduled_task",
+        lambda name, path: captured.update(name=name, path=path) or (True, "created"),
+    )
+
+    assert gateway_windows.reconcile_scheduled_task(
+        "Hermes_Gateway_0f3ad37c", home=default_home, force=True, quiet=True
+    )
+
+    script = captured["path"]
+    assert script == default_home / "gateway-service" / "Hermes_Gateway.cmd"
+    launcher = script.with_suffix(".vbs").read_text(encoding="utf-8")
+    assert str(default_home) in launcher
+    assert "profiles\\creator" not in launcher

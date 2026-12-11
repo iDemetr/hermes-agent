@@ -8,7 +8,6 @@ import os
 from dataclasses import dataclass
 from typing import Callable, Optional
 
-from hermes_constants import get_hermes_home
 from tools.tool_backend_helpers import managed_nous_tools_enabled
 
 logger = logging.getLogger(__name__)
@@ -32,8 +31,17 @@ def _clean(value: object) -> Optional[str]:
 
 
 def auth_json_path():
-    """Return the Hermes auth store path, respecting HERMES_HOME overrides."""
-    return get_hermes_home() / "auth.json"
+    """Return the Hermes auth store path, respecting HERMES_HOME overrides.
+
+    The ladder (``state/auth.json`` when present, else the root spelling) lives in
+    ``hermes_cli.auth``: a path reader that joined the home root here would keep reading the
+    pre-migration copy after a migration moved the store. This is the profile's own store only;
+    the ``share_auth`` profile fallback is a READ rule implemented by
+    :func:`_read_nous_provider_state` (via ``get_provider_auth_state``), not a second path.
+    """
+    from hermes_cli.auth import _auth_file_path
+
+    return _auth_file_path()
 
 
 def _read_nous_provider_state() -> Optional[dict]:

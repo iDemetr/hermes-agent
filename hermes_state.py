@@ -24,8 +24,9 @@ from collections import deque
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from hermes_dir_acl import make_user_dir
+import hermes_home_layout as home_layout
 
-from hermes_constants import get_hermes_home, mkdir_under_hermes_home
+from hermes_constants import first_existing_home_entry, get_hermes_home, mkdir_under_hermes_home, get_hermes_category_path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, TypeVar, cast
 
 from hermes_state_common import (
@@ -175,10 +176,6 @@ _BARE_BILLING_PROVIDERS = frozenset({"auto", "custom"})
 
 T = TypeVar("T")
 
-# Import-time snapshot lets _default_db_path() detect a re-pointed DEFAULT_DB_PATH
-# (tests monkeypatch the constant directly).
-DEFAULT_DB_PATH = _IMPORT_DEFAULT_DB_PATH = get_hermes_home() / "state.db"
-
 # Back off from read-only opens after one fails: not per query, but short enough that
 # transient fd pressure doesn't strand the read pool.
 _READ_OPEN_RETRY_SECONDS = 60.0
@@ -197,10 +194,61 @@ _READ_ONLY_IOERR_RETRY_ATTEMPTS, _READ_ONLY_IOERR_RETRY_BACKOFF_S = 3, 0.05
 _READ_BUSY_TIMEOUT_S = 5.0
 
 
+# Transitional reader ladder for the session store, destination spelling first. ``state.db`` is no
+# longer a PINNED identity name in ``hermes_home_layout`` (its three ADJACENT ``-wal``/``-shm``/``-journal``
+# rows stay beside the base wherever it resolves); the contract now carries its ``PROFILE_ROOT_ENTRIES``
+# row, and the destination below is read off that row rather than spelled again here.
+# Read-first-new: a home a migration pass has already moved is served from ``state/``, and a home it
+# has not keeps the root spelling it has always used. The fallback (neither copy exists) is the
+# DESTINATION: a fresh home is born where the contract places the store, so nothing has to migrate it
+# and the ladder answers a fresh home exactly like ``get_hermes_home_path`` does (TD-12 row c). The
+# root rung is then only what an unmigrated home is *served from*, never what a write creates.
+#
+# The recorded reason for the old root fallback ("identity detection reads the root spelling") no
+# longer holds: ``state.db`` left ``hermes_constants._PROFILE_IDENTITY_MARKERS``. The one reader
+# still spelling the root copy is ``container_boot._IDENTITY_MARKERS``, which asks "is this volume a
+# pre-refactor one?" -- and a pre-refactor volume has the root copy because the old code wrote it,
+# not because a fresh home must.
+#
+# The predicate is plain existence, and deliberately not the ``.env`` ladder's size gate: a zero-byte
+# or NUL-header ``state.db`` is the DAMAGE signature ``is_zeroed_state_db`` /
+# ``quarantine_invalid_state_db`` exist to own, not a state Hermes produces. Skipping it to reach a
+# populated root copy would hide a store every open path refuses.
+_STATE_DB_CANDIDATES: tuple[str, ...] = (
+    home_layout.classify(home_layout.PROFILE, "state.db")[1], "state.db",
+)
+
+
+def _resolve_db_path_for(home: Path) -> Path:
+    """The ``_STATE_DB_CANDIDATES`` ladder against an explicit home: shared by the ambient
+    resolver below and the named-profile ``default_db_path_for`` (one ladder, not two)."""
+    candidates = [home / rel for rel in _STATE_DB_CANDIDATES]
+    return first_existing_home_entry(candidates, fallback=candidates[0])
+
+
+# Import-time snapshot lets _default_db_path() detect a re-pointed DEFAULT_DB_PATH
+# (tests monkeypatch the constant directly). Its VALUE is the ladder's answer at import, not a
+# spelling of its own: the root rung serves a home whose migration has not run yet, and a fresh
+# one resolves the destination (TD-12 row c).
+DEFAULT_DB_PATH = _IMPORT_DEFAULT_DB_PATH = _resolve_db_path_for(get_hermes_home())
+
+
 def _default_db_path() -> Path:
     """Default state DB path at CALL time: a re-pointed ``DEFAULT_DB_PATH`` wins, else
-    ``get_hermes_home()`` is resolved fresh (a runtime HERMES_HOME redirect works regardless of import)."""
-    return DEFAULT_DB_PATH if DEFAULT_DB_PATH != _IMPORT_DEFAULT_DB_PATH else get_hermes_home() / "state.db"
+    ``_STATE_DB_CANDIDATES`` is resolved fresh against the home (a runtime HERMES_HOME redirect
+    works regardless of import)."""
+    if DEFAULT_DB_PATH != _IMPORT_DEFAULT_DB_PATH:
+        return DEFAULT_DB_PATH
+    return _resolve_db_path_for(get_hermes_home())
+
+
+def default_db_path_for(home: str | Path) -> Path:
+    """Same ladder as ``_default_db_path()``, for an EXPLICIT home instead of the ambient one.
+
+    Named-profile call sites resolve their profile home through this at call time (never from
+    ``os.environ``): a migrated profile reads ``state/state.db``, an unmigrated or fresh one the
+    root spelling served until the migration moves it."""
+    return _resolve_db_path_for(Path(home))
 
 
 # Live-DB guard knobs live HERE (not in hermes_state_guard): the hermetic conftest monkeypatches
@@ -436,7 +484,7 @@ def divert_session_transcript_jsonl(session_id: str, messages) -> Optional[Path]
     sid = str(session_id or "").strip()
     if not sid or not messages:
         return None
-    sessions_dir = get_hermes_home() / "sessions"
+    sessions_dir = get_hermes_category_path("sessions")
     make_user_dir(sessions_dir, parents=True, exist_ok=True)
     path = sessions_dir / f"{sid}.jsonl"
     with path.open("a", encoding="utf-8") as handle:

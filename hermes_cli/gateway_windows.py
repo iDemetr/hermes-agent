@@ -25,6 +25,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 from xml.sax.saxutils import escape
 
+from hermes_constants import get_hermes_home_path, get_hermes_category_path
 from hermes_cli._subprocess_compat import (
     _WINDOWS_GATEWAY_BREAKAWAY_ENV,
     windows_detach_flags,
@@ -60,6 +61,19 @@ _TASK_RESTART_INTERVAL = "PT1M"
 _TASK_RESTART_COUNT = 999
 
 _GATEWAY_ENV = (("PYTHONIOENCODING", "utf-8"), ("HERMES_GATEWAY_DETACHED", "1"), ("HERMES_SUPERVISED_CHILD", "1"))
+
+
+def _install_dir_env() -> tuple[tuple[str, str], ...]:
+    """Carry ``HERMES_INSTALL_DIR`` into a detached service when it is set.
+
+    A supervisor starts its child from a bare environment, so every variable
+    the child needs in order to resolve the same install side has to be baked
+    in explicitly -- exactly as ``HERMES_HOME`` already is. Left unset on a
+    single-tree install, where the data root IS the install root and there is
+    nothing to say.
+    """
+    value = os.environ.get("HERMES_INSTALL_DIR", "").strip()
+    return (("HERMES_INSTALL_DIR", value),) if value else ()
 
 
 def _schtasks_encoding() -> str:
@@ -288,12 +302,21 @@ def _launch_elevated_install(force: bool = False, *, start_now: bool | None = No
 
 # ── Paths: where we stash our task script and where Startup lives
 
-def get_task_name() -> str:
-    """Scheduled Task name, scoped per profile."""
-    _assert_windows()
-    from hermes_cli.gateway import _profile_suffix  # local: avoids circular init during boot
+def get_task_name(home: Path | None = None) -> str:
+    """Scheduled Task name, scoped per profile.
 
-    suffix = _profile_suffix()
+    ``home`` names the profile a REPAIR is fixing, which is not the caller's own home when the
+    default profile's multiplexer task is repaired from a named-profile client (#140706 sibling):
+    the suffix must follow the home being repaired, never the process."""
+    _assert_windows()
+    if home is None:
+        from hermes_cli.gateway import _profile_suffix  # local: avoids circular init during boot
+
+        suffix = _profile_suffix()
+    else:
+        from hermes_cli.gateway_runtime_service import service_suffix
+
+        suffix = service_suffix(Path(home))
     return f"{_TASK_NAME_DEFAULT}_{suffix}" if suffix else _TASK_NAME_DEFAULT
 
 
@@ -302,13 +325,14 @@ def _sanitize_filename(value: str) -> str:
     return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", value)
 
 
-def get_task_script_path() -> Path:
+def get_task_script_path(home: Path | None = None) -> Path:
     """The generated ``gateway.cmd`` wrapper under ``<HERMES_HOME>/gateway-service/`` (per-profile
-    installs stay self-contained); the VBS launcher lives beside it."""
+    installs stay self-contained); the VBS launcher lives beside it. ``home`` targets the profile a
+    repair is fixing instead of the process's own (#140706 sibling)."""
     _assert_windows()
-    script_dir = _hermes_home() / "gateway-service"
+    script_dir = (Path(home) if home is not None else _hermes_home()) / "gateway-service"
     script_dir.mkdir(parents=True, exist_ok=True)
-    return script_dir / f"{_sanitize_filename(get_task_name())}.cmd"
+    return script_dir / f"{_sanitize_filename(get_task_name(home))}.cmd"
 
 
 def _startup_dir() -> Path:
@@ -336,15 +360,15 @@ def _startup_staging_path() -> Path:
     return get_startup_entry_path().with_suffix(".tmp")
 
 
-def _stable_gateway_working_dir(project_root: Path) -> str:
+def _stable_gateway_working_dir(project_root: Path, home: Path | None = None) -> str:
     """Stable cwd for detached/startup runs: anchor at HERMES_HOME when it exists (mirrors the POSIX
     service invariant) so a moved checkout/worktree can't fail the ``cd`` step; else the checkout."""
     from hermes_cli.config import get_hermes_home
 
     try:
-        home = get_hermes_home()
-        if home and Path(home).is_dir():
-            return str(Path(home))
+        target = Path(home) if home is not None else get_hermes_home()
+        if target and Path(target).is_dir():
+            return str(Path(target))
     except Exception:
         pass
     return str(project_root)
@@ -369,7 +393,7 @@ def _launcher_settings(home: Path | None = None) -> tuple[str, str, str, str]:
     hermes_home = str(home if home is not None else _hermes_home())
     return (
         _preserve_hermes_home_path(get_python_path()),
-        _stable_gateway_working_dir(PROJECT_ROOT),
+        _stable_gateway_working_dir(PROJECT_ROOT, home),
         hermes_home,
         _profile_arg(hermes_home),
     )
@@ -393,6 +417,7 @@ def _build_gateway_cmd_script(python_path: str, working_dir: str, hermes_home: s
         f"rem {_TASK_DESCRIPTION}",
         f"cd /d {_quote_cmd_script_arg(working_dir)}",
         f'set "HERMES_HOME={hermes_home}"',
+        *[f'set "{k}={v}"' for k, v in _install_dir_env()],
         *[f'set "{k}={v}"' for k, v in _GATEWAY_ENV],
         # VIRTUAL_ENV lets the gateway's own python detection find the venv.
         f'set "VIRTUAL_ENV={_preserve_hermes_home_path(venv_dir)}"',
@@ -432,6 +457,7 @@ def _build_gateway_vbs_script(python_path: str, working_dir: str, hermes_home: s
         'Set sh = CreateObject("WScript.Shell")',
         'Set env = sh.Environment("PROCESS")',
         f"env.Item({q('HERMES_HOME')}) = {q(hermes_home)}",
+        *[f"env.Item({q(k)}) = {q(v)}" for k, v in _install_dir_env()],
         *[f"env.Item({q(k)}) = {q(v)}" for k, v in _GATEWAY_ENV],
         f"env.Item({q('VIRTUAL_ENV')}) = {q(_preserve_hermes_home_path(venv_dir))}",
         # Mirror the cmd wrapper's ``PYTHONPATH=<static>;%PYTHONPATH%`` at runtime.
@@ -466,12 +492,15 @@ def _build_startup_launcher(script_path: Path) -> str:
     return "\r\n".join(lines) + "\r\n"
 
 
-def _write_task_script() -> Path:
+def _write_task_script(home: Path | None = None) -> Path:
     """Generate the gateway.cmd wrapper (kept as a compatibility artifact) and the console-less .vbs
-    launcher used by the Scheduled Task and Startup fallback. Return the .cmd path."""
+    launcher used by the Scheduled Task and Startup fallback. Return the .cmd path.
+
+    ``home`` renders the launcher for the profile being repaired; a repair of the default profile's
+    multiplexer task must not stamp the calling profile's home into it."""
     _assert_windows()
-    settings = _launcher_settings()
-    script_path = get_task_script_path()
+    settings = _launcher_settings(home)
+    script_path = get_task_script_path(home)
     _atomic_write(script_path, _build_gateway_cmd_script(*settings), script_path.with_suffix(".tmp"))
     # Also render the console-less .vbs launcher used by Scheduled Task and the Startup-folder fallback via
     # wscript.exe (issue #45599 fix A). The .cmd wrapper stays as a generated helper/compatibility artifact.
@@ -718,7 +747,12 @@ def _build_gateway_argv(home: Path | None = None) -> tuple[list[str], str, dict[
 
     python_path, working_dir, hermes_home, profile_arg = _launcher_settings(home)
     python_exe, venv_dir, extra_pythonpath = _resolve_detached_python(python_path)
-    env_overlay = {"HERMES_HOME": hermes_home, **dict(_GATEWAY_ENV), "VIRTUAL_ENV": _preserve_hermes_home_path(venv_dir)}
+    env_overlay = {
+        "HERMES_HOME": hermes_home,
+        **dict(_install_dir_env()),
+        **dict(_GATEWAY_ENV),
+        "VIRTUAL_ENV": _preserve_hermes_home_path(venv_dir),
+    }
     _prepend_pythonpath(env_overlay, [_preserve_hermes_home_path(p) for p in (PROJECT_ROOT, *extra_pythonpath)])
     return _gateway_run_argv(python_exe, profile_arg), working_dir, env_overlay
 
@@ -780,10 +814,15 @@ def _spawn_detached(script_path: Path | None = None, home: Path | None = None) -
     env = {**served_profile_child_env(target_home=target, inherit_credentials=True), **env_overlay}
 
     # Stray print()/native stderr goes to a sidecar log; real gateway logs still land in gateway.log
-    # via the logging FileHandler.
-    log_dir = _hermes_home() / "logs"
-    log_dir.mkdir(parents=True, exist_ok=True)
-    stray_log = log_dir / "gateway-stdio.log"
+    # via the logging FileHandler. The path comes from the contract (``gateway-stdio.log`` is a
+    # declared ``logs``-category entry) so a declared relocation moves both Windows detach paths
+    # at once — the two spellings were the only thing keeping them agreeing.
+    from hermes_constants import get_hermes_home_path
+
+    stray_log = get_hermes_home_path(
+        "gateway-stdio.log", category="logs", home=_hermes_home()
+    )
+    stray_log.parent.mkdir(parents=True, exist_ok=True)
 
     def _popen(breakaway: str, flags: int):
         with open(stray_log, "ab", buffering=0) as log_fh:
@@ -942,7 +981,7 @@ def install(
             print("  Run in the foreground later with: hermes gateway run")
         return
 
-    task_name = get_task_name()
+    task_name = (_registered_task_names() or [get_task_name()])[0]
     script_path = _write_task_script()
     # A pre-fix install that failed its Startup-folder swap left `Hermes_Gateway.tmp` there, and the
     # Scheduled Task path below never touches that folder — sweep it so a re-run clears the debris.
@@ -1009,7 +1048,10 @@ def _live_gateway_pids(
     if home is not None:
         from gateway.status import get_running_pid
 
-        pid = get_running_pid(home / "gateway.pid", cleanup_stale=False)
+        pid = get_running_pid(
+            get_hermes_home_path("gateway.pid", category="runtime", home=home),
+            cleanup_stale=False, expected_home=home,
+        )
         pids = [pid] if pid else []
     else:
         from hermes_cli.gateway import find_gateway_pids
@@ -1071,12 +1113,21 @@ def _wait_for_gateway_ready(
 # means the earlier ✓ was a lie, and we say so — once — with the schtasks recovery hint.
 # ---------------------------------------------------------------------------
 
-_START_ATTESTATION_RELATIVE = ("state", "gateway.start-attestation.json")
-
-
 def _start_attestation_path(home: Path | None = None) -> Path:
-    """Marker path; ``home`` addresses another profile's marker (per-profile cold-start, #110959)."""
-    return (home if home is not None else _hermes_home()).joinpath(*_START_ATTESTATION_RELATIVE)
+    """Marker path; ``home`` addresses another profile's marker (per-profile cold-start, #110959).
+
+    Resolved by NAME through ``hermes_home_layout`` (``gateway.start-attestation.json`` is a
+    declared ``state``-category entry) rather than by joining ``state/`` here. The marker is
+    consumed by the NEXT CLI invocation and by the updater's cold-start resume, so a
+    relocation has to reach both from one declaration.
+    """
+    from hermes_constants import get_hermes_home_path
+
+    return get_hermes_home_path(
+        "gateway.start-attestation.json",
+        category="state",
+        home=home if home is not None else _hermes_home(),
+    )
 
 
 def _write_start_attestation(pids: list[int], via: str, home: Path | None = None) -> None:
@@ -1323,11 +1374,12 @@ def _print_next_steps() -> None:
 def uninstall() -> None:
     """Remove both the Scheduled Task and the Startup-folder fallback, if present."""
     _assert_windows()
-    task_name = get_task_name()
+    task_names = _registered_task_names()
+    task_name = task_names[0] if task_names else get_task_name()
     script_path = get_task_script_path()
 
     scheduled_task_removed = False
-    if is_task_registered():
+    for task_name in task_names:
         code, _out, err = _exec_schtasks(["/Delete", "/F", "/TN", task_name])
         detail = err.strip()
         if code == 0:
@@ -1369,9 +1421,20 @@ def uninstall() -> None:
 
 # ── Status / start / stop / restart
 
+def _task_names_for_current_home() -> tuple[str, ...]:
+    """All Scheduled Task spellings that can own the current home, current first."""
+    from hermes_cli.gateway_runtime_service import _windows_task_names
+
+    return _windows_task_names(_hermes_home())
+
+
+def _registered_task_names() -> list[str]:
+    return [name for name in _task_names_for_current_home()
+            if _exec_schtasks(["/Query", "/TN", name])[0] == 0]
+
+
 def is_task_registered() -> bool:
-    code, _out, _err = _exec_schtasks(["/Query", "/TN", get_task_name()])
-    return code == 0
+    return bool(_registered_task_names())
 
 
 def is_startup_entry_installed() -> bool:
@@ -1461,13 +1524,14 @@ def compare_scheduled_task_drift(registered_xml: str, template_xml: str) -> list
     return drift
 
 
-def scheduled_task_drift(task_name: str) -> list[str]:
+def scheduled_task_drift(task_name: str, *, home: Path | None = None) -> list[str]:
     """Drift fragments between the registered task and ``_build_scheduled_task_xml``; empty when
-    aligned or when the task cannot be queried."""
+    aligned or when the task cannot be queried. ``home`` is the profile the registration belongs to
+    (a repair of the default profile's task runs from a named-profile client)."""
     registered = _query_scheduled_task_xml(task_name)
     if registered is None:
         return []
-    template = _build_scheduled_task_xml(task_name, get_task_script_path().with_suffix(".vbs"), _resolve_task_user())
+    template = _build_scheduled_task_xml(task_name, get_task_script_path(home).with_suffix(".vbs"), _resolve_task_user())
     return compare_scheduled_task_drift(registered, template)
 
 
@@ -1480,19 +1544,30 @@ def _print_scheduled_task_drift(task_name: str) -> None:
         print("  Repair: hermes gateway start  (or: hermes gateway install)")
 
 
-def reconcile_scheduled_task(task_name: str) -> bool:
-    """Re-register the task from the current template when it drifts (#113670) — the Windows sibling
+def reconcile_scheduled_task(task_name: str, *, home: Path | None = None, force: bool = False,
+                             quiet: bool = False) -> bool:
+    """Re-register the task from the current template when it drifts (#113670) - the Windows sibling
     of ``gateway.py::refresh_systemd_unit_if_needed``. Template hardening (``RestartOnFailure``, logon
-    ``Delay``) otherwise only ever reaches fresh installs. False when aligned/unqueryable or when
-    ``schtasks`` refused (typically Access Denied — the elevating ``hermes gateway install`` is the fallback)."""
-    drift = scheduled_task_drift(task_name)
-    if not drift:
+    ``Delay``) otherwise only ever reaches fresh installs. ``force`` rebuilds even when the drift
+    check cannot see a missing launcher; ``quiet`` keeps JSON/CLI output clean. False when
+    aligned/unqueryable or when ``schtasks`` refused (typically Access Denied - the elevating
+    ``hermes gateway install`` is the fallback).
+
+    ``home`` is the home the REGISTRATION serves, which need not be the caller's: repairing the
+    default profile's multiplexer task from a named-profile client used to render that client's
+    launcher, so the next verification read its own task as a foreign profile and answered a
+    terminal ``profile_mismatch``.
+    """
+    drift = scheduled_task_drift(task_name, home=home)
+    if not drift and not force:
         return False
-    print(f"↻ Repairing outdated Scheduled Task registration ({'; '.join(drift)})")
-    ok, detail = _install_scheduled_task(task_name, _write_task_script())
-    print(f"{'✓' if ok else '⚠'} {detail}")
-    if not ok:
-        print("  Repair manually: hermes gateway install")
+    if not quiet:
+        print(f"↻ Repairing outdated Scheduled Task registration ({'; '.join(drift)})")
+    ok, detail = _install_scheduled_task(task_name, _write_task_script(home))
+    if not quiet:
+        print(f"{'✓' if ok else '⚠'} {detail}")
+        if not ok:
+            print("  Repair manually: hermes gateway install")
     return ok
 
 
@@ -1503,7 +1578,10 @@ def is_installed() -> bool:
 
 def query_task_status() -> dict[str, str]:
     """Parse ``schtasks /Query /V /FO LIST`` and pull the interesting keys."""
-    code, out, _err = _exec_schtasks(["/Query", "/TN", get_task_name(), "/V", "/FO", "LIST"])
+    names = _registered_task_names()
+    if not names:
+        return {}
+    code, out, _err = _exec_schtasks(["/Query", "/TN", names[0], "/V", "/FO", "LIST"])
     if code != 0:
         return {}
     info: dict[str, str] = {}
@@ -1637,12 +1715,12 @@ def _print_deep_probes() -> None:
     with reality the user can see exactly which signal is wrong."""
     home = _hermes_home()
     print("\nDeep probes:")
-    pid_value = _probe_pid_file(home / "gateway.pid")
-    _probe_lock_file(home / "gateway.lock")
+    pid_value = _probe_pid_file(get_hermes_home_path("gateway.pid", category="runtime", home=home))
+    _probe_lock_file(get_hermes_home_path("gateway.lock", category="runtime", home=home))
     running_pid = _probe_running_pid()
     _probe_pid_exists(running_pid if running_pid is not None else pid_value)
-    _probe_state_file(home / "gateway_state.json")
-    _probe_exit_diag(home / "logs" / "gateway-exit-diag.log")
+    _probe_state_file(get_hermes_home_path("gateway_state.json", category="state", home=home))
+    _probe_exit_diag(get_hermes_category_path("logs", home=home) / "gateway-exit-diag.log")
 
 
 def status(deep: bool = False) -> None:

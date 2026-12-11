@@ -28,7 +28,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional, Sequence
 
-from hermes_constants import display_hermes_home, get_default_hermes_root, get_hermes_home
+from hermes_constants import display_hermes_home, get_default_hermes_root, get_hermes_home, get_hermes_category_path
 
 # Known log files (name → filename)
 LOG_FILES = {
@@ -57,14 +57,35 @@ LOG_FILES = {
 # profile shares, and its mirror (main_dashboard) + the Desktop hand-off scripts write <root>/logs.
 ROOT_HOME_LOGS = frozenset({"update", "handoff"})
 
+# Which home a log lives under, for the names that are NOT per-profile.
+#
+# Every other entry is written by a Python process running under one profile, so it lands in
+# that profile's ``logs/``. ``desktop.log`` is not: it is written by the Electron main process,
+# which sits ABOVE every profile — the pooled backend serves five of them, and the file exists
+# precisely for the boot before any profile is established. It is a machine artefact, which is
+# why the contract declares ``logs`` on the INSTALL side for it rather than on the profile side.
+_LOG_ROOTS = {"desktop": "install"}
+
+
+def _log_dir(log_name: str | None = None) -> Path:
+    """The directory holding *log_name*, defaulting to this profile's ``logs/``."""
+    if log_name is not None and _LOG_ROOTS.get(log_name) == "install":
+        from hermes_constants import get_install_root_dir
+
+        return get_install_root_dir() / "logs"
+    return get_hermes_category_path("logs")
+
 
 def log_file_path(log_name: str) -> Optional[Path]:
     """Where *log_name* lives (doesn't check existence); None for an unknown name."""
     filename = LOG_FILES.get(log_name)
     if filename is None:
         return None
-    home = get_default_hermes_root() if log_name in ROOT_HOME_LOGS else get_hermes_home()
-    return home / "logs" / filename
+    if log_name in ROOT_HOME_LOGS:
+        from hermes_constants import get_default_hermes_root
+
+        return get_default_hermes_root() / "logs" / filename
+    return _log_dir(log_name) / filename
 
 
 # "2026-04-05 22:35:00[,123]" at the start of a line; update.log /
@@ -328,14 +349,13 @@ def _age_label(mtime: datetime) -> str:
 
 def list_logs() -> None:
     """Print available log files with sizes (plus the root home's update logs under a profile)."""
-    log_dir = get_hermes_home() / "logs"
+    log_dir = get_hermes_category_path("logs")
     root_logs = [path for name in sorted(ROOT_HOME_LOGS)
                  if (path := log_file_path(name)).parent != log_dir and path.is_file()]
     if not log_dir.exists() and not root_logs:
         print(f"No logs directory at {display_hermes_home()}/logs/")
         return
 
-    print(f"Log files in {display_hermes_home()}/logs/:\n")
     found = False
     entries = sorted(log_dir.iterdir()) if log_dir.exists() else []
     for entry in [*entries, *root_logs]:
@@ -347,4 +367,5 @@ def list_logs() -> None:
             found = True
 
     if not found:
-        print("  (no log files yet — run 'hermes chat' to generate logs)")
+        print(f"No log files yet in {display_hermes_home()}/logs/ or the install root's "
+              "logs/ — run 'hermes chat' to generate logs")

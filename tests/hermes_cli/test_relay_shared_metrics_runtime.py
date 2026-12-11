@@ -418,7 +418,7 @@ def test_direct_runtime_records_without_enabling_a_plugin(direct_runtime, tmp_pa
     assert "gpt-sensitive-model-id" not in serialized_events
     assert plugins.get_plugin_manager().list_plugins() == []
 
-    root = tmp_path / "hermes-home" / "telemetry" / "shared_metrics"
+    root = _store_root(tmp_path / "hermes-home")
     packages = list((root / "outbox").glob("*.json"))
     assert len(packages) == 1
     package = json.loads(packages[0].read_text(encoding="utf-8"))
@@ -666,7 +666,7 @@ def test_real_binding_drives_lifecycle_aggregation_export_and_snapshot(
     from hermes_cli.observability.shared_metrics import SharedMetricsStore
 
     _join_export_workers()
-    root = tmp_path / "hermes-home" / "telemetry" / "shared_metrics"
+    root = _store_root(tmp_path / "hermes-home")
     store = SharedMetricsStore(root / "metrics.sqlite3", root / "outbox")
     tomorrow = datetime.now(UTC) + timedelta(days=1)
     monkeypatch.setattr(
@@ -882,7 +882,7 @@ def test_real_binding_correlates_plugin_approval_denial_to_tool_metric(
     lifecycle.finalize_session(session_id=base["session_id"])
 
     _join_export_workers()
-    root = tmp_path / "hermes-home" / "telemetry" / "shared_metrics"
+    root = _store_root(tmp_path / "hermes-home")
     store = SharedMetricsStore(root / "metrics.sqlite3", root / "outbox")
     snapshot = store.counter_snapshot()
     tool_metrics = [
@@ -962,7 +962,7 @@ def test_real_binding_aggregates_tool_and_approval_timeouts(
     lifecycle.finalize_session(session_id=base["session_id"])
 
     _join_export_workers()
-    root = tmp_path / "hermes-home" / "telemetry" / "shared_metrics"
+    root = _store_root(tmp_path / "hermes-home")
     snapshot = SharedMetricsStore(
         root / "metrics.sqlite3",
         root / "outbox",
@@ -1324,7 +1324,7 @@ def test_disabling_shared_metrics_stops_collection_and_shutdown_export(
     )
     relay_shared_metrics._reset_for_tests()
 
-    root = profile / "telemetry" / "shared_metrics"
+    root = _store_root(profile)
     store = SharedMetricsStore(root / "metrics.sqlite3", root / "outbox")
     assert [row["metric_name"] for row in store.counter_snapshot()] == [
         "hermes.client.active",
@@ -2498,7 +2498,7 @@ def test_failed_flush_keeps_daily_export_open_for_later_task(
 
     finish_desktop_task("t1")
 
-    root = tmp_path / "hermes-home" / "telemetry" / "shared_metrics"
+    root = _store_root(tmp_path / "hermes-home")
     assert list((root / "outbox").glob("*.json")) == []
     with sqlite3.connect(root / "metrics.sqlite3") as connection:
         [package_count] = connection.execute(
@@ -2552,7 +2552,7 @@ def test_task_ends_do_not_wait_on_the_process_wide_flush_barrier(parked_flush, t
 
     # The turn thread is back while the barrier is still parked, so nothing is exported yet.
     assert parked_flush.entered.wait(3)
-    outbox = tmp_path / "hermes-home" / "telemetry" / "shared_metrics" / "outbox"
+    outbox = _store_root(tmp_path / "hermes-home") / "outbox"
     assert list(outbox.glob("*.json")) == []
 
     # Task ends behind the parked barrier coalesce into one more pass, not one each.
@@ -2626,7 +2626,7 @@ def test_skill_lifecycle_flows_through_relay_to_a_privacy_safe_package(
     ]
     assert "private-skill-name" not in json.dumps(marks)
 
-    outbox = tmp_path / "hermes-home" / "telemetry" / "shared_metrics" / "outbox"
+    outbox = _store_root(tmp_path / "hermes-home") / "outbox"
     [package_path] = list(outbox.glob("*.json"))
     package = json.loads(package_path.read_text(encoding="utf-8"))
     skill_metrics = [
@@ -2791,7 +2791,7 @@ def test_real_binding_concurrent_task_close_skips_pop_under_sibling_scope(
 def _stored_counters(tmp_path) -> dict[str, list[dict[str, Any]]]:
     from hermes_cli.observability.shared_metrics import SharedMetricsStore
 
-    root = tmp_path / "hermes-home" / "telemetry" / "shared_metrics"
+    root = _store_root(tmp_path / "hermes-home")
     by_metric: dict[str, list[dict[str, Any]]] = {}
     for counter in SharedMetricsStore(root / "metrics.sqlite3", root / "outbox").counter_snapshot():
         by_metric.setdefault(counter["metric_name"], []).append(counter["dimensions"])
@@ -2868,10 +2868,22 @@ def test_install_snapshot_is_daily_and_carries_only_bucketed_counts(
     }
 
 
+def _store_root(hermes_home):
+    """The store root production resolves for *hermes_home* — ``telemetry`` lives under ``state/``.
+
+    Asking the contract (rather than spelling ``hermes-home / "telemetry"``) is the point: the
+    old-root spelling is exactly the drift TD-6 fixed, and a fixture that hardcodes it keeps
+    passing while the runtime writes somewhere else.
+    """
+    from hermes_constants import get_hermes_home_path
+
+    return get_hermes_home_path("telemetry", category="state", home=hermes_home) / "shared_metrics"
+
+
 def _stored_values(tmp_path, metric: str) -> list[tuple[dict[str, Any], int]]:
     from hermes_cli.observability.shared_metrics import SharedMetricsStore
 
-    root = tmp_path / "hermes-home" / "telemetry" / "shared_metrics"
+    root = _store_root(tmp_path / "hermes-home")
     return [
         (counter["dimensions"], counter["value"])
         for counter in SharedMetricsStore(root / "metrics.sqlite3", root / "outbox").counter_snapshot()
@@ -2917,7 +2929,7 @@ def test_user_named_providers_and_models_never_reach_counters(direct_runtime, tm
         })
     runtime.relay.subscribers.flush()
 
-    root = tmp_path / "hermes-home" / "telemetry" / "shared_metrics"
+    root = _store_root(tmp_path / "hermes-home")
     stored = json.dumps(SharedMetricsStore(root / "metrics.sqlite3", root / "outbox").counter_snapshot())
     assert not any(leak in stored for leak in ("acme", "bob", "users"))
     tokens = {(d["provider"], d["model"]) for d, _ in _stored_values(tmp_path, "hermes.model_tokens.sum")}

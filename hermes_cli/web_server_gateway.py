@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from hermes_cli._subprocess_compat import windows_detach_flags, windows_detach_flags_without_breakaway
 from hermes_cli.config import get_hermes_home
+from hermes_constants import get_hermes_category_path
 
 # Same logger the code used before extraction (record parity).
 _log = logging.getLogger("hermes_cli.web_server")
@@ -188,7 +189,11 @@ def _collect_profile_gateway_topology() -> dict[str, Any]:
         except Exception:
             continue
         try:
-            runtime = read_runtime_status(home / "gateway_state.json")
+            from hermes_constants import get_hermes_home_path
+
+            runtime = read_runtime_status(
+                get_hermes_home_path("gateway_state.json", category="state", home=home)
+            )
         except Exception:
             runtime = None
         served = [str(p) for p in ((runtime or {}).get("served_profiles") or [])]
@@ -292,7 +297,7 @@ def _display_system_platform(*, system: str, release: str, version: str, platfor
 # returns immediately; stdin is DEVNULL so stray input() fails fast; stdout/stderr stream to
 # ~/.hermes/logs/<action>.log which the dashboard tails.
 
-_ACTION_LOG_DIR: Path = get_hermes_home() / "logs"
+_ACTION_LOG_DIR: Path = get_hermes_category_path("logs")
 
 # Short ``name`` (from the URL) → log file name under _ACTION_LOG_DIR.
 _ACTION_LOG_FILES: dict[str, str] = {
@@ -400,8 +405,9 @@ def _profile_action_environment(
             source_homes = {str(get_default_hermes_root()), str(get_hermes_home())}
         except Exception:
             source_homes = set()
+        from hermes_constants import default_env_path_for
         for source_home in source_homes:
-            profile_keys.update(_env_keys_defined_in_dotenv(Path(source_home) / ".env"))
+            profile_keys.update(_env_keys_defined_in_dotenv(default_env_path_for(source_home)))
             # Secret managers contribute locally named credentials that never appear in .env;
             # the dashboard already hydrated its own sources, so their key names are a boundary too.
             profile_keys.update(get_secret_source_values(source_home).keys())
@@ -608,7 +614,8 @@ def _has_own_gateway(profile_dir: Path) -> bool:
         return True
     liveness = resolve_gateway_liveness(
         profile_dir=profile_dir, use_cache=False,
-        pid_probe=lambda path: get_running_pid(path, cleanup_stale=False))
+        pid_probe=lambda path: get_running_pid(
+            path, cleanup_stale=False, expected_home=profile_dir))
     return liveness.running and liveness.pid != served[0]
 
 

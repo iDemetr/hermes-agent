@@ -116,10 +116,11 @@ def _purge_profile_identity(canon: str, live_mux: bool) -> bool:
 
     from hermes_cli.profiles import get_profile_dir
     from hermes_constants import get_default_hermes_root
+    from hermes_state import default_db_path_for  # ladder follows state.db across the relocation
     from hermes_state_registry import acquire, release_or_close
     root = get_default_hermes_root()
     purged = True
-    for db_path in (root / "state.db", get_profile_dir(canon) / "state.db"):
+    for db_path in (default_db_path_for(root), default_db_path_for(get_profile_dir(canon))):
         if not db_path.exists():
             continue
         db = None
@@ -215,11 +216,12 @@ def _migrate_profile_identity(old_canon: str, new_canon: str, live_mux: bool) ->
         return False
 
     from hermes_cli.profiles import get_profile_dir
+    from hermes_state import default_db_path_for  # ladder follows state.db across the relocation
     from hermes_state_registry import acquire, release_or_close
     from hermes_constants import get_default_hermes_root
     root = get_default_hermes_root()
     migrated = checkpoint_migrated
-    for db_path in (root / "state.db", get_profile_dir(new_canon) / "state.db"):
+    for db_path in (default_db_path_for(root), default_db_path_for(get_profile_dir(new_canon))):
         if not db_path.exists():
             continue
         db = None

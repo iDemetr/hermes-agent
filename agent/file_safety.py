@@ -192,8 +192,13 @@ def build_write_denied_paths(home: str) -> set[str]:
     # deliberately NOT here: #45947 freed those control files on purpose
     # ("true containment belongs in Docker/remote backends and OS permissions,
     # not an expanding hardcoded denylist"). They stay read-denied, not write-denied.
+    # ``state/.env`` is the forward-looking ``state/`` spelling of a PINNED identity name, declared
+    # before the relocation that moves it and matched here the same way the root spelling is: this
+    # table is keyed on the home-relative PATH, not the basename, so a rung that does not name both
+    # spellings stops denying one of them the day the move lands. ``auth.json`` is read-denied only
+    # (see above) and so is absent here by design.
     hermes_files = (
-        ".env", ".anthropic_oauth.json",
+        ".env", os.path.join("state", ".env"), ".anthropic_oauth.json",
         os.path.join("auth", "google_oauth.json"),
         os.path.join("cache", "bws_cache.json"),
         os.path.join("cache", "bws_cache.enc.json"),
@@ -246,7 +251,21 @@ def build_write_approval_paths(home: str) -> set[str]:
 # browser-profile/ (copied cookies / Login Data) hold credential material.
 # Control files (auth.json, config.yaml, webhook_subscriptions.json) are
 # deliberately NOT here (#45947): read-denied, but the user may ask to edit them.
-_HERMES_PROTECTED_SUBPATHS = ("state.db", "sessions", "mcp-tokens", "pairing", "vault", "browser-profile")
+_HERMES_PROTECTED_SUBPATHS = (
+    "state.db",
+    os.path.join("state", "state.db"),
+    os.path.join("state", "state.db-wal"),
+    os.path.join("state", "state.db-shm"),
+    os.path.join("state", "state.db-journal"),
+    "sessions", "mcp-tokens", "pairing", "vault", "browser-profile",
+    # The whole ``platforms`` category, for the same reason ``pairing`` is here: it is entirely
+    # adapter-owned credential and ledger material (OAuth refresh tokens per user, the Slack
+    # multi-workspace token store, the a2a audit log, the Feishu comment-pairing and seen-id
+    # stores). ``_is_under`` covers every file under it, so the two DIRECTORY rows of the contract
+    # need no rungs of their own, and a rung per file would drift the moment a platform row lands.
+    # Before the relocation this was a set of loose root names, none of which was listed here.
+    "platforms",
+)
 
 
 def _classify_write_denial(path: str, *, entry: bool = False) -> Optional[str]:
@@ -343,9 +362,32 @@ _DID_SUFFIX = (
 # Exact-file credential stores under HERMES_HOME / <root>. The agent never
 # needs these directly — provider tools consume them through internal channels.
 # bws_cache.json is the Bitwarden Secrets Manager disk cache: plaintext secret values.
+#
+# Matched on the home-relative PATH (``hd / name`` below), not the basename, so ``state/.env`` /
+# ``state/auth.json`` are spelled explicitly: they are the forward-looking ``state/`` spellings of
+# two PINNED identity names, declared before the relocation that moves them, and a rung that named
+# only the root spelling would silently un-deny a relocated credential store. ``.env`` would survive
+# that anyway on the ``_BLOCKED_PROJECT_ENV_BASENAMES`` basename fallback below; ``auth.json`` is not
+# in that set, so without its own rung the read guard stops covering it.
+#
+# DELIBERATELY ABSENT: the ``platforms/`` spellings of ``google_token.json`` and
+# ``slack_tokens.json``. Neither name is here at its root spelling either, and that is policy, not
+# an oversight — a skill's OWN per-service token must stay mountable into its sandbox
+# (``tools/credential_files.py`` refuses exactly what this list refuses, and
+# ``tests/tools/test_credential_files.py::test_per_service_token_still_mounts`` pins it). Adding
+# the relocated spelling here would deny the read surface and silently un-mount the google-workspace
+# credential on every migrated home, where nothing would say why. The exfil surfaces are covered
+# without it, but NOT uniformly, and the difference is worth stating rather than rounding off:
+#   - ``google_token.json``: media delivery denies BOTH spellings
+#     (``gateway.platforms.base._ROOT_CREDENTIAL_PATHS``, the documented superset of this set).
+#   - ``slack_tokens.json``: media delivery has NO rung for this name at either spelling, so it is
+#     covered only by the write deny below and by the dashboard Files tab.
+#   - the whole ``platforms/`` category is denied to the dashboard (any path component,
+#     ``hermes_cli/web_routers/files.py``) and denied tree-wide for writes below.
 _CREDENTIAL_FILE_NAMES = (
     "auth.json", "auth.lock", ".anthropic_oauth.json", ".env", "webhook_subscriptions.json",
     os.path.join("auth", "google_oauth.json"), os.path.join("cache", "bws_cache.json"),
+    os.path.join("state", "auth.json"), os.path.join("state", ".env"),
 )
 
 # Directory-prefix read denies under HERMES_HOME / <root>: (subdir, message for

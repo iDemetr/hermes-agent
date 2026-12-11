@@ -26,6 +26,7 @@ import logging
 import sqlite3
 import time
 from pathlib import Path
+from hermes_constants import get_hermes_category_path
 
 logger = logging.getLogger("gateway.run")
 
@@ -99,7 +100,7 @@ def _cron_busy(homes) -> str | None:
     if get_running_job_ids():
         return "cron job running"
     for home in homes:
-        if not (home / "cron" / "jobs.json").exists():
+        if not (get_hermes_category_path("cron", home=home) / "jobs.json").exists():
             continue
         with use_cron_store(home):
             jobs = load_jobs()

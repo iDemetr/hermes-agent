@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Literal, Sequence
 
 from hermes_cli.gateway_multiplex_s6 import AUTOSTART_STATES as _AUTOSTART_STATES, fold_named_slot_intent
+from hermes_constants import get_hermes_category_path
 
 log = logging.getLogger(__name__)
 
@@ -39,9 +40,21 @@ log = logging.getLogger(__name__)
 # gateway down — extended here to the case where the gateway died before it could persist anything at all.
 _TRANSIENT_RUNNING_STATES = frozenset({"draining", "degraded"})
 # Container-namespaced state is garbage post-restart (an equal PID is a different process).
-_STALE_RUNTIME_FILES = ("gateway.pid", "processes.json")
-# Default-profile identity markers (mirrors ``hermes_constants.named_profile_has_identity``;
-# duplicated here — this module must not import the constants at load time).
+# ``(name, category)``: the contract places these under different categories, so the pair is
+# the lookup rather than a guess. The root spelling is removed too -- a home whose migration
+# has not run is still being served from it, and a stale PID file the new gateway keeps
+# reading is exactly the confusion this function exists to remove.
+_STALE_RUNTIME_FILES = (("gateway.pid", "runtime"), ("processes.json", "state"))
+# ROOT-VOLUME identity markers. NOT a copy of ``hermes_constants.named_profile_has_identity``
+# (that predicate is the narrower ``_PROFILE_IDENTITY_MARKERS`` — config.yaml/SOUL.md/
+# profile.yaml — and answers "does this NAMED profile exist"). This list answers a different
+# question: does the volume still carry the PRE-refactor default profile AT the root? It
+# therefore keeps the loose names ``.env``/``auth.json``/``state.db`` on purpose. A FRESH home
+# no longer writes the root ``state.db`` (TD-12 row c: `hermes_state._STATE_DB_CANDIDATES`
+# resolves a fresh home to the destination), and that does not weaken the signal: a
+# pre-refactor volume holds the root copy because the old code wrote it. Duplicated here
+# because this module is a container init script and must not import the constants at load
+# time.
 _IDENTITY_MARKERS = ("config.yaml", ".env", "SOUL.md", "profile.yaml", "auth.json", "state.db")
 
 ReconcileActionLabel = Literal["started", "registered", "skipped"]
@@ -67,6 +80,17 @@ def _slot_action(profile: str, profile_dir: Path, prior_state: str | None, start
                            action="started" if start else "registered",
                            prior_exit=_read_prior_exit_label(profile_dir),
                            folded_into_root=folded_into_root)
+
+
+def _home_entry(profile_dir: Path, name: str, category: str) -> Path:
+    """Where the contract puts *name* under *profile_dir*, legacy root copy included.
+
+    Imported here, not at module scope: this file is a container init script and must not
+    pull ``hermes_constants`` in at load time -- the same reason ``_IDENTITY_MARKERS`` above
+    is spelled out rather than imported."""
+    from hermes_constants import get_hermes_home_path
+
+    return get_hermes_home_path(name, category=category, home=profile_dir)
 
 
 def _named_profile_dirs(hermes_home: Path) -> list[tuple[str, Path]]:
@@ -106,7 +130,11 @@ def _root_looks_legacy_unmigrated(hermes_home: Path) -> bool:
     silently minting a fresh default profile."""
     if _has_identity(_default_profile_home(hermes_home)):
         return False
-    return _has_identity(hermes_home) or (hermes_home / "gateway_state.json").exists()
+    # Asked for by name, like every other reader: a root join silently misses this file on a
+    # migrated home, while the resolver still answers the populated ROOT copy on a volume
+    # whose migration has not run — which is exactly the pre-refactor signal this guard is after.
+    return _has_identity(hermes_home) or _home_entry(
+        hermes_home, "gateway_state.json", "state").exists()
 
 
 def reconcile_profile_gateways(
@@ -117,8 +145,12 @@ def reconcile_profile_gateways(
     Always registers a ``gateway-default`` slot for the default profile (at
     ``$HERMES_HOME/profiles/default``): ``hermes_cli.gateway`` maps an empty profile
     suffix to it, so it is what ``hermes gateway start`` (no ``-p``) targets.
+    The one exception is a PRE-REFACTOR volume (default-profile data still at the
+    root, ``profiles/default`` absent): there the slot is deliberately left
+    unregistered and the action reports ``migration-required`` (fail closed) until
+    the one-time migration has run.
 
-    Without it, bare ``hermes gateway start`` inside the container would land on ``s6-svc -u
+    Without the slot, bare ``hermes gateway start`` inside the container would land on ``s6-svc -u
     /run/service/gateway-default`` → uncaught ``CalledProcessError`` → traceback to the user (PR #30136
     review).
     """
@@ -131,6 +163,12 @@ def reconcile_profile_gateways(
     from hermes_cli.profiles import profile_is_standalone
     standalone = {name for name, entry, _prior in named if profile_is_standalone(entry)}
 
+    # THE PRE-REFACTOR LAYOUT (fail closed): images above the refactor run the default profile
+    # from ``$HERMES_HOME/profiles/default``. A volume that predates it keeps the default profile
+    # data AT the root (config.yaml/state.db/.env right next to ``profiles/``). Boot must not
+    # start a gateway against an empty ``profiles/default`` while the real data sits orphaned at
+    # the root — that would silently mint a fresh default profile. Require the one-time migration
+    # instead; the slot stays unregistered until it has run (named profiles below keep booting).
     unmigrated_root = _root_looks_legacy_unmigrated(hermes_home)
     legacy_default_state: str | None = None
     if unmigrated_root:
@@ -196,7 +234,8 @@ def _maybe_migrate_legacy_gateway_run_state(
     state. When a legacy ROOT-level ``gateway_state.json`` stamp survives, its persisted
     desired_state is carried over (an operator stop stays a stop) rather than forcing ``running``.
     """
-    state_file = _default_profile_home(hermes_home) / "gateway_state.json"
+    state_file = _home_entry(
+        _default_profile_home(hermes_home), "gateway_state.json", "state")
     if state_file.exists():
         return None
     if os.environ.get("HERMES_GATEWAY_NO_SUPERVISE", "").lower() in ("1", "true", "yes"):
@@ -283,7 +322,7 @@ def _is_dashboard_container(argv: Sequence[str]) -> bool:
 def _read_desired_state(profile_dir: Path) -> str | None:
     """Persisted ``desired_state`` (operator intent), else legacy ``gateway_state``; missing or
     unparseable files count as "no state" so a corrupt file can't bork boot."""
-    state_file = profile_dir / "gateway_state.json"
+    state_file = _home_entry(profile_dir, "gateway_state.json", "state")
     if not state_file.exists():
         return None
     try:
@@ -300,8 +339,9 @@ def _read_desired_state(profile_dir: Path) -> str | None:
 
 def _cleanup_stale_runtime_files(profile_dir: Path) -> None:
     """Remove PID-namespace-bound runtime files that would confuse the new gateway's checks."""
-    for name in _STALE_RUNTIME_FILES:
-        (profile_dir / name).unlink(missing_ok=True)
+    for name, category in _STALE_RUNTIME_FILES:
+        _home_entry(profile_dir, name, category).unlink(missing_ok=True)
+        (profile_dir / name).unlink(missing_ok=True)  # pre-relocation copy, still served
 
 
 def _read_prior_exit_label(profile_dir: Path) -> str:
@@ -379,7 +419,7 @@ def _write_reconcile_log(hermes_home: Path, actions: list[ReconcileAction]) -> N
     item O3).
     """
     import time
-    log_dir = hermes_home / "logs"
+    log_dir = get_hermes_category_path("logs", home=hermes_home)
     log_dir.mkdir(parents=True, exist_ok=True)
     log_path = log_dir / "container-boot.log"
     try:

@@ -17,8 +17,11 @@ from datetime import datetime, timezone, UTC
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from hermes_cli.home_data_layout import contract_relpaths
+from hermes_home_layout_remove import remove_tree_unless_link
 from hermes_constants import (
-    LOCAL_RUNTIME_ROOT_DIRS, _get_platform_default_hermes_home, get_default_hermes_root, get_hermes_home,
+    LOCAL_RUNTIME_ROOT_DIRS, _get_platform_default_hermes_home, default_env_path_for, get_default_hermes_root, get_hermes_home,
+    get_hermes_home_path,
     display_hermes_home,
 )
 from hermes_state_dbfile import RETIRED_GENERATION_DIR_SUFFIX
@@ -55,7 +58,18 @@ def _foreign_db_holder_pids(db_path: Path) -> Optional[list[int]]:
 
 # Where ``hermes backup --quick`` / ``/snapshot`` / the pre-update safety net write state
 # snapshots (see ``create_quick_snapshot``); defined here because the exclusion set needs it.
-_QUICK_SNAPSHOTS_DIR = "state-snapshots"
+#
+# ``backups/``, the same category the full pre-update archive and the pre-update ``.bak`` copies
+# already target. A quick snapshot is the same idea as all three -- a copy kept so a previous
+# state can be recovered -- and the operator merged the two directories; this constant is the
+# single answer to "where do snapshots live", so every reader and writer in this module moves
+# together and there is no second spelling to fall behind.
+_QUICK_SNAPSHOTS_DIR = "backups"
+# The ROOT spelling, which a home whose migration has not run yet still carries. Never a write
+# target: it exists only so the exclusion list keeps skipping what the pre-merge layout put
+# there, the same way ``_EXCLUDED_PREFIXES`` keeps the root spelling of the ``.bak`` prefix. A
+# home that has run the migration has no ``state-snapshots/`` and never will again.
+_QUICK_SNAPSHOTS_LEGACY_ROOT_DIR = "state-snapshots"
 
 
 def _snapshot_recovery_hint() -> str:
@@ -75,9 +89,17 @@ _EXCLUDED_DIRS = {
     "__pycache__",      # bytecode caches — regenerated on import
     ".git",             # nested git dirs (profiles shouldn't have these, but safety)
     "node_modules",     # js deps — reinstalled on demand
-    "backups",          # prior auto-backups — don't nest backups exponentially
-    _QUICK_SNAPSHOTS_DIR,  # each holds a full state.db copy — same reason as ``backups``
-    "checkpoints",      # session-hash-keyed trajectory caches — regenerated, don't port
+    "backups",          # prior auto-backups AND quick snapshots — don't nest backups exponentially
+    # A snapshot now lives under ``backups/``, which the entry above already covers. This is the
+    # ROOT spelling, kept until every home has run the merge migration: a full backup must not
+    # ship a second copy of the state.db it has already archived, however the home spells it.
+    _QUICK_SNAPSHOTS_LEGACY_ROOT_DIR,
+    # The /rollback shadow store now lives under ``backups/``, which the entry above already
+    # covers, but this name is kept for the same reason as the ROOT snapshot spelling: matching
+    # is against path components, so it also excludes a home the merge migration has not
+    # reached. A full backup must not ship a second copy of the store it is archiving, and the
+    # store is regenerable from the projects that still exist.
+    "checkpoints",
     # Live CDP browser profiles: Chromium holds their SQLite DBs exclusively locked while running
     # and sqlite3.backup() retries SQLITE_BUSY forever, hanging the backup. Regenerable anyway.
     "browser-profiles",
@@ -127,9 +149,11 @@ _EXCLUDED_SUFFIXES = (".pyc", ".pyo", *_SQLITE_SIDECAR_SUFFIXES)
 # File names to skip (runtime state that's meaningless on another machine)
 _EXCLUDED_NAMES = {".backup.lock", "gateway.pid", "cron.pid"}
 
-# The desktop updater's pre-flight drops ``state.db.pre-update-emergency-<ts>.bak`` at the root
-# — a backup artifact like ``backups/``. Prefix-matched because the name carries a timestamp;
-# a plain ``.bak`` suffix rule would drop user files.
+# The desktop updater's pre-flight drops ``state.db.pre-update-emergency-<ts>.bak`` where the
+# contract puts it — a backup artifact like ``backups/``. Prefix-matched because the name carries a
+# timestamp; a plain ``.bak`` suffix rule would drop user files. Kept for the ROOT spelling too: a
+# home whose backups relocation has not run still carries one there, and a full backup must not
+# ship a second copy of the store it is about to replace.
 # Retired-WAL capture dirs (``<name>.retired-wal-<ts>-<pid>/``) are excluded whole: a
 # ``sqlite3.backup()`` snapshot of the live db paired with the captured ``-wal`` is exactly the
 # torn-restore hazard the sidecar exclusion below exists to prevent, and the capture is an
@@ -162,6 +186,13 @@ _ZIP_MEMBER_READ_ERRORS: tuple[type[BaseException], ...] = (
 # vault.key / vault.json.enc: the local credential vault (agent/vault_store.py)
 # IS included in backups (user-entered secrets, not regenerable — unlike the
 # excluded browser-profile/ snapshot) but must come back owner-only.
+#
+# Matched on ``target.name`` (the BASENAME), not on the home-relative path, and that is the
+# whole reason this set needs no relocated spelling: the restore sites compare
+# ``Path(...).name`` against it, so ``state/state.db`` matches on ``state.db`` and still comes
+# back owner-only. A ``state/``-relative entry here could never match anything and would be a
+# name that LOOKS relocated while doing nothing — the failure mode this file's other tables
+# exist to prevent. Adding a path spelling to a basename-keyed set is the drift, not the fix.
 _SECRET_FILE_NAMES = {".env", "auth.json", "state.db", "vault.key", "vault.json.enc"}
 
 # Reserved archive subtree for memory-provider state OUTSIDE HERMES_HOME (e.g. ~/.honcho, via
@@ -179,9 +210,22 @@ class _SQLiteSnapshotError(RuntimeError):
 
 
 @contextmanager
-def _backup_operation_lock(hermes_home: Path, timeout_seconds: float = 0.25):
-    """Acquire one cross-process backup slot for full and quick snapshots."""
-    lock_path = hermes_home / ".backup.lock"
+def _backup_operation_lock(hermes_home: Path, timeout_seconds: float = 0.25, *, side: str = "profile"):
+    """Acquire one cross-process backup slot for full and quick snapshots.
+
+    *side* is what makes this one function serve two roots: a quick snapshot takes the lock in
+    a PROFILE home (``runtime/backup.lock``) and a full/pre-update one takes it at the DATA
+    root (``state/.backup.lock``), which is where the contract puts each. It is a call-site
+    argument rather than a comparison against ``get_default_hermes_root()`` because on a
+    single-tree install the two roots are one directory, and a comparison there would answer
+    for both and leave the profile row unreachable.
+    """
+    if side == "data":
+        from hermes_constants import get_data_root_path
+
+        lock_path = get_data_root_path(".backup.lock", category="state", root=hermes_home)
+    else:
+        lock_path = get_hermes_home_path(".backup.lock", category="runtime", home=hermes_home)
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     handle = lock_path.open("a+b")
     acquired = False
@@ -602,7 +646,7 @@ def run_backup(args) -> bool:
         sys.exit(1)
 
     try:
-        with _backup_operation_lock(hermes_root):
+        with _backup_operation_lock(hermes_root, side="data"):
             return _run_backup_locked(args, hermes_root)
     except BackupInProgressError as exc:
         print(f"Error: {exc}")
@@ -767,7 +811,7 @@ def run_import(args) -> Optional[int]:
 
         # Check for existing installation
         has_config = (hermes_root / "config.yaml").exists()
-        has_env = (hermes_root / ".env").exists()
+        has_env = default_env_path_for(hermes_root).exists()
 
         if (has_config or has_env) and not args.force:
             print()
@@ -863,7 +907,7 @@ def run_import(args) -> Optional[int]:
                         continue
                     profile_name = entry.name
                     # Only create wrappers for directories with config
-                    if not (entry / "config.yaml").exists() and not (entry / ".env").exists():
+                    if not (entry / "config.yaml").exists() and not default_env_path_for(entry).exists():
                         continue
                     collision = check_alias_collision(profile_name)
                     if collision:
@@ -1101,22 +1145,43 @@ def _revive_gateway_after_import(hermes_root: Path) -> None:
 # regeneratable or managed separately (skills, repo, sessions/). Entries may be files OR
 # directories (recursive); missing entries are skipped. Pairing data lives in platform JSON blobs
 # outside state.db, so it is listed explicitly — ``hermes update`` snapshots this set (#15733).
+# ``_contract`` expands a relocated name into BOTH its contract destination and its
+# pre-relocation root spelling. Both, because this snapshot runs on homes at both stages: a
+# home whose relocation has not run keeps serving the root copy, and a snapshot that covers only
+# the new spelling would drop the live one without a word. Missing entries are skipped anyway.
+_contract = contract_relpaths
 _QUICK_STATE_FILES = (
-    "state.db", "config.yaml", ".env", "auth.json", "cron/jobs.json", "cron/executions.db",
-    "gateway_state.json", "channel_directory.json", "channel_aliases.json", "processes.json",
+    # The session store and the two credential stores are PINNED identity files today, so
+    # ``_contract`` resolves each of them to its own name and this row spells exactly what it
+    # spelled before. That is deliberate, and it is the point: the day a relocation row lands
+    # for one of them, ``_contract`` starts yielding its ``state/`` spelling with NO edit here,
+    # and a snapshot that carried only the root spelling would stop covering the live database
+    # without a word. A literal would have to be remembered at the moment of the move; this
+    # cannot forget, and it cannot raise at import (a name the contract does not place comes
+    # back as itself).
+    *_contract("state.db"),
+    "config.yaml",
+    *_contract(".env"),
+    *_contract("auth.json"),
+    "cron/jobs.json", "cron/executions.db",
+    *_contract("gateway_state.json"), *_contract("channel_directory.json"),
+    *_contract("channel_aliases.json"), *_contract("processes.json"),
     "gateway/discord_message_recovery.db",  # Discord reconnect replay ledger
     # Per-profile user stores, destroyed if the update flow replaces the file and the post-update
     # schema-init re-creates an empty one (#52889). Skipped when outside HERMES_HOME.
-    "projects.db",                      # per-profile project store
-    "response_store.db",                # gateway conversation history / tool payloads
-    "memory_store.db",                  # holographic memory facts/entities
-    "verification_evidence.db",         # agent verification audit trail
-    "kanban.db",                        # default board (back-compat <root>/kanban.db)
+    *_contract("projects.db"),           # per-profile project store
+    *_contract("response_store.db"),     # gateway conversation history / tool payloads
+    *_contract("memory_store.db"),       # holographic memory facts/entities
+    *_contract("verification_evidence.db"),  # agent verification audit trail
+    # The default board's database, in BOTH spellings, from the DATA-side contract row. A
+    # snapshot covers the live location whichever of the two a home still carries, and the
+    # destination is read from the table rather than spelled here.
+    *_contract("kanban.db", side="data"),
     "kanban/boards",                    # non-default boards (workspaces/ + attachments/ skipped as regenerable)
     # Pairing stores (generic + per-platform JSONs outside state.db)
     "pairing",                          # legacy location (gateway/pairing.py)
     "platforms/pairing",                # new location (gateway/pairing.py)
-    "feishu_comment_pairing.json",      # Feishu comment subscription pairings
+    *_contract("feishu_comment_pairing.json"),  # Feishu comment subscription pairings
 )
 
 _QUICK_DEFAULT_KEEP = 20
@@ -1254,7 +1319,9 @@ def _create_quick_snapshot_locked(
 ) -> Optional[str]:
     """Create a quick state snapshot of critical files.
 
-    Copies STATE_FILES to a timestamped directory under state-snapshots/.
+    Copies STATE_FILES to a timestamped directory under backups/, beside the full
+    pre-update archives and the pre-update .bak copies — one directory of
+    operator-recoverable copies, rather than a second one holding the same idea.
     Auto-prunes old snapshots beyond the keep limit.
 
     Args:
@@ -1304,7 +1371,7 @@ def _create_quick_snapshot_locked(
         suffix += 1
     snap_dir = root / snap_id
     staging_dir = root / f".{snap_id}.{os.getpid()}.partial"
-    shutil.rmtree(staging_dir, ignore_errors=True)
+    remove_tree_unless_link(staging_dir, ignore_errors=True)
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     if os.name != "nt":
         os.chmod(root, 0o700)
@@ -1415,7 +1482,7 @@ def _create_quick_snapshot_locked(
         )
 
     if not manifest:
-        shutil.rmtree(staging_dir, ignore_errors=True)
+        remove_tree_unless_link(staging_dir, ignore_errors=True)
         if failed_dbs:
             # Distinguish "nothing to snapshot" from "state.db present but unreadable"
             print(
@@ -1517,13 +1584,15 @@ def list_quick_snapshots(
 
 def _is_trusted_root_auth_alias(path: Path, home: Path) -> bool:
     """True only for a file symlink resolving to this restore home's default-root auth store."""
+    from hermes_cli.auth import auth_store_path_for
+
     if not path.is_symlink():
         return False
     try:
         root = get_default_hermes_root(home=home).resolve(strict=False)
         if home.resolve(strict=False) == root:
             return False
-        trusted = (root / "auth.json").resolve(strict=False)
+        trusted = auth_store_path_for(root).resolve(strict=False)
         trusted.relative_to(root)
         return path.resolve(strict=False) == trusted
     except (OSError, RuntimeError, ValueError):
@@ -1825,7 +1894,7 @@ def create_pre_update_snapshots_all_profiles(
     Same snapshot set, same per-file size cap, same keep policy as the
     invoking profile's snapshot — identical semantics per profile, no
     partial-tier coherence class. Each sibling's snapshot lands under its
-    OWN ``<home>/state-snapshots/`` so per-profile restore tooling finds
+    OWN ``<home>/backups/`` so per-profile restore tooling finds
     it where it expects. Returns ``{profile_name: snapshot_id}`` for the
     siblings that snapshotted successfully. Never raises.
     """
@@ -2046,7 +2115,17 @@ def restore_cron_jobs_all_profiles(
 
 
 def _prune_quick_snapshots(root: Path, keep: int = _QUICK_DEFAULT_KEEP) -> int:
-    """Remove oldest quick snapshots beyond the keep limit. Returns count deleted."""
+    """Remove oldest quick snapshots beyond the keep limit. Returns count deleted.
+
+    A snapshot is a directory holding a ``manifest.json``, and that is the only thing this
+    prunes. It has to be that precise now that ``root`` is the shared ``backups/`` category
+    rather than a directory only snapshots ever occupied: the category also holds the
+    pre-update archives (files, and skipped by the ``is_dir()`` test) and the pre-update
+    ``.bak`` copies. A future writer putting a directory of its own under ``backups/`` would
+    otherwise have it deleted by a retention policy that never heard of it, so the test is the
+    same one :func:`list_quick_snapshots` already uses — a published snapshot always has its
+    manifest, because the atomic publish is what makes it visible.
+    """
     if not root.exists():
         return 0
 
@@ -2054,7 +2133,10 @@ def _prune_quick_snapshots(root: Path, keep: int = _QUICK_DEFAULT_KEEP) -> int:
         (
             d
             for d in root.iterdir()
-            if d.is_dir() and not d.name.startswith(".") and not d.name.endswith(".partial")
+            if d.is_dir()
+            and not d.name.startswith(".")
+            and not d.name.endswith(".partial")
+            and (d / "manifest.json").exists()
         ),
         key=lambda d: d.name,
         reverse=True,
@@ -2063,7 +2145,9 @@ def _prune_quick_snapshots(root: Path, keep: int = _QUICK_DEFAULT_KEEP) -> int:
     deleted = 0
     for d in dirs[keep:]:
         try:
-            shutil.rmtree(d)
+            # Link-aware: a home whose ``backups/`` is itself a link must have its entry removed,
+            # not the tree behind it walked, and this is the code that decides a snapshot is old.
+            remove_tree_unless_link(d)
             deleted += 1
         except OSError as exc:
             logger.warning("Failed to prune snapshot %s: %s", d.name, exc)
@@ -2086,7 +2170,7 @@ def run_quick_backup(args) -> None:
     if snap_id:
         print(f"State snapshot created: {snap_id}")
         snaps = list_quick_snapshots()
-        print(f"  {len(snaps)} snapshot(s) stored in {display_hermes_home()}/state-snapshots/")
+        print(f"  {len(snaps)} snapshot(s) stored in {display_hermes_home()}/{_QUICK_SNAPSHOTS_DIR}/")
         print(f"  Restore with: /snapshot restore {snap_id}")
     else:
         print("No state files found to snapshot.")
@@ -2099,7 +2183,7 @@ def run_quick_backup(args) -> None:
 def _write_full_zip_backup(out_path: Path, hermes_root: Path) -> Optional[Path]:
     """Single-flight wrapper for automatic full zip backups."""
     try:
-        with _backup_operation_lock(hermes_root):
+        with _backup_operation_lock(hermes_root, side="data"):
             return _write_full_zip_backup_locked(out_path, hermes_root)
     except BackupInProgressError as exc:
         logger.warning("Full-zip backup skipped: %s", exc)

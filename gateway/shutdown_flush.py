@@ -2,10 +2,12 @@
 
 When FTS5 corruption blocks ``INSERT INTO messages``, ``_pending_messages`` and the live
 ``agent._session_messages`` are the only surviving copies; shutdown ``.clear()`` would drop them.
-All hooks write atomic JSON payloads under ``<hermes_home>/pending_messages/``:
-``flush_pending_to_file`` / ``flush_overflow_to_file`` (queue head / FIFO tail, before clear),
-``recover_pending_to_db`` (at startup, before resume turns; replays via ``SessionDB.append_message``,
-deletes each file on success), ``flush_agent_history_to_file`` (DB flush raised),
+All hooks write atomic JSON payloads under the contract's ``pending-messages`` category
+(``<hermes_home>/pending-messages/``; the pre-relocation ``pending_messages/`` at the home root
+is READ back by recovery and never written to): ``flush_pending_to_file`` /
+``flush_overflow_to_file`` (queue head / FIFO tail, before clear), ``recover_pending_to_db``
+(after ``runner.start()``; replays via ``SessionDB.append_message``, deletes each file on
+success), ``flush_agent_history_to_file`` (DB flush raised),
 ``spool_dropped_transcript_message`` / ``drain_transcript_spool``.
 """
 
@@ -21,7 +23,7 @@ import sqlite3
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Optional
 from hermes_dir_acl import make_user_dir
 
 logger = logging.getLogger(__name__)
@@ -40,17 +42,87 @@ _TRANSCRIPT_SPOOL_SEQ = itertools.count()
 # its row twice, so both replay passes skip it for the rest of this process.
 _REPLAYED_UNREMOVABLE: set[Path] = set()
 
+# The contract's home-root NAME for this spool — the row ``hermes_home_layout`` relocates into the
+# ``pending-messages`` category. Only the name is stated here; the category and the directory it
+# puts the spool in are read off that row, so neither path is spelled in this module.
+_SPOOL_NAME = "pending_messages"
+
+
+def _canonical_flush_dir() -> Path:
+    """The contract's destination for the spool, and the only directory a payload is WRITTEN to.
+
+    Read off the contract row directly rather than from ``get_hermes_home_path``'s answer,
+    because that answer is the root spelling for as long as the root spelling holds payloads —
+    and honouring it here would make the next shutdown flush recreate
+    ``<home>/pending_messages/`` on a home the ``pending-messages`` migration pass has not
+    reached, which the layout validator then reports as ``misplaced`` for good. Recovery reads
+    that spelling instead (:func:`_spool_read_dirs`); nothing writes to it.
+    """
+    from hermes_constants import get_hermes_home
+    from hermes_home_layout import PROFILE, classify
+
+    return get_hermes_home() / classify(PROFILE, _SPOOL_NAME)[1]
+
 
 def _get_flush_dir():
     """Return the pending-messages flush directory under the active HERMES_HOME."""
-    from hermes_constants import get_hermes_home
-    flush_dir = get_hermes_home() / "pending_messages"
+    flush_dir = _canonical_flush_dir()
     from hermes_constants import assert_named_profile_home_live
     assert_named_profile_home_live(flush_dir)
     make_user_dir(flush_dir, parents=True, exist_ok=True, mode=0o700)
     if os.name == "posix":
         os.chmod(flush_dir, 0o700)
     return flush_dir
+
+
+def _spool_candidates() -> list[Path]:
+    """Every directory a payload may still be sitting in, without creating either.
+
+    The check that decides whether a profile has anything to replay must not ``mkdir``: a served
+    profile with an empty spool would gain a spool directory on every boot. ``_spool_read_dirs``
+    is the creating form for the recovery pass itself.
+    """
+    from hermes_constants import get_hermes_home, get_hermes_home_path
+    from hermes_home_layout import PROFILE, classify
+
+    category, directory = classify(PROFILE, _SPOOL_NAME)
+    canonical = get_hermes_home() / directory
+    served = get_hermes_home_path(_SPOOL_NAME, category=category)
+    return [canonical] if served == canonical else [canonical, served]
+
+
+def _spool_read_dirs() -> list[Path]:
+    """Every directory a payload may still be sitting in: the one writes land in, then the
+    pre-relocation root spelling an older build wrote.
+
+    ``get_hermes_home_path`` — the resolver the rest of this series reads through — already
+    answers the root spelling while that spelling holds data, but it answers exactly ONE
+    directory, and a payload at the root beside a non-empty canonical spool is precisely the
+    case it cannot name. Both are therefore scanned, canonical first: dropping the legacy lookup
+    is losing user messages, not tidying a cache. Recovery unlinks each payload it replays, and
+    :func:`_retire_legacy_dir` removes the directory once it is drained, so the root spelling
+    cannot be recreated afterwards.
+    """
+    from hermes_constants import get_hermes_home_path
+    from hermes_home_layout import PROFILE, classify
+
+    candidates = _spool_candidates()
+    _get_flush_dir()  # the live-profile guard, plus the canonical directory the pass writes to
+    served = get_hermes_home_path(_SPOOL_NAME, category=classify(PROFILE, _SPOOL_NAME)[0])
+    return candidates if served == candidates[0] else [candidates[0], served]
+
+
+def _retire_legacy_dir(spool_dirs: list[Path]) -> None:
+    """Remove the drained legacy spool directory — and only that one — so the root spelling stops
+    being reported ``misplaced``.
+
+    ``rmdir`` IS the emptiness check: it refuses a directory that still holds an unrecovered
+    payload, and it refuses one this process cannot remove. Both refusals are swallowed, because
+    a recovery pass must not fail over a directory it is finished with.
+    """
+    for directory in spool_dirs[1:]:
+        with contextlib.suppress(OSError):
+            directory.rmdir()
 
 
 def _write_payload(flush_dir: Path, payload: dict[str, Any]) -> Path:
@@ -128,8 +200,8 @@ def spool_dropped_transcript_message(session_id: str, message: dict[str, Any]) -
     """Spool a cap-evicted transcript message; ``None`` on failure (callers degrade to drop+log).
 
     Uses the same on-disk pending spool as :func:`flush_pending_to_file` (one atomic JSON payload per
-    message under ``<hermes_home>/pending_messages/``), so a runtime cap rotation no longer silently
-    discards user data while the process stays up (#78182).
+    message under the contract's ``pending-messages`` category), so a runtime cap rotation no longer
+    silently discards user data while the process stays up (#78182).
     """
     try:
         return _write_payload(_get_flush_dir(), {
@@ -153,7 +225,8 @@ def drain_transcript_spool(session_id: str, replay, *, db_known_failing: bool = 
     its ERROR (#114266).
     """
     try:
-        candidates = list(_get_flush_dir().glob("pending-*.json"))
+        spool_dirs = _spool_read_dirs()
+        candidates = [path for directory in spool_dirs for path in directory.glob("pending-*.json")]
     except Exception as exc:
         logger.debug("Cannot scan transcript spool: %s", exc)
         return 0, 0
@@ -192,6 +265,7 @@ def drain_transcript_spool(session_id: str, replay, *, db_known_failing: bool = 
             break
         _remove_replayed(path, session_id)
         replayed += 1
+    _retire_legacy_dir(spool_dirs)
     if replayed:
         logger.info("Replayed %d spooled transcript message(s) for %s after DB recovery", replayed,
                     session_id)
@@ -328,13 +402,17 @@ def recover_pending_spool(session_db=None, *, session_resolver=None) -> tuple[in
     ``SessionStore.resolve_session_id_for_key``) is required for real flush files: adapter
     ``MessageEvent`` objects carry no ``session_id``, so without it every recovery lands in the skip
     branch. A returned ``db`` routes the append to the profile store owning the key (multiplexed
-    gateways); ``None`` falls back to ``session_db``. Returns ``(recovered, held_back)``: the number of
-    messages recovered, and the session ids whose spool files this pass held back after a failed
-    replay, so the live writer can drain them before that session's next row.
+    gateways); ``None`` falls back to ``session_db``. Returns the number of messages recovered.
+
+    Reads the canonical directory and the pre-relocation root spelling both (see
+    :func:`_spool_read_dirs`), so a payload an older build left there is replayed rather than
+    stranded by the relocation.
     """
-    flush_files = _order_flush_files(_get_flush_dir().glob("*.json"))
+    spool_dirs = _spool_read_dirs()
+    flush_files = [path for directory in spool_dirs for path in sorted(directory.glob("*.json"))]
     if not flush_files:
-        return 0, set()
+        _retire_legacy_dir(spool_dirs)
+        return 0
     own_db = session_db is None
     if own_db:
         from hermes_state_registry import acquire
@@ -364,6 +442,7 @@ def recover_pending_spool(session_db=None, *, session_resolver=None) -> tuple[in
             # health: allow BLE001 -- per-file boundary moved unchanged from recover_pending_to_db; a traceback per locked-DB file would only add noise
             except Exception as exc:
                 logger.warning("Failed to recover pending message from %s: %s", path, exc)
+        _retire_legacy_dir(spool_dirs)
     finally:
         if own_db:  # shutdown cancellation/interrupt must not strand an owned DB
             with contextlib.suppress(Exception):
@@ -459,10 +538,16 @@ def recover_gateway_pending(runner) -> int:
         return recovered
     launch_home = Path(get_hermes_home()).resolve()
     for name, home in _multiplex_profile_homes(runner.config):
-        if Path(home).resolve() == launch_home or not (Path(home) / "pending_messages").is_dir():
+        if Path(home).resolve() == launch_home:
             continue
         token = set_hermes_home_override(str(home))
         try:
+            # The spool's directory is the contract's ``pending-messages`` category, not the
+            # pre-relocation ``pending_messages`` root spelling this loop used to check: that
+            # spelling is absent on a migrated home, so every non-launch profile was skipped and
+            # its queued transcript backlog was never replayed after a restart.
+            if not any(directory.is_dir() for directory in _spool_candidates()):
+                continue
             count, held_back = recover_pending_spool(session_resolver=store.resolve_session_id_for_key)
         except Exception:  # one profile's unreadable spool must not strand the others'
             logger.warning("Pending-message recovery failed for profile %s", name, exc_info=True)
