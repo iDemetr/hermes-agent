@@ -45,7 +45,22 @@ TESTS = ("tests/*", "*/tests/*", "tests-js/*", "*/conftest.py")
 # child with a scoped env, installers): the profile-scope rules don't apply to them.
 SINGLE_PROFILE = TESTS + ("scripts/*", "skills/*", "optional-skills/*", "evals/*", "setup.py")
 
-
+# Files that still join a relocatable home entry onto a home. HX014 is silent on them; every
+# entry must have at least one real site (asserted by tests/scripts/test_hx014_home_layout.py),
+# so the list can only shrink: remove the file when its last site is fixed.
+_HOME_LAYOUT_BURN_DOWN = (
+    "agent/auxiliary_client.py",
+    "agent/context_references.py",
+    "gateway/shutdown_flush.py",
+    "hermes_cli/backup.py",
+    "hermes_cli/env_loader.py",
+    "hermes_cli/left_core_migration.py",
+    "hermes_cli/web_server_gateway.py",
+    "hermes_cli/welcome_trial.py",
+    "hermes_state.py",
+    "tools/kanban_tools.py",
+    "ui-tui/scripts/native_canonical_probe.py",
+)
 @dataclass(frozen=True)
 class Rule:
     id: str
@@ -107,6 +122,14 @@ RULES: tuple[Rule, ...] = (
          " takes `# health: allow HX001 -- <why>`", "ast",
          blocking=WARN_UNTIL_REPLAYED,
          exclude=SINGLE_PROFILE + ("hermes_constants.py",)),
+    # The contract relocates the name (its destination differs from the name), so joining it
+    # onto a home root reads the path the migration left behind.
+    Rule("HX014", "relocatable home entry joined onto a home",
+         "`get_hermes_home_path(\"<name>\", category=\"<cat>\", home=...)`"
+         " (`hermes_constants`): the contract relocates this name -- its destination differs"
+         " from the name -- while `home / \"<name>\"` stays the home-root path the rest of the"
+         " process no longer reads", "ast",
+         exclude=SINGLE_PROFILE + ("hermes_constants.py",) + _HOME_LAYOUT_BURN_DOWN),
     Rule("HX002", "new HERMES_* environment variable", "behavioural settings go in"
          " config.yaml, secrets through the secret scope; `.env` is for credentials only",
          "ast", exclude=SINGLE_PROFILE),
