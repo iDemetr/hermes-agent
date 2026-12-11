@@ -65,7 +65,7 @@ class SourceTarget:
         return f"{self.channel} v{self.version} ({self.commit[:12]})" if self.commit else self.channel
 
 
-def _resolve_channel(name: str, repository: str):
+def _resolve_channel(name: str, repository: str, timeout: float = 30):
     """The only adapter to the validated requested/terminal records and manifest.
 
     ChannelReader owns HTTPS, authority and digests. The source adapter below
@@ -75,18 +75,19 @@ def _resolve_channel(name: str, repository: str):
     """
     from hermes_cli.release_channels import ChannelReader
 
-    return ChannelReader(_PUBLIC_BASE, repository=repository).resolve(name)
+    return ChannelReader(_PUBLIC_BASE, repository=repository).resolve(name, timeout=timeout)
 
 
 def resolve_source_target(channel: str, git_cmd=None, cwd=None, *, repository=None,
-                          forward_only: bool = False) -> SourceTarget:
+                          forward_only: bool = False, timeout: float = 30) -> SourceTarget:
     """Resolve a subscription: stable from GitHub releases, main from the git branch,
     preview channels (e.g. ``pm-preview``) through their R2 records.
 
     ``forward_only`` (an unchosen default subscription) pins a checkout that already
     contains the release to its own HEAD, so the update is a no-op instead of a downgrade.
     """
-    target = _resolve_source_target(channel, git_cmd, cwd, repository=repository)
+    target = _resolve_source_target(channel, git_cmd, cwd, repository=repository,
+                                     timeout=timeout)
     if forward_only and target.commit and git_cmd is not None and cwd is not None:
         head = _head_containing(git_cmd, cwd, target.commit, target.repository)
         if head is not None and head != target.commit:
@@ -141,7 +142,8 @@ def _head_containing(git_cmd, cwd, commit: str, repository: str) -> str | None:
     return None if status in ("behind", "diverged") else head
 
 
-def _resolve_source_target(channel: str, git_cmd=None, cwd=None, *, repository=None) -> SourceTarget:
+def _resolve_source_target(channel: str, git_cmd=None, cwd=None, *, repository=None,
+                           timeout: float = 30) -> SourceTarget:
     from hermes_cli.release_channels import validate_name
 
     validate_name(channel)
@@ -153,7 +155,7 @@ def _resolve_source_target(channel: str, git_cmd=None, cwd=None, *, repository=N
         # network that answers it with 403 instead of 404 (regional WAFs) must not stop
         # an install from following the branch it is on.
         return SourceTarget(channel, channel, repository, branch="main")
-    resolved = _resolve_channel(channel, repository)
+    resolved = _resolve_channel(channel, repository, timeout=timeout)
     terminal = resolved.terminal
     if terminal["repository"].lower() != repository.lower():
         raise ValueError("Channel repository does not match this source installation")

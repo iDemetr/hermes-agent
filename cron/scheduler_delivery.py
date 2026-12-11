@@ -738,6 +738,10 @@ def _deliver_to_bot_chat(job: dict, content: str, profile: str, *,
         from hermes_cli.config_effective import load_user_config_effective
         suppress_notification = for_failure and not warning_notifications_enabled(
             BOT_CHAT_POLICY_PLATFORM, load_user_config_effective(home / "config.yaml"))
+        # A target that no longer exists is caught where the record is handed off: the parking
+        # lane (cron.bot_chat_legacy._dispose) refuses a home whose store is gone and keeps the
+        # record as ambiguous evidence. Checking here as well read `deferred`, a name no caller
+        # defines, so every delivery raised NameError and was reported as unverified (TD-18).
         # run_one_job/claim_fire attach the durable execution id before delivery. The
         # transient fallback supports direct helper callers, never deduping recurring
         # runs by their (potentially identical) output or previous last_run timestamp.
