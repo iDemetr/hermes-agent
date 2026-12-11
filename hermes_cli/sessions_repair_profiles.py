@@ -34,6 +34,7 @@ import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
+from hermes_constants import get_hermes_category_path
 
 logger = logging.getLogger(__name__)
 
@@ -348,7 +349,7 @@ class RepairPlan:
 
     def _scan_sessions_json(self, store: Store) -> None:
         from hermes_state_profile_repair import session_key_profile
-        path = store.home / "sessions" / "sessions.json"
+        path = get_hermes_category_path("sessions", home=store.home) / "sessions.json"
         try:
             data = json.loads(path.read_text(encoding="utf-8-sig"))
         except (FileNotFoundError, json.JSONDecodeError, OSError):

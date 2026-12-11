@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Dict, Optional
 
 from hermes_cli._subprocess_compat import kill_process_tree, noninteractive_git_env
-from hermes_constants import get_hermes_home
+from hermes_constants import get_hermes_home, get_hermes_category_path
 from utils import atomic_json_write
 
 logger = logging.getLogger("cli")
@@ -646,7 +646,7 @@ _WORKTREE_MERGE_CACHE_MAX = 1000
 
 def _worktree_merge_cache_path() -> Path:
     """Path of the patch-equivalence verdict cache (profile-aware)."""
-    return get_hermes_home() / "cache" / "worktree_merge_verdicts.json"
+    return get_hermes_category_path("cache") / "worktree_merge_verdicts.json"
 
 
 def _load_worktree_merge_cache() -> dict[str, bool]:

@@ -43,6 +43,7 @@ from hermes_cli.secret_prompt import masked_secret_prompt
 from hermes_constants import (
     _IGNORED_MANAGED_VALUES, _LEGACY_MANAGED_SYSTEM, _MANAGED_FALSE_VALUES, _MANAGED_TRUE_VALUES,
     _chown_to_hermes_uid, _container_or_chmod_skipped, _resolve_hermes_uid_gid,
+    get_hermes_category_path,
     apply_secure_dir_policy, get_managed_system)
 # Re-export from hermes_constants — canonical definition lives there.
 from hermes_constants import get_hermes_home, get_process_hermes_home
@@ -3401,7 +3402,7 @@ def _touch_skin_file(key: str, value: Any) -> None:
     (name, mtime) signature moves even when the name is unchanged. Best-effort."""
     if key == "display.skin" and isinstance(value, str) and value:
         try:
-            skin_file = get_hermes_home() / "skins" / f"{value}.yaml"
+            skin_file = get_hermes_category_path("skins") / f"{value}.yaml"
             if skin_file.exists():
                 skin_file.touch()
         except Exception:

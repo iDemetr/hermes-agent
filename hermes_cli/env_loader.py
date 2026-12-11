@@ -617,8 +617,9 @@ def _revoke_secret_source_writes(home_path: Path, *, keep) -> None:
         return
     try:
         from agent.secret_scope import load_env_file
+        from hermes_constants import default_env_path_for
 
-        owned_by_dotenv = set(load_env_file(Path(home_path) / ".env")) | _MANAGED_DOTENV_KEYS
+        owned_by_dotenv = set(load_env_file(default_env_path_for(home_path))) | _MANAGED_DOTENV_KEYS
     except Exception:
         owned_by_dotenv = set(_MANAGED_DOTENV_KEYS)
     kept: dict[str, tuple[str, str, str | None]] = {}

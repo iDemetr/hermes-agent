@@ -36,9 +36,9 @@ def write_handoff(payload: dict[str, Any]) -> Path:
     see ``update_receipt._receipt_dir``). The path is returned and handed to the child
     explicitly, so the location is not part of any wire contract between the two processes.
     """
-    from hermes_constants import get_default_hermes_root
+    from hermes_cli.update_receipt import receipts_dir
 
-    directory = get_default_hermes_root() / "logs" / "update_receipts"
+    directory = receipts_dir()
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"post_swap_{os.getpid()}.json"
     path.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")

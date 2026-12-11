@@ -13,6 +13,7 @@ from hermes_cli.doctor_report import (
 from hermes_cli.sizefmt import format_bytes as _human_bytes
 from hermes_state_common import FTS_STORAGE_VERSION
 from hermes_state_holders import read_only_db_uri
+from hermes_constants import get_hermes_category_path
 
 
 def _doctor_memory_config(hermes_home: Path | None = None) -> dict:
@@ -218,7 +219,7 @@ def _check_directory_structure(should_fix: bool, f: Finding) -> None:
             f.fixed += 1
     # Only enabled built-in stores: users can disable either legacy file target, and stale migration files
     # must not read as active memory usage.
-    memories_dir = hermes_home / "memories"
+    memories_dir = get_hermes_category_path("memories", home=hermes_home)
     if not memory_on:
         return check_info("Built-in memory files disabled by config")
     existed = memories_dir.exists()
@@ -243,7 +244,7 @@ def unpruned_cache_hogs(hermes_home: Path, min_bytes: int = _UNPRUNED_CACHE_WARN
     because only ``scratch/`` and ``terminal/`` are reaped; doctor is where that shows."""
     from hermes_constants import scratch_dir_usage_bytes
 
-    cache = hermes_home / "cache"
+    cache = get_hermes_category_path("cache", home=hermes_home)
     hogs: list[tuple[str, int]] = []
     try:
         entries = [e for e in cache.iterdir() if e.is_dir() and not e.is_symlink() and e.name not in _PRUNED_CACHE_DIRS]
@@ -553,7 +554,7 @@ def _check_update_provenance(should_fix: bool, f: Finding) -> None:
     from hermes_constants import get_hermes_home
 
     printers = {"warn": check_warn, "ok": check_ok, "info": lambda text, detail: check_info(f"{text} {detail}".rstrip())}
-    for kind, text, detail in _plugin_provenance_rows(get_hermes_home() / "plugins"):
+    for kind, text, detail in _plugin_provenance_rows(get_hermes_category_path("plugins")):
         printers[kind](text, detail)
 
 
@@ -642,7 +643,7 @@ def _check_memory_provider(should_fix: bool, f: Finding) -> None:
 
 @doctor_check("")  # best-effort: profile enumeration must never break doctor
 def _check_profiles(should_fix: bool, f: Finding) -> None:
-    from hermes_constants import PROFILE_ID_RE
+    from hermes_constants import PROFILE_ID_RE, default_env_path_for
     from hermes_cli.profiles import _wrapper_path, list_profiles, _get_wrapper_dir, profile_exists
     import re as _re
     named_profiles = [p for p in list_profiles() if not p.is_default]
@@ -654,7 +655,7 @@ def _check_profiles(should_fix: bool, f: Finding) -> None:
     for p in named_profiles:
         parts = [text for cond, text in (
             (p.gateway_running, "gateway running"), (p.model, (p.model or "")[:30]),
-            (not (p.path / "config.yaml").exists(), "⚠ missing config"), (not (p.path / ".env").exists(), "no .env"),
+            (not (p.path / "config.yaml").exists(), "⚠ missing config"), (not default_env_path_for(p.path).exists(), "no .env"),
             (p.alias_path is None, "no alias")) if cond]
         check_ok(f"  {p.name}: {', '.join(parts) if parts else 'configured'}")
     # Orphan wrappers

@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator, Optional
 
-from hermes_constants import get_default_hermes_root, get_hermes_home, named_profile_is_live
+from hermes_constants import get_default_hermes_root, get_hermes_home, named_profile_is_live, get_hermes_category_path
 from utils import atomic_json_write
 
 logger = logging.getLogger(__name__)
@@ -186,7 +186,7 @@ def _lease_paths(
     if lease is not None and lease.state_path is not None and lease.lock_path is not None:
         return lease.state_path, lease.lock_path
     home = _registry_home(registry_home)
-    return home / "runtime" / "active_sessions.json", home / "runtime" / "active_sessions.lock"
+    return get_hermes_category_path("runtime", home=home) / "active_sessions.json", get_hermes_category_path("runtime", home=home) / "active_sessions.lock"
 
 
 def _flock(fh, *, lock: bool) -> None:
