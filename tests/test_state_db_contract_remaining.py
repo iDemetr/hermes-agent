@@ -1,4 +1,4 @@
-"""Every remaining state.db reader outside the CLI opens the profile store through the contract.
+"""Every state.db reader outside ``hermes_state`` itself opens the profile store through the contract.
 
 The store lives at ``<home>/state/state.db`` under the contract, but a reader that
 joins the home root spells ``<home>/state.db``: on a migrated home it reads (or
@@ -30,18 +30,33 @@ from types import SimpleNamespace
 import pytest
 
 import acp_adapter.catalog as acp_catalog
-import acp_adapter.gateway_server as gateway_server
+from acp_adapter import gateway_server
 import acp_adapter.session as acp_session
 from acp_adapter import gateway_session_meta
-import cron.bot_chat_legacy as bot_chat_legacy
+from cron import bot_chat_legacy
 import hermes_state
 import hermes_state_registry
 import hermes_cli.observability.shared_metrics_snapshot as shared_metrics
-import hermes_cli.prune_advisor as prune_advisor
 import hermes_cli.update_downgrade_guard as guard
-import tools.session_search_tool as session_search_tool
-import tools.tool_result_storage as tool_result_storage
-from tools import delegate_tool
+from tools import delegate_tool, session_search_tool, tool_result_storage
+
+import agent.insights
+import cli
+import hermes_cli._subprocess_compat as subprocess_compat
+from hermes_cli import (
+    anon_auth,
+    gateway_session_store,
+    main,
+    main_agent_cmds,
+    main_tui_launch,
+    sessions_cmd,
+    status,
+    terminal_breadcrumbs,
+    tui_worktree_resume,
+    welcome_trial,
+    worktree_ops,
+    prune_advisor,
+)
 
 
 class _StopAtThePath(Exception):
@@ -51,15 +66,22 @@ class _StopAtThePath(Exception):
 class _RecordingSessionDB:
     """Stand-in for ``SessionDB`` that records the ``db_path`` a reader chose."""
 
-    instances: list["_RecordingSessionDB"] = []
+    instances: list[_RecordingSessionDB] = []
 
-    def __init__(self, db_path=None, read_only=False, **_kwargs):
+    def __init__(self, db_path=None, read_only=False, **kwargs):
         self.db_path = Path(db_path) if db_path is not None else None
         self.read_only = read_only
+        self.closed = False
         type(self).instances.append(self)
 
     def close(self) -> None:
-        pass
+        self.closed = True
+
+    def list_gateway_sessions(self, active_only=False):
+        return []
+
+    def get_session(self, session_id):
+        return None
 
 
 @pytest.fixture
@@ -75,15 +97,21 @@ def migrated_home(tmp_path, monkeypatch):
 
 @pytest.fixture
 def both_copies_home(tmp_path, monkeypatch):
-    """A home holding BOTH copies: a junk root spelling and the destination store."""
+    """A home holding BOTH copies: the stale root spelling and the destination."""
     home = tmp_path / "profile"
     (home / "state").mkdir(parents=True)
     destination = home / "state" / "state.db"
     destination.write_bytes(b"")
-    (home / "state.db").write_bytes(b"ROOT-COPY")  # plausible-but-stale bytes
+    (home / "state.db").write_bytes(b"ROOT-COPY")
     monkeypatch.setenv("HERMES_HOME", str(home))
     return home, destination
 
+
+@pytest.fixture
+def recording_db(monkeypatch):
+    _RecordingSessionDB.instances = []
+    monkeypatch.setattr(hermes_state, "SessionDB", _RecordingSessionDB)
+    return _RecordingSessionDB
 
 @pytest.fixture
 def migrated_sqlite_home(tmp_path, monkeypatch):
@@ -224,7 +252,7 @@ def test_spillover_sweep_reads_contract_path(migrated_sqlite_home):
 
 
 def test_spillover_sweep_accepts_db_derived_spill_dir(migrated_sqlite_home):
-    home, db = migrated_sqlite_home
+    _home, db = migrated_sqlite_home
     _create_messages_db(db, ["spillover/b.txt"])
     # hermes_state_media derives the dir from the store itself and hands the store too.
     spill_dir = db.parent / "cache" / "spillover"
@@ -353,3 +381,181 @@ def test_pre_runtime_snapshot_reads_the_legacy_root_spelling(tmp_path):
     _create_sessions_db(snap / "state.db", 1.0, ledger=False)
 
     assert guard._pre_runtime_snapshot(home) == snap.name
+
+
+# ---- CLI readers (merged from test_state_db_contract_readers.py) ----
+
+def test_gateway_session_store_reads_contract_path(migrated_home, recording_db):
+    _, db = migrated_home
+    store = gateway_session_store.GatewaySessionStore(connection=object())
+
+    store._db()
+
+    assert recording_db.instances[-1].db_path == db
+
+
+def test_reader_prefers_destination_when_both_copies_exist(both_copies_home, recording_db):
+    """A populated ROOT copy must not win for a store reader: destination first."""
+    _, destination = both_copies_home
+    store = gateway_session_store.GatewaySessionStore(connection=object())
+
+    store._db()
+
+    assert recording_db.instances[-1].db_path == destination
+
+
+def test_main_session_db_reads_contract_path(migrated_home, recording_db):
+    _, db = migrated_home
+    with main._session_db() as reader:
+        assert reader is not None
+
+    assert recording_db.instances[-1].db_path == db
+
+
+def test_cmd_insights_reads_contract_path(migrated_home, recording_db, monkeypatch):
+    _, db = migrated_home
+
+    class _Engine:
+        def __init__(self, session_db):
+            self.session_db = session_db
+
+        def generate(self, **_kwargs):
+            return object()
+
+        def format_terminal(self, _report):
+            return ""
+
+    monkeypatch.setattr(agent.insights, "InsightsEngine", _Engine)
+
+    main_agent_cmds.cmd_insights(SimpleNamespace(days=7, source=None))
+
+    assert recording_db.instances[-1].db_path == db
+
+
+def test_tui_exit_summary_reads_contract_path(migrated_home, recording_db):
+    _, db = migrated_home
+
+    # ``get_session`` on the recorder returns None, so the summary stops after opening.
+    main_tui_launch._print_tui_exit_summary("sess-1")
+
+    assert recording_db.instances[-1].db_path == db
+
+
+def test_tui_worktree_creation_names_contract_path(migrated_home, monkeypatch):
+    _, db = migrated_home
+    captured = {}
+
+    monkeypatch.setattr(cli, "_git_repo_root", lambda: None)
+
+    def _fake_setup_worktree(*, retain_db=None):
+        captured["retain_db"] = retain_db
+        return {"path": "tree"}
+
+    monkeypatch.setattr(cli, "_setup_worktree", _fake_setup_worktree)
+
+    assert main_tui_launch._setup_tui_worktree() == {"path": "tree"}
+    assert captured["retain_db"] == db
+
+
+def test_remove_idle_clean_worktree_checks_contract_path(
+    migrated_home, tmp_path, monkeypatch
+):
+    _, db = migrated_home
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    captured = {}
+
+    def _live(db_path, path, pending_only=False):
+        captured["db_path"] = Path(db_path)
+        return True  # still in use -> the tree is kept, nothing else runs
+
+    monkeypatch.setattr(worktree_ops, "_retained_tree_is_live", _live)
+
+    assert main_tui_launch._remove_idle_clean_tui_worktree({"path": str(tree)}) is False
+    assert captured["db_path"] == db
+
+
+def test_cmd_sessions_opens_contract_path(migrated_home, monkeypatch):
+    _, db = migrated_home
+    captured = {}
+
+    class _RefusingSessionDB:
+        def __init__(self, db_path=None, read_only=False, **_kwargs):
+            captured["db_path"] = Path(db_path)
+            raise RuntimeError("stop here: the path is what this test pins")
+
+    monkeypatch.setattr(hermes_state, "SessionDB", _RefusingSessionDB)
+
+    # The open failure takes the "could not open" branch (the path exists), which is
+    # enough: the store path was already handed to SessionDB.
+    assert sessions_cmd.cmd_sessions(SimpleNamespace(sessions_action="list")) == 1
+    assert captured["db_path"] == db
+
+
+def test_status_sessions_read_contract_path(migrated_home, recording_db):
+    _, db = migrated_home
+
+    status._render_sessions(None)
+
+    assert recording_db.instances[-1].db_path == db
+
+
+def test_terminal_breadcrumb_reads_contract_path(migrated_home, recording_db, monkeypatch):
+    _, db = migrated_home
+    monkeypatch.setattr(terminal_breadcrumbs, "is_enabled", lambda: True)
+    monkeypatch.setattr(
+        terminal_breadcrumbs, "read_breadcrumb", lambda: {"session_id": "sess-1"}
+    )
+
+    # ``get_session`` returns None -> the breadcrumb is refused, after the open.
+    assert terminal_breadcrumbs.resolve_breadcrumb_session() is None
+    assert recording_db.instances[-1].db_path == db
+
+
+def test_recreate_tui_worktree_retains_contract_path(migrated_home, tmp_path, monkeypatch):
+    _, db = migrated_home
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    tree = repo / ".worktrees" / "wt"
+    captured = {}
+
+    monkeypatch.setattr(
+        tui_worktree_resume,
+        "_recorded_tree_for",
+        lambda cwd: {"repo_root": str(repo), "path": str(tree), "branch": "topic/x"},
+    )
+    monkeypatch.setattr(subprocess_compat, "noninteractive_repo_git_env", lambda r: {})
+    monkeypatch.setattr(worktree_ops, "_git_quiet", lambda *a, **k: None)
+    monkeypatch.setattr(tui_worktree_resume, "_branch_exists", lambda r, b: True)
+    monkeypatch.setattr(
+        worktree_ops, "_git", lambda *a, **k: SimpleNamespace(returncode=0, stderr="")
+    )
+    monkeypatch.setattr(worktree_ops, "_copy_worktree_includes", lambda *a, **k: None)
+
+    def _retain(repo_root, path, session_id, db_path):
+        captured["db_path"] = Path(db_path)
+
+    monkeypatch.setattr(worktree_ops, "_retain_worktree_for_session", _retain)
+
+    assert tui_worktree_resume.recreate_tui_worktree(
+        str(tmp_path / "gone"), "sess-1"
+    ) == str(tree)
+    assert captured["db_path"] == db
+
+
+def test_welcome_grandfather_reads_contract_path(migrated_home, monkeypatch):
+    _, db = migrated_home
+    seen = []
+
+    monkeypatch.setattr(anon_auth, "on_local_desktop_backend", lambda: True)
+    monkeypatch.setattr(anon_auth, "current_nous_state", dict)
+    monkeypatch.setattr(anon_auth, "is_guest_state", lambda state: True)
+
+    def _chatted(db_path):
+        seen.append(Path(db_path))
+        return False  # "no welcome chat": the resolver call is what this test pins
+
+    monkeypatch.setattr(welcome_trial, "_chatted_on_welcome", _chatted)
+
+    assert welcome_trial.grandfather_existing_guest() is False
+    assert seen == [db]
