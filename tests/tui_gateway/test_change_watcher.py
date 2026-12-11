@@ -468,6 +468,90 @@ def test_no_outbox_dir_never_fires_pending(watcher_home):
     assert not [e for e in events if e[0] == "bot_relay.outbox.pending"]
 
 
+@pytest.fixture()
+def relay_home(tmp_path, monkeypatch):
+    """A watcher home that is a REAL data root's profile home, or that data root itself.
+
+    The relay outbox is shared state: it lives at the data root, so a gateway serving a
+    multiplexed profile home must climb before it can see what the agent process wrote.
+    ``HERMES_HOME`` is pinned to *data_root* because that is what makes
+    ``get_default_hermes_root()`` -- the resolver's own notion of "the data root" -- agree
+    with the tree on disk; without it every root looks like an undescribed override and the
+    contract row is never consulted.
+    """
+    data_root = tmp_path / "hermes"
+    profile_home = data_root / "profiles" / "coder"
+    profile_home.mkdir(parents=True)
+    monkeypatch.setenv("HERMES_HOME", str(data_root))
+    return data_root, profile_home
+
+
+def _watch_as(hermes_home, monkeypatch):
+    """Point the watcher's home at *hermes_home* and capture its broadcasts."""
+    monkeypatch.setattr(server, "_hermes_home", str(hermes_home))
+    monkeypatch.setattr(server, "_cfg_cache", None)
+    monkeypatch.setattr(server, "_change_sigs", {})
+    monkeypatch.setattr(server, "_change_checked_at", {})
+    monkeypatch.setattr(server, "_change_broadcast_at", {})
+    monkeypatch.setattr(server, "_bot_relay_outbox_seen", 0)
+    monkeypatch.setattr(server, "_pairing_roots_cache", None, raising=False)
+    events = []
+    monkeypatch.setattr(
+        server, "_broadcast_global_event", lambda ev, payload=None: events.append((ev, payload))
+    )
+    return events
+
+
+def _enqueue_via_the_real_writer(agent_home):
+    """Queue one envelope exactly as ``message_agent`` does: climb to the data root first."""
+    from tools.bot_mode_probe import _hermes_root
+    from tools.bot_relay import enqueue_envelope
+
+    return enqueue_envelope(
+        _hermes_root(agent_home),
+        target={"profile": "creator", "handle": "creator", "connection_id": "conn-1"},
+        message="ping",
+        sender_profile="coder",
+        sender_handle="coder",
+    )
+
+
+@pytest.mark.parametrize("layout", ["legacy", "migrated"])
+@pytest.mark.parametrize("home_kind", ["data_root", "profile"])
+def test_outbox_pending_fires_wherever_the_real_writer_wrote(
+    relay_home, monkeypatch, layout, home_kind
+):
+    """The watcher must see the outbox the WRITER writes to, in both layouts and from
+    either kind of watcher home.
+
+    Seeding through ``tools.bot_relay.enqueue_envelope`` is the point: the reader and the
+    writer then share one resolver and the test cannot drift into asserting a spelling the
+    writer never produces. ``legacy`` pre-populates ``<data root>/bot_relay`` (the
+    pre-migration shape the contract keeps serving while it holds data); ``migrated`` leaves
+    it absent so the contract row wins.
+    """
+    from tools.bot_relay import relay_root
+
+    data_root, profile_home = relay_home
+    if layout == "legacy":
+        legacy = data_root / "bot_relay"
+        legacy.mkdir(parents=True)
+        (legacy / "roster.json").write_text("{}")  # populated -> the plain join keeps serving
+
+    watcher_home = data_root if home_kind == "data_root" else profile_home
+    events = _watch_as(watcher_home, monkeypatch)
+
+    server._broadcast_watched_changes(now=0.0)  # seed the baseline on an empty outbox
+
+    _enqueue_via_the_real_writer(profile_home)
+    # The writer's own resolver says where it landed -- both halves must agree with it.
+    assert list((relay_root(data_root) / "outbox").glob("*.json"))
+
+    server._broadcast_watched_changes(now=10.0)
+
+    assert ("bot_relay.outbox.pending", {}) in events
+
+
 def test_broken_probe_never_kills_the_pass(watcher_home, monkeypatch):
     home, events = watcher_home
     server._broadcast_watched_changes(now=0.0)

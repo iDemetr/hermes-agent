@@ -103,7 +103,8 @@ class TestEssentialOnlySync:
 
         home = tmp_path / ".hermes"
         home.mkdir()
-        (home / ss.NO_BUNDLED_SKILLS_MARKER).write_text("", encoding="utf-8")
+        ss._no_bundled_skills_marker(home).parent.mkdir(parents=True, exist_ok=True)
+        ss._no_bundled_skills_marker(home).write_text("opted out\n", encoding="utf-8")
 
         bundled = tmp_path / "bundled"
         for cat, name in [
