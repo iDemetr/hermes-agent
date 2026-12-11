@@ -7,6 +7,7 @@ server.py the same way (tests monkeypatching ``server.X`` still intercept)."""
 import contextlib
 
 from .method_ctx import HandlerRegistry, bind_module
+from hermes_constants import get_hermes_category_path
 
 _registry = HandlerRegistry()
 method = _registry.method
@@ -1195,7 +1196,7 @@ def _(rid, params: dict) -> dict:
         try:
             home = Path(profile_home) if profile_home is not None else get_hermes_home()
             deleted = delete_chat(db, target, lambda: db.delete_session(
-                target, sessions_dir=home / "sessions", exclude_active_write_guards=True))
+                target, sessions_dir=get_hermes_category_path("sessions", home=home), exclude_active_write_guards=True))
         except SessionActiveWriteGuardError:
             return _err(rid, 4023, "cannot delete an active session")
         except Exception as e:

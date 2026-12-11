@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from hermes_cli.active_sessions import _FileLock
+from hermes_constants import get_hermes_category_path
 
 log = logging.getLogger(__name__)
 
@@ -117,7 +118,7 @@ def _delivery_id(value: str) -> str:
 
 
 def _root(home: Path | str) -> Path:
-    return Path(home).resolve() / "runtime" / DELIVERY_DIR_NAME
+    return get_hermes_category_path("runtime", home=Path(home).resolve()) / DELIVERY_DIR_NAME
 
 
 def has_mailbox(profile_home: Path | str) -> bool:

@@ -121,7 +121,7 @@ def _is_production_state_db(resolved: Path, root: Path) -> bool:
     if resolved.name != "state.db":
         return False  # WHY: sidecars (``-wal``/``-shm``) are never the store itself.
     parent = resolved.parent
-    if parent == root or parent == root / "state":
+    if parent == root or parent == root / "state":  # health: allow HX015 -- root is the data root; `state/` there is the relocated data-side store, matched deliberately in both spellings
         return True  # WHY: ambient store, old spelling + relocated ``state/`` spelling.
     try:
         rel = parent.relative_to(root).parts

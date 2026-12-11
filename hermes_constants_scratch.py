@@ -190,7 +190,7 @@ def _registered_live_pids(home: Path) -> set[int]:
     # (``process_identity._ledger_path``) joins explicitly rather than through the resolver:
     # that function refuses the legacy ladder on purpose, so a roster of LIVE processes cannot
     # read a root copy the migration has already emptied.
-    sources = [(root / "state" / LEDGER_FILENAME, "create_time")]
+    sources = [(root / "state" / LEDGER_FILENAME, "create_time")]  # health: allow HX015 -- root is get_default_hermes_root(); `state/` there is the data-side entry, not a profile category
     # The checkpoint registry is per-profile, yet a profile home may BE the data root (the
     # pre-move default profile), so both roots are still probed -- each by name, because a
     # root-spelling join misses ``state/processes.json`` on a migrated home.
