@@ -5,9 +5,10 @@ attachments each user grants the bot ``chat.messages.create`` ONCE in their own 
 the bot stores per-user refresh tokens and uploads *as the user*
 (https://developers.google.com/chat/api/guides/auth/users). Library API for the
 adapter plus a CLI driven by ``/setup-files`` (``--help``; ``--email`` omitted ==
-legacy single-user mode). Files under ``${HERMES_HOME}``: ``google_chat_user_tokens/
-<email>.json`` (per-user) / ``google_chat_user_token.json`` (legacy); pending PKCE state
-in ``google_chat_user_oauth_pending[/<email>].json``; ``google_chat_user_client_secret.json``.
+legacy single-user mode). Files under ``${HERMES_HOME}``: ``platforms/google_chat/
+user_tokens/<email>.json`` (per-user) / ``google_chat_user_token.json`` (legacy); pending PKCE
+state in ``platforms/google_chat/user_oauth_pending[/<email>].json``;
+``google_chat_user_client_secret.json``.
 """
 
 from __future__ import annotations
@@ -25,14 +26,14 @@ from typing import Any, List, NoReturn, Optional, Tuple
 
 from packaging.requirements import Requirement
 
-from hermes_constants import display_hermes_home, get_hermes_home
+from hermes_constants import display_hermes_home, get_hermes_home, get_hermes_home_path
 from utils import atomic_write_text
 
 # Pinned legacy logger name so operator log filters keep matching (see adapter.py).
 logger = logging.getLogger("gateway.platforms.google_chat_user_oauth")
 
 # Filesystem-safe key: lowercase, keep ``[a-z0-9._-@]`` so token files stay
-# human-readable under ``ls ~/.hermes/google_chat_user_tokens/``.
+# human-readable under ``ls <hermes_home>/platforms/google_chat/user_tokens/``.
 _EMAIL_FS_RE = re.compile(r"[^a-z0-9._@-]+")
 
 # Least privilege: chat.messages.create covers BOTH media.upload and the
@@ -63,26 +64,46 @@ def _sanitize_email(email: str) -> str:
 
 
 def _token_rel(email: Optional[str]) -> str:
-    """HERMES_HOME-relative token file: per-user under the tokens dir, else the legacy path."""
-    return f"google_chat_user_tokens/{_sanitize_email(email)}.json" if email else "google_chat_user_token.json"
+    """HERMES_HOME-relative token file, derived from the resolved path so the copy printed to the
+    operator cannot drift from where the token is actually stored."""
+    home = get_hermes_home()
+    path = _token_path(email)
+    try:
+        return path.relative_to(home).as_posix()
+    except ValueError:
+        return str(path)
 
 
 def _user_tokens_dir() -> Path:
-    return get_hermes_home() / "google_chat_user_tokens"
+    return get_hermes_home_path("google_chat_user_tokens", category="platforms")
 
 
 def _token_path(email: Optional[str] = None) -> Path:
-    """Per-user token path for ``email``, or the legacy single-user path."""
-    return get_hermes_home() / _token_rel(email)
+    """Per-user token path for ``email``, or the legacy single-user path.
+
+    The per-user store is the contract's ``google_chat_user_tokens`` DIRECTORY, so the file is a
+    child of the resolved dir rather than a join of a home-relative string — a literal join kept
+    writing per-user refresh tokens to the home root after the store moved. The legacy
+    single-user name has no placement row (the table places the directory), so it stays spelled
+    at the root where it has always been.
+    """
+    if email:
+        return _user_tokens_dir() / f"{_sanitize_email(email)}.json"
+    return get_hermes_home() / "google_chat_user_token.json"
 
 
 def _client_secret_path() -> Path:
     return get_hermes_home() / "google_chat_user_client_secret.json"
 
 
+def _pending_auth_dir() -> Path:
+    return get_hermes_home_path("google_chat_user_oauth_pending", category="platforms")
+
+
 def _pending_auth_path(email: Optional[str] = None) -> Path:
     if email:
-        return get_hermes_home() / "google_chat_user_oauth_pending" / f"{_sanitize_email(email)}.json"
+        return _pending_auth_dir() / f"{_sanitize_email(email)}.json"
+    # Legacy single-user pending state: no placement row of its own, so the root spelling stands.
     return get_hermes_home() / "google_chat_user_oauth_pending.json"
 
 

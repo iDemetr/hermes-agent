@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from hermes_constants import get_hermes_home
+from hermes_constants import get_hermes_db_lock_path, get_hermes_home
 from hermes_startup_watchdog import report_startup_progress
 from hermes_state_holders import read_only_db_uri
 from hermes_state_common import (
@@ -104,8 +104,12 @@ def _claim_repair_attempt(db_path: Path) -> bool:
 
 
 def _open_lock_file(db_path: Path, suffix: str, what: str, tail: str):
-    """Open ``<db>.<suffix>`` for locking; on failure warn and return None."""
-    lock_path = db_path.with_name(db_path.name + suffix)
+    """Open the contract's ``<db>.<suffix>`` lock; on failure warn and return None.
+
+    Resolved rather than spelled: ``hermes_home_layout`` declares ``state.db.<kind>.lock`` RELOCATABLE
+    into ``state/`` -- the holder creates the file itself and the lock guards work, not the database image
+    -- so neither of the two callers below has to learn a new path to stay correct."""
+    lock_path = get_hermes_db_lock_path(db_path, suffix)
     try:
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         return lock_path, lock_path.open("a+b")

@@ -13,6 +13,8 @@ import threading
 from contextlib import closing
 from pathlib import Path
 
+from hermes_constants import profile_home_for_store
+
 
 def schema_drift_reason(path: Path):
     """Return a missing declared table/column, not a corruption diagnosis."""
@@ -155,7 +157,8 @@ def _owning_gateway_restart(home: Path) -> str:
     restart` is refused there ("Manage the host gateway instead"), so name the owner's own command."""
     from gateway.runtime_ownership import canonical_home
     from gateway.status import _read_gateway_lock_record
-    record = _read_gateway_lock_record(canonical_home(home) / 'gateway.lock') or {}
+    from hermes_constants import get_gateway_lock_path
+    record = _read_gateway_lock_record(get_gateway_lock_path(canonical_home(home))) or {}
     owner_home = record.get('hermes_home')
     if isinstance(owner_home, str) and owner_home and canonical_home(Path(owner_home)) != canonical_home(home):
         return _owner_remedy(Path(owner_home))[1]
@@ -411,7 +414,7 @@ def reconcile_drift_for_browse(path: Path) -> bool:
             raise DeclarativeDriftError(
                 f'Session store is missing its history tables ({reason}); this is not upgrade drift. '
                 'Run `hermes sessions recover`.') from exc
-    home = path.parent
+    home = profile_home_for_store(path)
     label, _ = _owner_remedy(home)
 
     def owned(drift, holder=None):
@@ -504,7 +507,7 @@ def repair_declarative_schema(path: Path, *, backup: bool = True):
 
     report = {'repaired': False, 'strategy': None, 'backup_path': None, 'error': None}
     try:
-        with exclusive_maintenance([path.parent]):
+        with exclusive_maintenance([profile_home_for_store(path)]):
             with _cross_process_repair_lock(path) as holding:
                 if not holding:
                     raise RuntimeError('could not obtain the state.db repair lock')

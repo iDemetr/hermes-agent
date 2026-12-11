@@ -86,7 +86,7 @@ def _poll_runtime_files() -> None:
     from tools.bot_desktop import runtime as _bd_runtime
     for home in _watched_lease_homes():
         key = hermes_home_key(home)
-        sd = home / "bot-desktop"
+        sd = _bd_runtime.state_dir(home)
         token = set_hermes_home_override(home)
         try:
             mark = (_mtime(sd / "env"), _mtime(sd / "launcher.pid"), _bd_runtime._launcher_pid() is not None)
@@ -128,10 +128,11 @@ def _poll_lease_files() -> None:
     """One pass: read a home's lease only when its file mtime moved; broadcast when the epoch did."""
     from hermes_constants import hermes_home_key
     from tools.bot_desktop import lease as _bd_lease
+    from tools.bot_desktop import runtime as _bd_runtime
     for home in _watched_lease_homes():
         key = hermes_home_key(home)
         try:
-            mtime = (home / "bot-desktop" / "lease.json").stat().st_mtime_ns
+            mtime = _bd_runtime.state_dir(home).joinpath("lease.json").stat().st_mtime_ns
         except OSError:
             mtime = None
         if mtime == _lease_mtimes.get(key, 0):
