@@ -244,7 +244,7 @@ required_credential_files:
 ```
 
 每个条目支持：
-- `path`（必需）——该文件在 home 根目录下的**名称**，相对于 `~/.hermes/`。裸名称会通过 [home 布局契约](../user-guide/home-layout-contract.md) 解析，因此 `google_token.json` 找到的是 `platforms/google_chat/token.json` 处的文件，而在该 home 迁移完成前，根目录下已有的文件仍然优先；已写明子路径的则按字面处理。在远程沙箱中，该文件在 `/root/.hermes/` 下保持解析后的相对路径。
+- `path`（必需）——相对于 `~/.hermes/` 的文件路径
 - `description`（可选）——说明该文件的用途及创建方式
 
 加载时，Hermes 会检查这些文件是否存在。缺少文件会触发 `setup_needed`。已存在的文件会自动：

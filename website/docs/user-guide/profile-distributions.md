@@ -196,6 +196,7 @@ node_modules/
 local/
 
 # Checkpoints & backups (can be huge)
+checkpoints/
 sandboxes/
 backups/
 

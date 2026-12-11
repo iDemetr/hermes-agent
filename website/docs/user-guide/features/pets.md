@@ -18,9 +18,8 @@ the agent's behavior** — the sprite is a display concern only. The feature is
 ## How it works
 
 - Pets are installed into your profile's `pets/` directory
-  (`<HERMES_HOME>/pets/<slug>/`). Each [profile](../profiles.md) gets one by
-  default — but see [Sharing one set across profiles](#sharing-one-set-across-profiles)
-  if you would rather download each pet once.
+  (`<HERMES_HOME>/pets/<slug>/`), so each [profile](../profiles.md) keeps its
+  own set.
 - Selecting a pet writes `display.pet.slug` and `display.pet.enabled` to
   `config.yaml` — nothing is stored as a secret or env var.
 - Each surface watches the activity it already tracks and maps it to one of six
@@ -48,40 +47,6 @@ rendering is disabled by design.
 
 The desktop app draws the pet as a floating sprite on a canvas and toggles it
 from **Settings → Appearance**.
-
-## Sharing one set across profiles
-
-`pets/` holds only downloaded spritesheets — there is no per-profile
-configuration in it, and the one setting that chooses a pet
-(`display.pet.slug`) lives in each profile's `config.yaml`. So on a machine
-with several profiles you can point every profile's `pets/` at a single
-directory and download each pet once:
-
-```
-<data root>/shared/pets/        # the real store
-<data root>/profiles/default/pets   ->  shared/pets    (junction)
-<data root>/profiles/work/pets      ->  shared/pets    (junction)
-```
-
-On Windows, `mklink /J <data root>\profiles\default\pets <data root>\shared\pets`
-creates the junction. On macOS and Linux, a symbolic link works:
-
-```bash
-ln -s "$(hermes_data_root)/shared/pets" "$(hermes_data_root)/profiles/default/pets"
-```
-
-`pets` is declared in the [home layout contract](../home-layout-contract.md)
-as a category that *may* be a shared link, at
-`<data root>/shared/pets`. Nothing in Hermes creates or repairs these links —
-it only guarantees they are safe: the layout validator never resolves a
-category, and any code that removes a profile home removes the **link** and
-never recurses through it, so deleting a profile does not delete the shared
-store.
-
-The same convention applies to [`lsp/`](../features/lsp.md), for the same
-reason. Pick one and set it up yourself, or leave the default: a real
-directory per profile works perfectly well, it just downloads the same
-spritesheets once per profile.
 
 ## Quick start (CLI)
 

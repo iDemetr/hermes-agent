@@ -71,7 +71,7 @@ HERMES_HOME="$HOME/.hermes" hermes sessions recover --source "$HOME/.hermes/stat
 HERMES_HOME="$HOME/.hermes" hermes sessions recover --source "$HOME/.hermes/state.db" --output "$HOME/recovered-state.db"
 ```
 
-or restore the newest snapshot from `backups/`.
+or restore the newest snapshot from `state-snapshots/`.
 
 ## Explicit repair
 

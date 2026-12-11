@@ -149,9 +149,9 @@ $GSETUP --check
 
 ### 注意事项
 
-- Token 存储于 `~/.hermes/platforms/google_chat/token.json`，自动刷新（迁移前安装遗留在根目录的已有文件仍会被使用）。
+- Token 存储于 `~/.hermes/google_token.json`，自动刷新。
 - 待处理的 OAuth 会话状态/验证器临时存储于 `~/.hermes/google_oauth_pending.json`，直至交换完成。
-- 若已安装 `gws`，`google_api.py` 会将其指向同一个 `~/.hermes/platforms/google_chat/token.json` 凭据文件。用户无需单独运行 `gws auth login` 流程。
+- 若已安装 `gws`，`google_api.py` 会将其指向同一个 `~/.hermes/google_token.json` 凭据文件。用户无需单独运行 `gws auth login` 流程。
 - 撤销授权：`$GSETUP --revoke`
 
 ## 使用方法

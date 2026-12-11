@@ -394,20 +394,8 @@ Go binaries come from `go install` with `GOBIN` pointed at the
 staging dir.
 
 Nothing is ever installed to `/usr/local/`, `~/.local/`, or any other
-system location — the staging dir is fully Hermes-owned and is removed
-when you reset the profile.
-
-The staging dir holds only downloaded assets and no per-profile
-configuration, so on a multi-profile machine you can point every profile's
-`lsp/` at one shared tree and install each server once, at
-`<data root>/shared/lsp` (a directory junction per profile on Windows, a
-symbolic link elsewhere). `lsp` is declared in the
-[home layout contract](../home-layout-contract.md) as a category that *may*
-be a shared link; nothing in Hermes creates or repairs these links, and
-anything that removes a profile home removes the link rather than the tree
-behind it. See [Sharing one set across
-profiles](../features/pets.md#sharing-one-set-across-profiles) for the
-commands.
+shared location — the staging dir is fully Hermes-owned and is
+removed when you reset the profile.
 
 ## Performance characteristics
 

@@ -112,7 +112,7 @@ which data root a process uses.
 | Resumable downloads | `cache/partials/` under that root, not inside a signed payload. |
 | Per-install selection and journal | `installs/INSTALL_KEY/` under the dependency-state root. |
 | Python generations | `installs/INSTALL_KEY/environments/`. |
-| Sync and update receipts | `logs/update_receipts/` under the data root. |
+| Sync and update receipts | `logs/update_receipts/` under the active home. |
 
 The install key derives from the canonical source or payload-repository path.
 Separate checkouts therefore have separate Python selections. Profiles that

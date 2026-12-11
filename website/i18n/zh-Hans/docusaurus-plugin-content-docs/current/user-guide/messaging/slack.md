@@ -491,10 +491,8 @@ platforms:
 除了环境变量或配置中的 token 外，Hermes 还会从以下位置的 **OAuth token 文件**加载 token：
 
 ```
-~/.hermes/platforms/slack/tokens.json
+~/.hermes/slack_tokens.json
 ```
-
-（早于平台状态目录布局的安装仍将其保存在 `~/.hermes/slack_tokens.json`；根目录下已存在的文件仍会被读取。）
 
 此文件是一个将团队 ID 映射到 token 条目的 JSON 对象：
 

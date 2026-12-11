@@ -398,7 +398,7 @@ terminal:
 
 ### 凭据文件透传（OAuth token 等） {#credential-file-passthrough}
 
-某些技能需要在沙箱中访问**文件**（而非仅环境变量）——例如 Google Workspace 的 OAuth token，其在 home 根目录下的**名称**为 `google_token.json`。技能在 frontmatter 中声明这些文件：
+某些技能需要在沙箱中访问**文件**（而非仅环境变量）——例如，Google Workspace 将 OAuth token 存储为活跃 profile 的 `HERMES_HOME` 下的 `google_token.json`。技能在 frontmatter 中声明这些文件：
 
 ```yaml
 required_credential_files:
@@ -414,8 +414,6 @@ required_credential_files:
 - **Modal**：在沙箱创建时挂载，并在每次命令前同步（处理会话中途的 OAuth 配置）
 - **本地**：无需操作（文件已可访问）
 
-裸写的 `path` 是文件在 home 根目录下的**名称**，而非目录拼接：[home 布局契约](./home-layout-contract.md) 决定该名称属于哪个类别（`google_token.json` 解析为 `platforms/google_chat/token.json`），并且在该 home 迁移完成前，根目录下已有的文件仍然优先。写明子路径的则按字面处理。
-
 也可以在 `config.yaml` 中手动列出凭据文件：
 
 ```yaml
@@ -425,7 +423,7 @@ terminal:
     - my_custom_oauth_token.json
 ```
 
-路径相对于 `~/.hermes/`，并在容器内挂载到 `/root/.hermes/` 下，保持解析后的相对路径（`/root/.hermes/platforms/google_chat/token.json`，而不是 `/root/.hermes/google_token.json`）。
+路径相对于 `~/.hermes/`。文件在容器内挂载到 `/root/.hermes/`。
 
 ### 各沙箱的过滤规则
 

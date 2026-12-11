@@ -22,7 +22,7 @@ Bedrock context resolution in `agent/model_metadata.py` uses this precedence:
   five-minute in-memory cooldown scoped to Hermes home, endpoint, model, and
   region. Expiry or explicit cache invalidation permits another attempt.
 
-The cache remains at `cache/models/context_length.yaml` under the active Hermes home.
+The cache remains at `context_length_cache.yaml` under the active Hermes home.
 `context_lengths` retains scalar values for older readers. An additive
 `bedrock_confirmed_v1` map binds each confirmed key to its exact value in the
 same atomic write. Generic writes clear that key's provenance. Older writers

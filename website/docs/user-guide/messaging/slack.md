@@ -975,10 +975,8 @@ platforms:
 In addition to tokens in the environment or config, Hermes also loads tokens from an **OAuth token file** at:
 
 ```
-~/.hermes/platforms/slack/tokens.json
+~/.hermes/slack_tokens.json
 ```
-
-(Installs that predate the platform-state layout keep it at `~/.hermes/slack_tokens.json`; a populated root copy is still read.)
 
 This file is a JSON object mapping team IDs to token entries:
 

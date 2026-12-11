@@ -648,7 +648,7 @@ Both lists apply to `terminal`, `execute_code` and `no_agent` cron scripts alike
 
 ### Credential File Passthrough (OAuth tokens, etc.) {#credential-file-passthrough}
 
-Some skills need **files** (not just env vars) in the sandbox — for example, the Google Workspace OAuth token, whose home-root **name** is `google_token.json`. Skills declare these in frontmatter:
+Some skills need **files** (not just env vars) in the sandbox — for example, Google Workspace stores OAuth tokens as `google_token.json` under the active profile's `HERMES_HOME`. Skills declare these in frontmatter:
 
 ```yaml
 required_credential_files:
@@ -664,8 +664,6 @@ When loaded, Hermes checks if these files exist in the active profile's `HERMES_
 - **Modal**: Mounted at sandbox creation + synced before each command (handles mid-session OAuth setup)
 - **Local**: No action needed (files already accessible)
 
-A bare `path` is the file's home-root **name**, not a directory join: the [home-layout contract](./home-layout-contract.md) decides which category the name lives in (`google_token.json` resolves to `platforms/google_chat/token.json`), and a populated copy still sitting at the root keeps winning until that home migrates. A spelled subpath is taken as written.
-
 You can also list credential files manually in `config.yaml`:
 
 ```yaml
@@ -675,7 +673,7 @@ terminal:
     - my_custom_oauth_token.json
 ```
 
-Paths are relative to `~/.hermes/` and are mounted under `/root/.hermes/` in the container, keeping the resolved relative path (`/root/.hermes/platforms/google_chat/token.json`, not `/root/.hermes/google_token.json`). This list is read by `tools/credential_files.py` (`terminal.credential_files`) — it lives under the `terminal:` block but is loaded by the credential-files module, not the core terminal backend, so it isn't part of the bundled `DEFAULT_CONFIG` snapshot.
+Paths are relative to `~/.hermes/`. Files are mounted to `/root/.hermes/` inside the container. This list is read by `tools/credential_files.py` (`terminal.credential_files`) — it lives under the `terminal:` block but is loaded by the credential-files module, not the core terminal backend, so it isn't part of the bundled `DEFAULT_CONFIG` snapshot.
 
 ### Borrowed CLI logins (Codex CLI, Claude Code) {#borrowed-cli-logins}
 
