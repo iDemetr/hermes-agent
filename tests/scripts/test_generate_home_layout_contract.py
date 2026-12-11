@@ -1,6 +1,6 @@
 """scripts/generate_home_layout_contract.py -- the published contract is a view of the tables.
 
-The point of the generator is that the committed markdown cannot drift from
+The point of the generator is that the rendered markdown cannot drift from
 ``hermes_home_layout.py`` without a test going red, so these assert RELATIONSHIPS: the
 rendering covers every name the tables declare, it covers the one rule whose violation
 destroys data, it is reproducible byte for byte, importing it writes nothing, and
@@ -16,7 +16,6 @@ import hermes_home_layout as layout
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "generate_home_layout_contract.py"
-COMMITTED = REPO_ROOT / "website" / "docs" / "user-guide" / "home-layout-contract.md"
 
 _SIDES = layout.sides()
 
@@ -37,36 +36,23 @@ def _load():
 def _isolated_generator(tmp_path: Path, monkeypatch):
     """Point the generator at a tmp tree and drop the operator-side targets.
 
-    Every test that calls ``write``/``check`` goes through here, so no test can reach the
-    committed document or the operator's ``.agents`` copy.
+    Every test that calls ``write``/``check`` goes through here, so no test can reach
+    the operator's ``.agents`` copy.
     """
     module = _load()
-    monkeypatch.setattr(module, "target_path", lambda: tmp_path / "home-layout-contract.md")
-    monkeypatch.setattr(module, "EXTRA_TARGETS", {})
+    monkeypatch.setattr(
+        module, "EXTRA_TARGETS", {tmp_path / "home-layout-contract.md": module.render_contract}
+    )
     return module
 
 
 def test_render_contract_is_byte_identical_across_calls():
-    """The staleness test compares the committed file against a fresh render.
-
-    That comparison only means anything if rendering is a function of the tables alone, so
-    this is the first assertion and it has no fixture: two calls, same bytes.
+    """Rendering must be a function of the tables alone, or refreshing a target could
+    churn it. This is the first assertion and it has no fixture: two calls, same bytes.
     """
     module = _load()
 
     assert module.render_contract().encode("utf-8") == module.render_contract().encode("utf-8")
-
-
-def test_committed_contract_is_exactly_what_the_tables_render():
-    """The staleness gate. Hand-editing the prose or changing a table without
-    regenerating fails here; changing the table and re-running the generator is the
-    supported way to change the document."""
-    module = _load()
-
-    assert COMMITTED.read_bytes() == module.render_contract().encode("utf-8"), (
-        f"{COMMITTED.name} does not match what hermes_home_layout.py renders; "
-        "run python scripts/generate_home_layout_contract.py"
-    )
 
 
 def test_render_mentions_every_declared_category_and_pinned_identity_file():
@@ -153,25 +139,24 @@ def test_every_adjacent_derived_name_is_named_in_the_adjacent_discussion():
 
 def test_importing_the_generator_writes_nothing():
     """The tests below drive the generator in-process, and so does anything that imports
-    it. An import-time write would rewrite the committed document during collection, with
+    it. An import-time write would rewrite a declared output during collection, with
     no way to notice.
 
-    Only the committed repo file is snapshotted, by mtime as well as bytes: a rewrite of
-    already-current content leaves the bytes identical, so mtime is what makes this more
-    than a tautology. The operator-side targets under ``EXTRA_TARGETS`` need no snapshot —
-    ``tests/home_io_guard.py`` refuses file I/O under the real Hermes home outright, so an
-    import that touched one would fail the test session before it could pass silently.
+    Only the declared output targets are snapshotted, by mtime as well as bytes: a rewrite
+    of already-current content leaves the bytes identical, so mtime is what makes this more
+    than a tautology.
     """
     module = _load()
 
     def snapshot():
-        if not COMMITTED.exists():
-            return None
-        return COMMITTED.stat().st_mtime_ns, COMMITTED.read_bytes()
+        return {
+            str(path): (path.stat().st_mtime_ns, path.read_bytes()) if path.exists() else None
+            for path in module.EXTRA_TARGETS
+        }
 
     before = snapshot()
     _load()
-    assert snapshot() == before, "importing the generator changed the file it declares as an output"
+    assert snapshot() == before, "importing the generator changed a file it declares as an output"
 
 
 def test_check_reports_would_rewrite_and_exits_non_zero(tmp_path, monkeypatch, capsys):
