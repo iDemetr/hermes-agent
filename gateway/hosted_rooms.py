@@ -413,10 +413,23 @@ def default_db_path() -> Path:
     during bot-gateway restart storms, 2026-09-03). Keeping the hosted_room*
     tables in a dedicated file means profile gateways never open the master
     session store writable.
+
+    The ``home.parent.parent`` walk is the DATA-root derivation and stays: it is what turns
+    a profile home into the tree that holds every profile, and the contract describes that
+    tree, not this one. Only the NAME goes through it — ``get_data_root_path`` reads the
+    ``shared-state.db`` row, so the destination is the contract's ``shared/shared-state.db``
+    and a populated root copy is still served until the migration runs. ``shared`` and not
+    ``state``: the coordination database is cross-profile state by name and by construction
+    (every profile's rooms live in it), while ``state/`` is the runtime scratch a profile
+    gateway may lose between runs. Deriving the root and spelling the file are separate
+    decisions, and only one of them is this module's.
     """
-    from hermes_constants import get_hermes_home
+    from hermes_constants import get_data_root_path, get_hermes_home
+
     home = get_hermes_home()
-    return (home.parent.parent if home.parent.name == "profiles" else home) / "shared-state.db"
+    root = home.parent.parent if home.parent.name == "profiles" else home
+    return get_data_root_path("shared-state.db", category="shared", root=root)
+
 
 
 def local_authority_gateway_id() -> str:

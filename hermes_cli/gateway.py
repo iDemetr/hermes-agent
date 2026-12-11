@@ -771,6 +771,17 @@ def find_gateway_pids(exclude_pids: set | None = None, all_profiles: bool = Fals
     return pids
 
 
+def _pid_file(profile_home: Path) -> Path:
+    """A profile's ``gateway.pid``, where the profile-home contract puts it.
+
+    One helper because there are three PID-file readers in this module and they must not be
+    allowed to disagree about the destination.
+    """
+    from hermes_constants import get_hermes_home_path
+
+    return get_hermes_home_path("gateway.pid", category="runtime", home=profile_home)
+
+
 def find_profile_gateway_processes(exclude_pids: set | None = None, *, strict: bool = False) -> list[ProfileGatewayProcess]:
     """Return running gateway PIDs mapped to Hermes profiles via PID files."""
     _exclude = set(exclude_pids or set())
@@ -793,11 +804,11 @@ def find_profile_gateway_processes(exclude_pids: set | None = None, *, strict: b
     for profile in profiles:
         try:
             if strict:
-                identity = get_running_pid_identity_strict(profile.path / "gateway.pid")
+                identity = get_running_pid_identity_strict(_pid_file(profile.path))
                 pid = identity[0] if identity else None
                 create_time = identity[1] if identity else 0.0
             else:
-                pid = get_running_pid(profile.path / "gateway.pid", cleanup_stale=False)
+                pid = get_running_pid(_pid_file(profile.path), cleanup_stale=False, expected_home=profile.path)
                 create_time = 0.0
         except Exception as exc:
             if strict:
@@ -1116,11 +1127,11 @@ def _spawn_gateway_restart_watcher(old_pid: int, run_argv: list[str], *, host: b
         _stdio_target = subprocess.DEVNULL
         _stdio_fh = None
         try:
-            from hermes_constants import get_hermes_home
-            from pathlib import Path
-            _log_dir = Path(get_hermes_home()) / "logs"
-            _log_dir.mkdir(parents=True, exist_ok=True)
-            _stdio_fh = open(_log_dir / "gateway-stdio.log", "ab", buffering=0)
+            from hermes_constants import get_hermes_home, get_hermes_home_path
+            _stdio_log = get_hermes_home_path(
+                "gateway-stdio.log", category="logs", home=get_hermes_home())
+            _stdio_log.parent.mkdir(parents=True, exist_ok=True)
+            _stdio_fh = open(_stdio_log, "ab", buffering=0)
             _stdio_target = _stdio_fh
         except Exception:
             pass
@@ -1709,7 +1720,7 @@ def _gateway_list() -> None:
             pid = None
             try:
                 from gateway.status import get_running_pid
-                pid = get_running_pid(prof.path / "gateway.pid", cleanup_stale=False)
+                pid = get_running_pid(_pid_file(prof.path), cleanup_stale=False, expected_home=prof.path)
             except Exception:
                 pass
             if pid:
@@ -4501,14 +4512,15 @@ def _make_exit_diag():
         if os.environ.get("HERMES_GATEWAY_EXIT_DIAG", "1") != "1":
             return
         try:
-            from hermes_constants import get_hermes_home as _ghh
-            log_dir = _ghh() / "logs"
-            log_dir.mkdir(parents=True, exist_ok=True)
+            from hermes_constants import get_hermes_home_path
+            diag = get_hermes_home_path(
+                "gateway-exit-diag.log", category="logs", home=get_hermes_home())
+            diag.parent.mkdir(parents=True, exist_ok=True)
             line = {
                 "ts": _dt.now(UTC).isoformat(), "tag": tag, "pid": os.getpid(),
                 "python": sys.version.split()[0], "platform": sys.platform, **extra,
             }
-            with open(log_dir / "gateway-exit-diag.log", "a", encoding="utf-8") as f:
+            with open(diag, "a", encoding="utf-8") as f:
                 f.write(json.dumps(line, default=str) + "\n")
         except Exception:
             pass  # never let the diagnostic itself crash the gateway
