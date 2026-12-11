@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 
 import hermes_constants
-from hermes_cli import config as _config_module  # noqa: F401 — see note below
+from hermes_cli import config as _config_module  # see note below
 from hermes_cli import profiles as profiles_mod
 from hermes_cli import send_cmd
 from hermes_cli.profile_channels import (
@@ -29,6 +29,7 @@ from hermes_cli.profile_channels import (
 from hermes_cli.relay_plugin_cutover import RELAY_PLUGINS_CONFIG_ENV
 from hermes_cli.relay_plugin_migrate import LEGACY_RELAY_EXPORT_ENV_VARS, migrate_profile_relay_env
 from hermes_cli.web_server_profiles import _fallback_profile_dicts
+from tests.hermes_cli._relocation_helpers import seed_two_spellings
 
 # NOTE: ``hermes_cli.config`` is imported at MODULE scope on purpose. Its import graph probes the
 # toolchain with subprocesses (``ver``, ``git``) before the per-test ``home_io_guard`` fixture wraps
@@ -89,8 +90,11 @@ def test_clone_strip_edits_the_migrated_env_and_leaves_the_root_copy_alone(tmp_p
     cloned profile's env in place. Aimed at the root spelling it edits the stale copy and leaves the
     live ``state/.env`` bot token intact — the duplicate-bot collision the strip exists to prevent."""
     profile = tmp_path / "profiles" / "bot2"
-    _write(profile / "state" / ".env", "OPENAI_API_KEY=sk-model\nTELEGRAM_BOT_TOKEN=111:live\n")
-    _write(profile / ".env", "TELEGRAM_BOT_TOKEN=stale-root-copy\n")
+    seed_two_spellings(
+        profile, ".env", "state/.env",
+        legacy_text="TELEGRAM_BOT_TOKEN=stale-root-copy\n",
+        declared_text="OPENAI_API_KEY=sk-model\nTELEGRAM_BOT_TOKEN=111:live\n",
+    )
 
     stripped = strip_channel_settings(profile, include_state=False)
 
@@ -112,8 +116,11 @@ def test_channel_ownership_reads_the_migrated_env(tmp_path):
     profile the answer lives in ``state/.env``; reading the root copy instead reports the stale
     platform (``discord``) and misses the live one (``telegram``)."""
     profile = tmp_path / "profiles" / "bot2"
-    _write(profile / "state" / ".env", "TELEGRAM_BOT_TOKEN=111:live\n")
-    _write(profile / ".env", "DISCORD_BOT_TOKEN=stale-root-copy\n")
+    seed_two_spellings(
+        profile, ".env", "state/.env",
+        legacy_text="DISCORD_BOT_TOKEN=stale-root-copy\n",
+        declared_text="TELEGRAM_BOT_TOKEN=111:live\n",
+    )
 
     assert channel_platforms_configured(profile) == ["telegram"]
 
@@ -124,10 +131,16 @@ def test_shared_credentials_compares_the_migrated_envs(tmp_path):
     ``state/.env`` reports "no shared bot" for exactly the pair that shares one."""
     source = tmp_path / "profiles" / "default"
     clone = tmp_path / "profiles" / "bot2"
-    _write(source / "state" / ".env", "TELEGRAM_BOT_TOKEN=111:shared\n")
-    _write(source / ".env", "TELEGRAM_BOT_TOKEN=111:source-root\n")
-    _write(clone / "state" / ".env", "TELEGRAM_BOT_TOKEN=111:shared\n")
-    _write(clone / ".env", "TELEGRAM_BOT_TOKEN=111:clone-root\n")
+    seed_two_spellings(
+        source, ".env", "state/.env",
+        legacy_text="TELEGRAM_BOT_TOKEN=111:source-root\n",
+        declared_text="TELEGRAM_BOT_TOKEN=111:shared\n",
+    )
+    seed_two_spellings(
+        clone, ".env", "state/.env",
+        legacy_text="TELEGRAM_BOT_TOKEN=111:clone-root\n",
+        declared_text="TELEGRAM_BOT_TOKEN=111:shared\n",
+    )
 
     assert shared_channel_credentials(clone, source) == ["telegram"]
 
@@ -163,8 +176,11 @@ def test_send_loads_the_migrated_env(ambient_home, monkeypatch):
     ``tests/hermes_cli/test_send_cmd.py::test_help_and_empty_list_hint_name_the_resolved_home``;
     ``argparse`` construction cannot run here because the home guard refuses the portable CPython
     locale catalog this checkout's interpreter resolves into."""
-    _write(ambient_home / "state" / ".env", "SEND_MIGRATED_MARKER=1\n")
-    _write(ambient_home / ".env", "SEND_ROOT_MARKER=1\n")
+    seed_two_spellings(
+        ambient_home, ".env", "state/.env",
+        legacy_text="SEND_ROOT_MARKER=1\n",
+        declared_text="SEND_MIGRATED_MARKER=1\n",
+    )
     for name in ("SEND_MIGRATED_MARKER", "SEND_ROOT_MARKER", "GATEWAY_MULTIPLEX_PROFILES"):
         monkeypatch.delenv(name, raising=False)
 

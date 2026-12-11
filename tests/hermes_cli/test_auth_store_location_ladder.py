@@ -32,11 +32,12 @@ from pathlib import Path
 
 import pytest
 
-import hermes_cli.auth as auth
+from hermes_cli import auth
 import hermes_cli.main as main_mod
 # Collection-time imports, for the same reason as ``hermes_cli.main`` above: a module imported
 # inside a test body is policed by the per-test home-I/O guard, which refuses paths outside the
 # worktree (P16). Neither import is under test here; the readers below are.
+from tests.hermes_cli._relocation_helpers import seed_two_spellings
 from tui_gateway import server as tui_server
 
 
@@ -71,8 +72,10 @@ def _both_copies(home: Path, root_doc: dict, state_doc: dict) -> tuple[Path, Pat
     so a reader that regressed to a root join fails on the CONTENT, not merely on the path it
     hands back: identical bytes at both spellings would pass either way.
     """
-    return (_write_doc(home / "auth.json", root_doc),
-            _write_doc(home / "state" / "auth.json", state_doc))
+    return seed_two_spellings(
+        home, "auth.json", "state/auth.json",
+        legacy_text=json.dumps(root_doc), declared_text=json.dumps(state_doc),
+    )
 
 
 def test_relocated_store_is_resolved_when_it_exists(home):

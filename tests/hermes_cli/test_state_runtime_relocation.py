@@ -43,7 +43,12 @@ from hermes_cli.layout_migration import (
 )
 from hermes_constants import get_hermes_db_lock_path, get_hermes_home, get_hermes_home_path
 
-from tests.hermes_cli._relocation_helpers import declared, make_profile_home
+from tests.hermes_cli._relocation_helpers import (
+    assert_reader_coverage,
+    declared,
+    make_profile_home,
+    seed_populated_legacy,
+)
 
 STATE = "state"
 RUNTIME = "runtime"
@@ -225,10 +230,7 @@ def test_every_repointed_reader_covers_every_relocated_entry():
     whose file silently stopped being found. Both are the same bug, so they are asserted
     together: neither set may gain a member the other lacks.
     """
-    assert set(_READERS) | _READERLESS == _RELOCATED, (
-        f"uncovered: {sorted(_RELOCATED - set(_READERS) - _READERLESS)}, "
-        f"orphaned: {sorted(set(_READERS) - _RELOCATED)}"
-    )
+    assert_reader_coverage(_READERS, _RELOCATED, _READERLESS)
 
 
 @pytest.mark.parametrize("name", sorted(set(_READERS) - _LADDER_READERS))
@@ -275,13 +277,7 @@ def test_a_file_still_at_the_old_root_is_still_served(home, name):
     stub never shadows the canonical one. Without this an upgrade that lands before the
     migration strands every state and runtime file on the machine.
     """
-    legacy = home / name
-    legacy.parent.mkdir(parents=True, exist_ok=True)
-    if name in _DIR_READERS:
-        legacy.mkdir()
-        (legacy / "carried-over").write_text("x", encoding="utf-8")
-    else:
-        legacy.write_text('{"carried": "over"}', encoding="utf-8")
+    legacy = seed_populated_legacy(home, name, as_dir=name in _DIR_READERS)
     if name in _SIBLING_OF:
         (home / _SIBLING_OF[name]).write_text("{}", encoding="utf-8")
     assert _READERS[name]() == legacy

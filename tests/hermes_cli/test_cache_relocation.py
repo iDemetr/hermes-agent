@@ -37,7 +37,12 @@ from hermes_cli.layout_migration import (
 CACHE_CATEGORY = "cache"
 from hermes_constants import get_hermes_cache_path
 
-from tests.hermes_cli._relocation_helpers import declared, make_profile_home
+from tests.hermes_cli._relocation_helpers import (
+    assert_reader_coverage,
+    declared,
+    make_profile_home,
+    seed_populated_legacy,
+)
 
 
 def _declared(name: str) -> str:
@@ -148,10 +153,7 @@ def test_every_repointed_reader_covers_every_cache_entry():
     asserted together: neither set may have a member the other lacks.
     """
     declared = {entry.relpath for entry in category_relocations(layout.PROFILE, CACHE_CATEGORY)}
-    assert set(_ALL_READERS) == declared, (
-        f"uncovered: {sorted(declared - set(_ALL_READERS))}, "
-        f"orphaned: {sorted(set(_ALL_READERS) - declared)}"
-    )
+    assert_reader_coverage(_ALL_READERS, declared)
 
 
 @pytest.mark.parametrize("name", sorted(_READERS))
@@ -186,15 +188,9 @@ def test_a_cache_file_still_at_the_old_path_is_still_served(home, name):
     read, an empty stub never shadows the canonical one. Without this an upgrade that
     lands before the migration strands every cache on the machine.
     """
-    legacy = home / name
-    legacy.parent.mkdir(parents=True, exist_ok=True)
-    if name in _DIR_READERS:
-        legacy.mkdir()
-        (legacy / "carried-over").write_text("x", encoding="utf-8")
-        assert _ALL_READERS[name]() == legacy
-    else:
-        legacy.write_text('{"carried": "over"}', encoding="utf-8")
-        assert _ALL_READERS[name]() == legacy
+    legacy = seed_populated_legacy(home, name, as_dir=name in _DIR_READERS)
+    assert _ALL_READERS[name]() == legacy
+    if name not in _DIR_READERS:
         assert get_hermes_cache_path(name).read_text(encoding="utf-8") == '{"carried": "over"}'
 
 

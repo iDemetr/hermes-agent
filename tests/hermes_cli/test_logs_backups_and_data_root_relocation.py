@@ -63,7 +63,7 @@ from hermes_cli.layout_migration import (
 from hermes_home_layout_check import check_home
 from hermes_constants import get_data_root_path, get_hermes_home_path
 
-from tests.hermes_cli._relocation_helpers import make_profile_home
+from tests.hermes_cli._relocation_helpers import assert_reader_coverage, make_profile_home
 
 LOGS = "logs"
 BACKUPS = "backups"
@@ -550,17 +550,11 @@ _DATA_RELOCATED = _relocated(layout.DATA, RELOCATED_DATA_ROOT_CATEGORIES)
 
 
 def test_every_profile_reader_covers_every_relocated_profile_entry():
-    assert set(_PROFILE_READERS) | _PROFILE_READERLESS == _PROFILE_RELOCATED, (
-        f"uncovered: {sorted(_PROFILE_RELOCATED - set(_PROFILE_READERS) - _PROFILE_READERLESS)}, "
-        f"orphaned: {sorted(set(_PROFILE_READERS) - _PROFILE_RELOCATED)}"
-    )
+    assert_reader_coverage(_PROFILE_READERS, _PROFILE_RELOCATED, _PROFILE_READERLESS)
 
 
 def test_every_data_reader_covers_every_data_root_entry():
-    assert set(_DATA_READERS) | _DATA_READERLESS == _DATA_RELOCATED, (
-        f"uncovered: {sorted(_DATA_RELOCATED - set(_DATA_READERS) - _DATA_READERLESS)}, "
-        f"orphaned: {sorted(set(_DATA_READERS) - _DATA_RELOCATED)}"
-    )
+    assert_reader_coverage(_DATA_READERS, _DATA_RELOCATED, _DATA_READERLESS)
 
 
 def test_install_id_is_machine_payload_while_the_spawn_ledger_is_data_root_state():
