@@ -34,12 +34,15 @@ def _load():
 
 
 def _isolated_generator(tmp_path: Path, monkeypatch):
-    """Point the generator at a tmp tree and drop the operator-side targets.
+    """Point the generator at a tmp tree, operator-side copy included.
 
     Every test that calls ``write``/``check`` goes through here, so no test can reach
-    the operator's ``.agents`` copy.
+    a committed target or the operator's ``.agents`` copy.
     """
     module = _load()
+    monkeypatch.setattr(module, "json_target_path", lambda: tmp_path / "home-layout.contract.json")
+    monkeypatch.setattr(module, "sh_include_path", lambda: tmp_path / "home-layout.sh")
+    monkeypatch.setattr(module, "ps1_include_path", lambda: tmp_path / "home-layout.ps1")
     monkeypatch.setattr(
         module, "EXTRA_TARGETS", {tmp_path / "home-layout-contract.md": module.render_contract}
     )
@@ -53,6 +56,32 @@ def test_render_contract_is_byte_identical_across_calls():
     module = _load()
 
     assert module.render_contract().encode("utf-8") == module.render_contract().encode("utf-8")
+
+
+def test_committed_shell_includes_are_exactly_what_the_tables_render():
+    """The staleness gate for the two files the shims source mid-update.
+
+    A generated include that nobody regenerates is a hand-written copy with a comment
+    pretending otherwise, and the shim would then read a path the tables no longer declare.
+    """
+    module = _load()
+
+    for path, render in (
+        (module.sh_include_path(), module.render_sh_include),
+        (module.ps1_include_path(), module.render_ps1_include),
+    ):
+        assert path.read_bytes() == render().encode("utf-8"), (
+            f"{path.name} does not match what hermes_home_layout.py renders; "
+            "run python scripts/generate_home_layout_contract.py"
+        )
+
+
+def test_the_shell_includes_are_check_guarded_targets():
+    """``--check`` has to see them, or CI cannot notice a table edit that skipped the shell."""
+    module = _load()
+    targets = set(module._targets())
+
+    assert {module.sh_include_path(), module.ps1_include_path()} <= targets, sorted(map(str, targets))
 
 
 def test_render_mentions_every_declared_category_and_pinned_identity_file():
@@ -142,8 +171,8 @@ def test_importing_the_generator_writes_nothing():
     it. An import-time write would rewrite a declared output during collection, with
     no way to notice.
 
-    Only the declared output targets are snapshotted, by mtime as well as bytes: a rewrite
-    of already-current content leaves the bytes identical, so mtime is what makes this more
+    Every declared target is snapshotted, by mtime as well as bytes: a rewrite of
+    already-current content leaves the bytes identical, so mtime is what makes this more
     than a tautology.
     """
     module = _load()
@@ -151,7 +180,7 @@ def test_importing_the_generator_writes_nothing():
     def snapshot():
         return {
             str(path): (path.stat().st_mtime_ns, path.read_bytes()) if path.exists() else None
-            for path in module.EXTRA_TARGETS
+            for path in module._targets()
         }
 
     before = snapshot()

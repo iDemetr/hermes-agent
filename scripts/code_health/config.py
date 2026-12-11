@@ -47,20 +47,14 @@ SINGLE_PROFILE = TESTS + ("scripts/*", "skills/*", "optional-skills/*", "evals/*
 
 # Files that still join a relocatable home entry onto a home. HX014 is silent on them; every
 # entry must have at least one real site (asserted by tests/scripts/test_hx014_home_layout.py),
-# so the list can only shrink: remove the file when its last site is fixed.
-_HOME_LAYOUT_BURN_DOWN = (
-    "agent/auxiliary_client.py",
-    "agent/context_references.py",
-    "gateway/shutdown_flush.py",
-    "hermes_cli/backup.py",
-    "hermes_cli/env_loader.py",
-    "hermes_cli/left_core_migration.py",
-    "hermes_cli/web_server_gateway.py",
-    "hermes_cli/welcome_trial.py",
-    "hermes_state.py",
-    "tools/kanban_tools.py",
-    "ui-tui/scripts/native_canonical_probe.py",
-)
+# so the list can only shrink: remove the file when its last site is fixed. EMPTY: every real
+# site is fixed and every correct one carries its own `# health: allow HX014 -- <why>`.
+_HOME_LAYOUT_BURN_DOWN = ()
+# Files that still spell a profile CATEGORY (``home / "logs"``) or carry a `get_hermes_dir` pair
+# the contract does not declare. HX015 is silent on them; every entry must have a real site
+# (tests/scripts/test_hx015_category_join.py), so the list can only shrink. TD-24 owns the sweep;
+# this card introduced the seam and the gate.
+_CATEGORY_BURN_DOWN = ()
 @dataclass(frozen=True)
 class Rule:
     id: str
@@ -128,8 +122,28 @@ RULES: tuple[Rule, ...] = (
          "`get_hermes_home_path(\"<name>\", category=\"<cat>\", home=...)`"
          " (`hermes_constants`): the contract relocates this name -- its destination differs"
          " from the name -- while `home / \"<name>\"` stays the home-root path the rest of the"
-         " process no longer reads", "ast",
+         " process no longer reads. EXCEPTION (D11): a store that has its own ladder takes it,"
+         " never this resolver -- `state.db` -> `hermes_state.default_db_path_for(home)`,"
+         " `auth.json` -> `hermes_cli.auth.auth_store_path_for(home)` / `_auth_file_path()`,"
+         " `.env` -> `hermes_constants.default_env_path_for(home)` / `get_env_path()`. The"
+         " generic resolver prefers a populated root copy; for these three that splits the"
+         " reader from the writer (the CLI opens the stale store while the gateway writes"
+         " `state/`), and for the spool it loses queued messages. DEPTH 2 (TD-13): a"
+         " `<home>/<category>/<name>` join (or a `get_hermes_home_path(...)`/`get_hermes_dir(...)`"
+         " + segment) must be a declared second-level name -- `get_hermes_deep_path(\"<cat>/<name>\")`"
+         " for a file a reader resolves, or a declared subtree/container for a directory its owner"
+         " generates (`hermes_home_layout_deep._DEEP_ENTRIES`); inventing `<category>/<anything>/` is"
+         " what the arm flags", "ast",
          exclude=SINGLE_PROFILE + ("hermes_constants.py",) + _HOME_LAYOUT_BURN_DOWN),
+    Rule("HX015", "profile category joined by hand", "`get_hermes_category_path(\"<name>\")`"
+         " (`hermes_constants`): a first-level directory of the profile home is a contract row,"
+         " not a literal. A hand-written `home / \"logs\"` works until the category moves, and"
+         " then the move is a sweep of every reader -- the failure HX014 fixed one level down."
+         " A directory grouping inside a category takes `get_hermes_subcategory_path(\"<a>/<b>\")`."
+         " The `get_hermes_dir(old, new)` pair likewise comes from"
+         " `hermes_home_layout.LEGACY_ALIASES`, never from two call-site strings: a pair the table"
+         " does not hold raises at runtime and is reported here.", "ast",
+         exclude=SINGLE_PROFILE + ("hermes_constants.py",) + _CATEGORY_BURN_DOWN),
     Rule("HX002", "new HERMES_* environment variable", "behavioural settings go in"
          " config.yaml, secrets through the secret scope; `.env` is for credentials only",
          "ast", exclude=SINGLE_PROFILE),

@@ -11,12 +11,16 @@ the inventory grows.
 
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
 
 import pytest
 
 import hermes_home_layout as layout
 import hermes_home_layout_check as checker
+import hermes_home_layout_deep as deep
+from hermes_home_layout_safety import CONFLICT_JOURNAL_NAME
 
 _SIDES = layout.sides()
 
@@ -104,6 +108,10 @@ def test_a_home_holding_exactly_the_contract_reports_nothing(tmp_path, side):
 
     assert report.misplaced == ()
     assert report.undeclared == ()
+    assert report.duplicates == ()
+    assert report.shadows == ()
+    assert report.conflicts == ()
+    assert report.retired == ()
     assert report.unmanaged == ()
     assert report.legacy == ()
     assert not report.is_failure
@@ -398,3 +406,248 @@ def test_an_install_root_reports_one_undeclared_and_one_misplaced_entry(tmp_path
     assert report.is_failure
     assert "a-file-no-table-accounts-for" in report.render()
     assert broken in report.render()
+
+
+# --- duplicates, shadows, the conflict journal and the retired list (TD-23) ---------------
+#
+# The three pairs this section was written against were measured on a live profile: one
+# relocation populated on both sides (``telemetry``), one orphan address no resolver returns
+# (``runtime``/``state/runtime``) and one cross-sided collision no table covers
+# (``bot_relay``/``state/bot_relay``). Every fixture below picks its names from the tables the
+# same way, because a test that hardcoded one pair would keep passing after the pair moved.
+
+
+def _populate(path: Path) -> None:
+    """Give *path* content in the shape it already has: a file, or a file inside a directory."""
+    if path.is_dir():
+        (path / "content.bin").write_bytes(b"x")
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x")
+
+
+def _relocated_row(side: str) -> tuple[str, str]:
+    """A placement row that actually moves its name -- not an identity row."""
+    return next((name, target) for name, target in sorted(layout.root_entries(side).items()) if target != name)
+
+
+def _unowned_category(side: str) -> str:
+    """A declared category no wildcard second-level row owns wholesale, so it is safe to descend."""
+    owned = {
+        row.path.strip("/").split("/", 1)[0]
+        for row in deep.deep_entries(side)
+        if row.path.strip("/").endswith("/*")
+    }
+    return next(name for name in layout.category_names(side) if name not in owned)
+
+
+def _declared_name_belonging_elsewhere(side: str, category: str) -> str:
+    """A declared home-root name whose destination is NOT under *category* and is not placed anywhere.
+
+    The exclusion set is the CHECKER's own, not a second copy of it: the fixture's job is to
+    produce a path the module really considers unplaced, and a test that re-derived that set
+    would be asserting against its own arithmetic.
+    """
+    _names, placed, _owned = checker._shadow_sets()
+    return next(
+        name
+        for name, target in sorted(layout.root_entries(side).items())
+        if name != category
+        and target.split("/", 1)[0] != category
+        and f"{category}/{name}" not in placed
+    )
+
+
+def test_a_relocation_populated_on_both_sides_is_a_duplicate_and_names_the_served_copy(tmp_path):
+    """Two populated copies of one relocation, and the resolver serves the root one.
+
+    ``telemetry`` was the live case: ``logs/layout-conflicts.json`` says the migration refused to
+    merge, and ``root-copy-wins`` means the disk serves the copy the contract calls misplaced. The
+    report has to say WHICH copy a reader gets, or "duplicate" understates it -- moving the
+    destination is not the fix when the root copy is the live one.
+    """
+    side = layout.PROFILE
+    home = _contract_home(tmp_path, side)
+    name, target = _relocated_row(side)
+    _populate(home / name)
+    _populate(home / target)
+
+    report = checker.check_home(side, home)
+
+    assert report.duplicates == (checker.Duplicate(name, target, name),)
+    assert report.is_failure
+    assert target in report.render(), "the report has to name the destination, not just the pair"
+    assert report.as_dict()["duplicates"] == [
+        {"name": name, "destination": target, "serves": name}
+    ]
+
+
+def test_one_populated_copy_is_not_a_duplicate(tmp_path):
+    """The half-done migration must stay a ``misplaced`` finding and not become a duplicate.
+
+    Both conditions are load-bearing: an empty destination is a stub the migration created, and
+    calling that state "two copies" would make every started move look like a merge conflict.
+    """
+    side = layout.PROFILE
+    home = _contract_home(tmp_path, side)
+    name, _target = _relocated_row(side)
+    _populate(home / name)
+
+    report = checker.check_home(side, home)
+
+    assert report.duplicates == ()
+    assert [entry.name for entry in report.misplaced] == [name]
+
+
+def test_a_declared_name_under_a_category_it_does_not_belong_to_is_a_shadow(tmp_path):
+    """The orphan a re-relocation leaves: a former destination, addressless, at depth 2.
+
+    Invisible to every other bucket because the validator never walks below the root, and it is
+    exactly the shape ``state/runtime`` had on the live profile.
+    """
+    side = layout.PROFILE
+    home = _contract_home(tmp_path, side)
+    category = _unowned_category(side)
+    name = _declared_name_belonging_elsewhere(side, category)
+    (home / category / name).mkdir()
+
+    report = checker.check_home(side, home)
+
+    assert report.shadows == (checker.Shadow(f"{category}/{name}", name),)
+    assert report.is_failure
+    assert f"{category}/{name}" in report.render()
+    assert report.as_dict()["shadows"] == [{"path": f"{category}/{name}", "declared_by": name}]
+
+
+def test_a_retired_path_is_still_reported_and_stops_being_a_failure(tmp_path, monkeypatch):
+    """A retired row is a decision, not silence: the line moves buckets and is still printed."""
+    side = layout.PROFILE
+    home = _contract_home(tmp_path, side)
+    category = _unowned_category(side)
+    name = _declared_name_belonging_elsewhere(side, category)
+    (home / category / name).mkdir()
+    row = layout.RetiredPath(f"{category}/{name}", "the operator keeps the old copy", "2026-11-12")
+    monkeypatch.setattr(layout, "retired_paths", lambda s: (row,) if s == side else ())
+
+    report = checker.check_home(side, home)
+
+    assert report.shadows == ()
+    assert report.retired == (checker.Retired(row.path, row.reason),)
+    assert not report.is_failure
+    assert row.path in report.render(), "retired is a decision, not a second way to hide a path"
+
+
+def test_a_declared_second_level_path_is_not_a_shadow_of_its_own_basename(tmp_path):
+    """A declared deep row is PLACED: the path it names is where it belongs by definition."""
+    side = layout.PROFILE
+    home = _contract_home(tmp_path, side)
+    names = checker._shadow_sets()[0]
+    row = next(
+        entry
+        for entry in deep.deep_entries(side)
+        if not entry.path.endswith("/*") and entry.path.rsplit("/", 1)[-1] in names
+    )
+    (home / row.path).mkdir(parents=True)
+
+    report = checker.check_home(side, home)
+
+    assert report.shadows == (), f"{row.path!r} is a declared second-level path, not an orphan"
+
+
+def test_a_declared_subgroup_is_not_a_shadow_even_when_its_name_is_declared_elsewhere(tmp_path):
+    """``cache/models`` is placed as a grouping, so the collision with a category name is not a finding.
+
+    Without the subcategory half of the exclusion set this fires, because ``models`` IS a declared
+    name on the data side -- the exact false positive that would make the arm useless.
+    """
+    side = layout.PROFILE
+    home = _contract_home(tmp_path, side)
+    subcategory = deep.subcategories(side)[0]
+    (home / subcategory.name).mkdir(parents=True, exist_ok=True)
+
+    report = checker.check_home(side, home)
+
+    assert report.shadows == ()
+
+
+def test_a_wildcard_row_owns_its_category_so_its_children_are_never_shadows(tmp_path):
+    """``skills/*`` says the category's children are the feature's, not the contract's."""
+    side = layout.PROFILE
+    owned = next(
+        row.path.strip("/")[:-2]
+        for row in deep.deep_entries(side)
+        if row.path.strip("/").endswith("/*")
+    )
+    home = _contract_home(tmp_path, side)
+    declared = next(name for name in sorted(checker._shadow_sets()[0]) if name)
+    (home / owned / declared).mkdir()
+
+    report = checker.check_home(side, home)
+
+    assert report.shadows == ()
+
+
+def test_a_linked_category_is_judged_by_name_and_never_walked_into(tmp_path):
+    """``lsp`` and ``pets`` are junctions into a shared tree; their children are not this home's."""
+    side = layout.PROFILE
+    home = _contract_home(tmp_path, side)
+    category = _unowned_category(side)
+    name = _declared_name_belonging_elsewhere(side, category)
+    outside = tmp_path / "a-shared-tree"
+    outside.mkdir()
+    (outside / name).mkdir()
+    (home / category).rmdir()
+    try:
+        os.symlink(outside, home / category, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("this host cannot create a directory symlink without elevation")
+
+    report = checker.check_home(side, home)
+
+    assert report.shadows == ()
+
+
+def test_the_frozen_conflict_journal_is_reported_without_failing_the_home(tmp_path):
+    """The journal is written on every CLI start and read by nobody; this is the reader.
+
+    It is the REASON behind a duplicate, not a second verdict: the duplicate is what fails the
+    home, and counting the same pair twice would make the verdict line a lie.
+    """
+    home = _contract_home(tmp_path, layout.PROFILE)
+    lines = ["b (protected: r; destination y)", "a (protected: r; destination y)"]
+    (home / "logs" / CONFLICT_JOURNAL_NAME).write_text(
+        json.dumps({"conflicts": lines}), encoding="utf-8"
+    )
+
+    report = checker.check_home(layout.PROFILE, home)
+
+    assert report.conflicts == ("a (protected: r; destination y)", "b (protected: r; destination y)")
+    assert not report.is_failure
+    assert "protected" in report.render()
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["{not json", json.dumps({"conflicts": "not a list"}), json.dumps([1, 2])],
+    ids=["truncated", "wrong-type", "not-an-object"],
+)
+def test_a_journal_this_check_cannot_read_is_silence_rather_than_a_crash(tmp_path, content):
+    """A half-written journal is caught mid-write by design; failing a home over it would be worse than silence."""
+    home = _contract_home(tmp_path, layout.PROFILE)
+    (home / "logs" / CONFLICT_JOURNAL_NAME).write_text(content, encoding="utf-8")
+
+    report = checker.check_home(layout.PROFILE, home)
+
+    assert report.conflicts == ()
+    assert not report.is_failure
+
+
+def test_an_empty_directory_at_the_root_is_still_undeclared(tmp_path):
+    """A bare stub no table declares is the residue a test run against a real home leaves."""
+    home = _contract_home(tmp_path, layout.PROFILE)
+    (home / "stub-from-a-test-run").mkdir()
+
+    report = checker.check_home(layout.PROFILE, home)
+
+    assert report.undeclared == ("stub-from-a-test-run",)
+    assert report.is_failure

@@ -84,27 +84,54 @@ PROFILE_CATEGORIES: tuple[Category, ...] = (
     Category("plugins", "Installed plugins and their install metadata.", False),
     Category("cron", "Scheduled jobs, job locks, execution ledger.", False),
     Category("hooks", "User hooks.", False),
-    # `checkpoints` is not a category: the /rollback shadow store lives in
-    # `backups/checkpoints`, moved as a unit (git internals), named by the
-    # `backups/checkpoints` Subcategory; the home-root spelling stays reportable as
-    # `misplaced` until migrated. `state-snapshots` is not a category either: quick
-    # snapshots merge into the `backups/` root (not `backups/state-snapshots`), so
-    # each lands at `backups/<snapshot-id>/`. Extensionless names merge as `unit`:
-    # the destination copy wins, the source is dropped whole -- merging by timestamp
-    # would pair one snapshot's database with another's manifest.
-    # `backups` is the prune root, and this store is the largest tree in a real
-    # profile, so merging it under `backups` gives it the right retention story;
-    # apart it inherited the wrong one (a full `hermes backup` prune target).
-    # The destination spelling matches the `state.db` `.bak` row (`backups`) on
-    # purpose: one place for recoverable copies. `lsp`'s docs already describe the
-    # staging dir as fully Hermes-owned and removed on a profile reset.
-    # `lsp` IS disposable: a regenerable staging tree rebuilt by the named command
-    # `agent.lsp.install.try_install` -> `_install_npm` (`npm install --prefix
-    # <home>/lsp`; Go recipes stage via `GOBIN` into the same tree). Caveats:
-    # `lsp.install_strategy=manual|off` only probes, so deletion is permanent;
-    # `lsp.package_manager=pnpm|yarn` uninstalled fails closed (no npm fallback);
-    # reinstall downloads ~36 MB inside the LSP warmup timeout and may time out on
-    # first editor open (latency cost, not data loss).
+    # ``checkpoints`` used to be a category of its own. It is not any more, and the reason is
+    # the same one that dissolved ``state-snapshots`` above: a /rollback shadow store is a copy
+    # kept so a previous state can be recovered, which is the whole of what ``backups`` is, and
+    # nothing about the copy distinguished it. Two categories holding the same idea is two
+    # directories the operator has to learn, and here the split cost something measurable -- the
+    # checkpoint store is by far the largest tree on a real profile, so it was the one a full
+    # ``hermes backup`` most wanted to prune, and ``backups`` is the prune root. A store
+    # outside it inherited the wrong retention story.
+    #
+    # NOT a rename of a FILE either: it is a directory of git internals, moved as a unit.
+    # ``hermes_home_layout_deep.Subcategory`` carries the declaration for ``backups/checkpoints`` so
+    # the destination is named by the contract rather than inferred, and the row in
+    # :data:`PROFILE_ROOT_ENTRIES` keeps the home-root spelling reportable as ``misplaced`` on a
+    # home the migration has not reached -- the ``pending_messages`` argument, one level down.
+    # ``state-snapshots`` used to be a category of its own, one level up from here. It is not
+    # any more, and the reason is that it was not a different KIND of thing: a pre-update quick
+    # snapshot is a copy kept so a previous state can be recovered, which is the whole of what
+    # ``backups`` is, and nothing about the copy distinguished it. Two directories holding the
+    # same idea is one directory the operator has to learn, and the split bought nothing -- the
+    # full-archive writer already prunes by name prefix and the snapshot pruner already skips
+    # anything that is not a snapshot, so the two retention policies could not collide even
+    # while they lived apart.
+    #
+    # This is the same destination the ``state.db``-derived ``.bak`` row above already carries
+    # (``DerivedEntry("state.db", "", ".bak", "backups")``), and reusing that spelling is the
+    # point: a second one would have put a backup artefact under a category whose declared
+    # purpose had to be rewritten to mention it.
+    # Disposable, which it was not declared to be. This is a REGENERABLE staging tree, not
+    # author content: ``agent.lsp.install.try_install`` -> ``_install_npm`` runs
+    # ``npm install --prefix <home>/lsp`` (and a Go recipe stages through ``GOBIN`` into the
+    # same tree), so the named step that rebuilds it is a command, not an act of authorship.
+    # Measured on this machine: 36.9 MB, 7525 files, containing exactly ``pyright`` and
+    # ``yaml-language-server`` -- the two npm recipes and nothing else, no user data anywhere
+    # in it. ``website/docs/user-guide/features/lsp.md`` already says the staging dir is fully
+    # Hermes-owned and is removed on a profile reset, so the old claim contradicted the docs
+    # as well as the installer.
+    #
+    # Three caveats, one line each, because "disposable" is a licence to delete and the
+    # operator should know what it costs:
+    #   * with ``lsp.install_strategy`` set to ``manual`` or ``off``, ``try_install`` only
+    #     PROBES for an existing binary, so deleting the tree is permanent -- nothing reinstalls
+    #     it, and the profile has no language servers until the user installs them.
+    #   * with ``lsp.package_manager`` set to ``pnpm`` or ``yarn`` and that manager not
+    #     installed, ``_install_npm`` fails closed rather than falling back to npm, so a
+    #     re-install is not guaranteed either; it is a supply-chain policy, not an oversight.
+    #   * a re-install costs 36 MB of download INSIDE the LSP warmup timeout, so the first
+    #     editor open after a wipe can time out where it used to succeed. That is a latency
+    #     cost, not data loss -- but it is the cost an operator is choosing.
     Category("lsp", "Regenerable npm staging tree for language servers: node_modules plus the linked binaries in bin/.", True),
     Category("desktop", "Desktop app per-profile state.", False),
     Category("gateway-service", "Generated service wrappers (gateway.cmd/.vbs).", False),
@@ -120,13 +147,37 @@ PROFILE_CATEGORIES: tuple[Category, ...] = (
         False,
     ),
     Category("pastes", "Debug pastes and pending pastes.", True),
-    # Only writer is `tools/write_approval.py::stage_write`:
-    # `pending/<memory|skills>/<id>.json` -- staged AUTHORED content awaiting
-    # `/memory pending` or `/skills pending` review, applied only on approval.
-    # Approving replays the write; declining does not recover the proposal either,
-    # so the file in the directory IS the artifact while it waits.
-    # It exists nowhere else and nothing regenerates it, so it is NOT disposable:
-    # a profile reset must not silently wipe unreviewed writes.
+    # DECLARED IN PLACE, not moved under ``pastes/``, and the reason is not tidiness: the
+    # directory is Desktop's staging area for large plain-text pastes, and its path is part of a
+    # promise two other subsystems make. ``agent/context_references.py::_resolve_path`` admits an
+    # ``@file:`` attachment outside the chat's cwd ONLY from ``<home>/composer-pastes``, and
+    # ``tools/credential_files.py`` mounts that same spelling into remote sandboxes (#110174).
+    # A relocation row would also break every already-persisted message whose ref spells the old
+    # path, and the migration policy rescues rather than rewrites history. So the contract records
+    # the name where the writers put it; the two paste categories are distinct payloads --
+    # ``pastes/`` is the CLI/TUI debug-paste ledger, this one is Desktop's attachment staging.
+    Category(
+        "composer-pastes",
+        "Desktop's staged large text pastes: composer-pastes/pasted_content_*.txt, written by "
+        "apps/desktop/electron/composer-paste.ts and attached as @file:.",
+        True,
+    ),
+    # The purpose this replaced described a queue of submitters, and there is no such thing in
+    # this tree. The one writer is ``tools/write_approval.py::stage_write``, and it writes
+    # ``pending/<subsystem>/<id>.json`` for exactly two subsystems -- ``memory`` and ``skills``
+    # -- holding STAGED CONTENT that is waiting for a person: ``/memory pending`` and
+    # ``/skills pending`` review it, approve it, and the write is replayed. So this is
+    # unreviewed AUTHORED TEXT sitting in a directory whose "Disposable: Yes" column used to
+    # invite a wipe.
+    #
+    # That is lossy, and the loss is silent. On this machine
+    # ``profiles/job-hunter/pending/memory/0ac2403a.json`` holds two hand-written memory
+    # edits -- a reworded scope-boundary entry and a new presentation-expectation entry,
+    # written by the background-review consolidation and never yet approved -- and the text in
+    # that file exists nowhere else. Nothing regenerates it: the consolidation proposed it once,
+    # and the proposal is the artifact. A reviewer who declines it has not recovered it either.
+    # Hence ``False``, which also means a profile reset stops being a one-key operation while
+    # this directory is non-empty, and that is the correct trade.
     Category(
         "pending",
         "Staged authored content awaiting /memory pending or /skills pending review: "
@@ -271,86 +322,6 @@ INSTALL_CATEGORIES: tuple[Category, ...] = (
 )
 
 
-@dataclass(frozen=True)
-class Subcategory:
-    """A named grouping of entries INSIDE one declared category.
-
-    A category is the contract's top-level unit, and it answers "which directory". A
-    subcategory answers the second question a path string cannot: "which of the rows that
-    land in that directory belong together, and what are they". ``cache/models/`` is the case
-    that forced the concept -- it existed as a directory before anything declared it, purely
-    because five home-root rows happened to point into it, and the resulting split tracked
-    arrival order rather than meaning.
-
-    Deliberately NOT a second placement mechanism. ``entries`` holds home-root entry NAMES,
-    never paths, and each of those names already carries its destination in
-    :data:`PROFILE_ROOT_ENTRIES`. The two tables therefore answer different questions about
-    one fact, and :func:`subcategory_disagreements` is what keeps them answering it about the
-    SAME fact -- a row placed inside a declared subcategory that the subcategory does not
-    list, or a subcategory listing a row placed somewhere else, is a grouping nobody agreed
-    on, which is the state this class exists to end.
-
-    ``name`` is the category-relative path (``cache/models``) and ``parent`` is the declared
-    category it must sit inside, kept separately so a typo cannot silently invent a top-level
-    directory: the agreement check rejects a subcategory whose parent is not a category of
-    this side.
-    """
-
-    name: str
-    parent: str
-    purpose: str
-    entries: tuple[str, ...]
-
-
-# Second-level groupings; only `cache/models` is declared. It holds FETCHED
-# PROVIDER CATALOGS plus derived capability metadata (models offered, context
-# lengths, capabilities) -- NOT local measurements: `local_endpoint_probes.json`
-# and `image_token_costs.json` are learned locally, keyed by endpoint, and stay
-# loose in `cache/`.
-_SUBCATEGORIES: dict[str, tuple[Subcategory, ...]] = {
-    PROFILE: (
-        Subcategory(
-            "cache/models",
-            "cache",
-            "Fetched provider model catalogs and the capability metadata derived from them: "
-            "which models a provider offers, their context lengths, and what they can do.",
-            (
-                # Five home-root entries already pointing into `cache/models/`.
-                "models_dev_cache.json", "models_dev_cache.etag",
-                "provider_models_cache.json", "ollama_cloud_models_cache.json",
-                "context_length_cache.yaml",
-                # Seven catalog files grouped into `cache/models/`.
-                "openrouter_model_metadata.json", "endpoint_model_metadata.json",
-                "reasoning_caps.json", "nous_recommended_cache.json",
-                "model_catalog.json", "openrouter_curated_catalog.json",
-                "router_catalog.json",
-            ),
-        ),
-        # `backups/checkpoints` subcategory: the /rollback shadow store merged into
-        # `backups` and moved as one unit (no second-pass relocation). Declared so the
-        # destination is named in the contract and validator -- a literal
-        # `"backups/checkpoints"` in a placement row would be invisible to both, and an
-        # operator listing `backups/` must tell the live shadow store from an archive.
-        Subcategory(
-            "backups/checkpoints",
-            "backups",
-            "The /rollback shadow store: one git object database deduplicated across every "
-            "working directory this profile has snapshotted (refs/hermes/<hash16> per project, "
-            "store/ the shared git internals, .last_prune the auto-prune marker). A checkpoint "
-            "is a copy kept so an earlier turn can be recovered, which is what backups/ is for; "
-            "it is the LARGEST tree in a real profile, and the one whose size is why "
-            "'hermes checkpoints prune' exists.",
-            ("checkpoints",),
-        ),
-    ),
-    # Data-root `models/` is DOWNLOADED WEIGHTS -- distinct from the profile-side
-    # catalog cache, hence no shared name. No other data-root grouping yet.
-    DATA: (),
-    # Install-root `cache/`/`tools/` are partial downloads / fetched runtimes --
-    # further distinct meanings of those names. No install-root grouping yet.
-    INSTALL: (),
-}
-
 _CATEGORIES: dict[str, tuple[Category, ...]] = {
     PROFILE: PROFILE_CATEGORIES,
     DATA: DATA_ROOT_CATEGORIES,
@@ -390,8 +361,11 @@ PROFILE_ROOT_ENTRIES: dict[str, str] = {
     "plugin_toolset_keys.json": "cache/plugin_toolset_keys.json",
     "schema_columns.json": "cache/schema_columns.json",
     "tool_discovery_cache.json": "cache/tool_discovery_cache.json",
-    # Local measurements keyed by endpoint, NOT provider catalogs -- they stay
-    # loose in `cache/`, outside the `cache/models/` grouping (see `_SUBCATEGORIES`).
+    # Local measurements keyed by endpoint, NOT provider catalogs: ``local_endpoint_probes.json``
+    # ("was this base_url reachable at time T") and ``image_token_costs.json`` ("what did this
+    # model@host actually charge per image"). Both stay loose in ``cache/`` rather than joining
+    # the ``cache/models/`` grouping (see hermes_home_layout_deep._SUBCATEGORIES): the grouping holds fetched catalogs
+    # and capability metadata, and these two are learned locally by this process.
     "local_endpoint_probes.json": "cache/local_endpoint_probes.json",
     "image_token_costs.json": "cache/image_token_costs.json",
     # Rows because a subsystem `mkdir`s them on first use, and `merge_tree` merges
@@ -670,10 +644,32 @@ DATA_ROOT_ENTRIES: dict[str, str] = {
     "platforms": "platforms",
     # `logs` (install-wide receipts) declared in place -- see its category row.
     "logs": "logs",
-    # `desktop-plugins` category identity row: a declared category is exempt from
-    # `misplaced` by name; listing it keeps it from reporting `undeclared`. Every
-    # reader resolves a bare literal off the data root (`desktopPluginsRoot()`), so
-    # this buys the declaration, not a placement.
+    # The one CHILD of that category the contract places by name, and it is a row rather than a
+    # second-level grouping because every owner of it needs the whole path, not a grouping to
+    # describe: ``hermes_cli.update_receipt``, ``pm.receipt`` and ``update_handoff`` write it,
+    # ``hermes pm status`` reads it, and three desktop modules plus both desktop-update shims read
+    # ``latest.json`` out of it. Until this row existed each of those spelled
+    # ``<root>/logs/update_receipts`` by hand -- eleven sites in four languages, which is the
+    # surface TD-5's step 6 exists to close.
+    #
+    # Declared RELOCATABLE although nothing has ever written a copy at the data ROOT: a
+    # ``name -> name`` row would exempt the root spelling from the check, and the point of the row
+    # is that a reader asks for the name instead of re-spelling the destination. A stale root copy
+    # (if one ever appears) is then reported ``misplaced`` and carried by the ordinary data-root
+    # ``logs`` pass instead of being stranded.
+    #
+    # The per-PROFILE spelling is a different name on a different side and stays readable only:
+    # ``update_receipt._legacy_profile_receipt_dir`` is the ladder rung for an install that has
+    # not migrated, and nothing writes there.
+    "update_receipts": "logs/update_receipts",
+    # The ``name -> name`` CATEGORY row, for the reason every other category row on this side is
+    # one: ``desktop-plugins`` is a declared category, so it is exempt from the misplaced bucket by
+    # its own name, and listing it means a reader sees it as declared rather than as an
+    # ``undeclared`` regression. Every reader resolves it as a bare literal off the data root
+    # (``DESKTOP_PLUGINS_DIR`` joined onto ``hermesHome`` in ``fs-ipc.ts``'s
+    # ``desktopPluginsRoot()``, and the same constant joined by the install, remove and reconcile
+    # paths), so a destination spelled here would be a claim about code this table cannot see --
+    # what it buys is the declaration, not the placement.
     "desktop-plugins": "desktop-plugins",
     "cache": "cache",
     "state": "state",
@@ -1051,9 +1047,47 @@ UNMANAGED_ENTRIES: dict[str, tuple[str, ...]] = {
     INSTALL: (".machine-root-migrated.json", ".pytest_cache", "AGENTS.md"),
 }
 
-# The `get_hermes_dir(new_subpath, old_name)` pairs the codebase knows, as a
-# contract copy so the validator can prove no call site invents an undeclared
-# pair, and a future rename is a one-line change.
+@dataclass(frozen=True)
+class RetiredPath:
+    """A ``<category>/<name>`` path the operator has RETIRED: its presence is expected, not a failure.
+
+    The shape this exists for is TD-23's second pair: a relocation whose destination was moved
+    again leaves the PREVIOUS destination populated and addressless. Nothing points at it, no
+    resolver returns it, and no table row covers it -- so the validator's only honest verdict would
+    be "a stray path", which is exactly wrong for a directory the operator has decided to keep.
+    Naming it here moves the report line from ``shadow`` to ``retired``.
+
+    It is NOT a ratchet and NOT a baseline. There is no counter, no per-file tuple, and no
+    "only shrinks" mechanic: a path retired here that disappears and comes back is still reported
+    as retired, because the point is the REPORT, not preventing the reappearance. Deleting the
+    directory is the operator's call, and so is adding a row; the layout engine never merges,
+    moves or removes a retired path.
+
+    ``since`` is an ISO date, not a timestamp: the question a later reader asks is "was this
+    already retired when I hit it", and a day is the precision that answers it.
+    """
+
+    path: str
+    reason: str
+    since: str
+
+
+#: Retired paths per side, spelled relative to that side's root (``state/runtime``).
+#: EMPTY ON PURPOSE at the time this table landed (TD-23): the three pairs it was measured
+#: against -- ``telemetry``/``state/telemetry``, ``runtime``/``state/runtime`` and
+#: ``platforms/relay``/``state/bot_relay`` -- are all still unreconciled, and what happens to
+#: each is an operator decision with data in it, not a validator's. A row is added when the
+#: operator decides to keep the path where it is; until then the check keeps reporting it.
+RETIRED_LAYOUT_PATHS: dict[str, tuple[RetiredPath, ...]] = {
+    PROFILE: (),
+    DATA: (),
+    INSTALL: (),
+}
+
+# The ``get_hermes_dir(new_subpath, old_name)`` pairs the codebase already knows,
+# as a contract copy. It exists so the validator can prove no call site invents a
+# pair that is not declared here, and so a future rename is a one-line change
+# instead of a grep.
 LEGACY_ALIASES: tuple[tuple[str, str], ...] = (
     ("image_cache", "cache/images"),
     ("audio_cache", "cache/audio"),
@@ -1122,8 +1156,12 @@ _LAZY_CATEGORIES: dict[str, dict[str, str]] = {
         "cache": "model catalogs and tool spill: written on first use, safe to wipe",
         "pending-messages": "outbound messages buffered by a shutdown that has not happened",
         "pastes": "a debug paste exists only once something has pasted",
-        # Written by `write_approval.stage_write` the first time memory/skills proposes
-        # a gated write; nothing else creates it (no "submitters" exist).
+        # The desktop's own staging dir: ``writeComposerPaste`` mkdirs it on the first large paste
+        # and nothing else creates it, so a CLI-only home never has it.
+        "composer-pastes": "the desktop app's first large-text paste (composer-paste.ts mkdirs it)",
+        # Not "submitters awaiting approval" -- there are no submitters in this tree. It is
+        # written by ``tools/write_approval.stage_write`` the first time a gated subsystem
+        # (memory or skills) proposes a write for review, and nothing else creates it.
         "pending": "a staged memory or skills write exists only once one has been proposed",
         "backups": "the first backup, pre-update archive, quick snapshot or /rollback turn writes it",
         "desktop": "the desktop app creates its own on launch, not the CLI",
@@ -1206,6 +1244,12 @@ def identity_files(side: str) -> tuple[str, ...]:
     return _IDENTITY_FILES[side]
 
 
+def retired_paths(side: str) -> tuple[RetiredPath, ...]:
+    """Paths of *side* the operator has retired — reported by the validator, never enforced."""
+    _require_side(side)
+    return RETIRED_LAYOUT_PATHS[side]
+
+
 def markers(side: str) -> tuple[str, ...]:
     """Names Hermes writes at the home root of *side* to be read by a person, not by code."""
     _require_side(side)
@@ -1271,76 +1315,6 @@ def classify_derived(side: str, name: str) -> tuple[str | None, str] | None:
             continue
         return entry.category, entry.base
     return None
-
-
-def subcategories(side: str) -> tuple[Subcategory, ...]:
-    """The declared second-level groupings of *side*, in declaration order."""
-    _require_side(side)
-    return _SUBCATEGORIES[side]
-
-
-def classify_subcategory(side: str, name: str) -> Subcategory | None:
-    """The subcategory that OWNS home-root entry *name*, or ``None``.
-
-    Keyed on the home-root NAME, not on the destination: ``models_dev_cache.json`` is owned
-    by ``cache/models`` even though its row places it at a renamed ``models_dev.json``, and
-    answering the other way round would make a renamed entry the one entry in a grouping that
-    belongs to nothing.
-    """
-    _require_side(side)
-    for subcategory in _SUBCATEGORIES[side]:
-        if name in subcategory.entries:
-            return subcategory
-    return None
-
-
-def subcategory_disagreements(side: str) -> tuple[str, ...]:
-    """Where :data:`_SUBCATEGORIES` and :data:`_ROOT_ENTRIES` disagree about one entry.
-
-    Both directions, because they are one defect: a second-level grouping that exists in one
-    table and not the other is a grouping nobody has actually agreed on, and the path strings
-    still render and the validator still passes. The specific cases are a subcategory whose
-    ``parent`` is not a category of this side (a typo that would invent a top-level
-    directory), a subcategory listing a name that is not a home-root entry, a subcategory
-    listing a name placed somewhere else, one name claimed by two subcategories, and a row
-    placed inside a declared subcategory that the subcategory does not list.
-
-    Read by the contract generator, which refuses to render a page over a grouping that does
-    not hold. It is a statement about the TABLES, not about a home, so the validator does not
-    report it: a table defect is fixed here, and a home is fixed by the migration.
-    """
-    _require_side(side)
-    placements = _ROOT_ENTRIES[side]
-    problems: list[str] = []
-    owner: dict[str, str] = {}
-    for subcategory in _SUBCATEGORIES[side]:
-        if not is_category(side, subcategory.parent) or subcategory.name.split("/", 1)[0] != subcategory.parent:
-            problems.append(
-                f"{subcategory.name!r} names parent {subcategory.parent!r}, which is not a declared "
-                f"{side} category"
-            )
-        for name in subcategory.entries:
-            if name in owner:
-                problems.append(
-                    f"{name!r} is claimed by both {owner[name]!r} and {subcategory.name!r}"
-                )
-                continue
-            owner[name] = subcategory.name
-            target = placements.get(name)
-            if target is None:
-                problems.append(f"{subcategory.name} lists {name!r}, which is not a {side} home-root entry")
-            elif not (target == subcategory.name or target.startswith(subcategory.name + "/")):
-                problems.append(
-                    f"{name!r} is placed at {target!r}, which is not inside {subcategory.name!r}"
-                )
-    for name, target in placements.items():
-        for subcategory in _SUBCATEGORIES[side]:
-            if (target == subcategory.name or target.startswith(subcategory.name + "/")) \
-                    and name not in subcategory.entries:
-                problems.append(
-                    f"{name!r} is placed at {target!r}, but {subcategory.name} does not list it"
-                )
-    return tuple(problems)
 
 
 def is_unmanaged(side: str, name: str) -> bool:
