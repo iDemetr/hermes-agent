@@ -63,6 +63,8 @@ from hermes_cli.layout_migration import (
 from hermes_home_layout_check import check_home
 from hermes_constants import get_data_root_path, get_hermes_home_path
 
+from tests.hermes_cli._relocation_helpers import make_profile_home
+
 LOGS = "logs"
 BACKUPS = "backups"
 PLATFORMS = "platforms"
@@ -498,12 +500,7 @@ def _a2a_audit_record(home: Path) -> Path:
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
-    """A profile home the process actually resolves, with an identity marker on it."""
-    root = tmp_path / "data" / "profiles" / "default"
-    root.mkdir(parents=True)
-    (root / "config.yaml").write_text("telemetry: {}\n", encoding="utf-8")
-    monkeypatch.setenv("HERMES_HOME", str(root))
-    return root
+    return make_profile_home(tmp_path, monkeypatch, rel_parts=("data", "profiles", "default"))
 
 
 @pytest.fixture

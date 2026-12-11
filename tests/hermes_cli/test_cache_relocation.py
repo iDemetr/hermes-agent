@@ -37,14 +37,11 @@ from hermes_cli.layout_migration import (
 CACHE_CATEGORY = "cache"
 from hermes_constants import get_hermes_cache_path
 
+from tests.hermes_cli._relocation_helpers import declared, make_profile_home
+
 
 def _declared(name: str) -> str:
-    """The category-relative home the contract gives *name*."""
-    resolved = layout.classify(layout.PROFILE, name)
-    assert resolved is not None and resolved[0] == CACHE_CATEGORY, (
-        f"{name!r} is not a {CACHE_CATEGORY}-category entry; the expectation below would be vacuous"
-    )
-    return resolved[1]
+    return declared(layout.PROFILE, name, (CACHE_CATEGORY,))
 
 
 # Every reader this change repointed, paired with the production function that resolves
@@ -139,12 +136,7 @@ _ALL_READERS = {**_READERS, **_DIR_READERS}
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
-    """A profile home the process actually resolves, with an identity marker on it."""
-    root = tmp_path / "profile"
-    root.mkdir()
-    (root / "config.yaml").write_text("moa:\n  save_traces: true\n", encoding="utf-8")
-    monkeypatch.setenv("HERMES_HOME", str(root))
-    return root
+    return make_profile_home(tmp_path, monkeypatch, config_text="moa:\n  save_traces: true\n")
 
 
 def test_every_repointed_reader_covers_every_cache_entry():

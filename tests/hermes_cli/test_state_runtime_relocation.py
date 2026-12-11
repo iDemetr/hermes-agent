@@ -43,18 +43,15 @@ from hermes_cli.layout_migration import (
 )
 from hermes_constants import get_hermes_db_lock_path, get_hermes_home, get_hermes_home_path
 
+from tests.hermes_cli._relocation_helpers import declared, make_profile_home
+
 STATE = "state"
 RUNTIME = "runtime"
 MOVED_CATEGORIES = (STATE, RUNTIME)
 
 
 def _declared(name: str) -> str:
-    """The category-relative home the contract gives the home-root entry *name*."""
-    resolved = layout.classify(layout.PROFILE, name)
-    assert resolved is not None and resolved[0] in MOVED_CATEGORIES, (
-        f"{name!r} is not a {MOVED_CATEGORIES!r} entry; the expectation below would be vacuous"
-    )
-    return resolved[1]
+    return declared(layout.PROFILE, name, MOVED_CATEGORIES)
 
 
 def _reader_set() -> dict[str, object]:
@@ -85,9 +82,9 @@ def _reader_set() -> dict[str, object]:
         )._db_path(),
         "response_store.db": lambda: get_hermes_home_path("response_store.db", category=STATE),
         "memory_store.db": lambda: get_hermes_home_path("memory_store.db", category=STATE),
-        "honcho.json": lambda: importlib.import_module(
-            "plugins.memory.honcho.client"
-        ).honcho_config_path(),
+        # honcho.json has no reader entry here: the honcho provider left the tree for the
+        # plugin catalog (hermes-plugins-rescue), so no in-tree callable resolves it. The
+        # contract row itself stays pinned by test_home_layout_contract.py.
         "mem0.json": lambda: get_hermes_home_path("mem0.json", category=STATE),
         "telemetry": lambda: get_hermes_home_path("telemetry", category=STATE),
         "local-patches.stamp": lambda: importlib.import_module(
@@ -179,7 +176,9 @@ def _reader_set() -> dict[str, object]:
 # tree finds only the contract, two transfer lists and tests that seed the dead name. It is
 # reported rather than deleted: the contract is not this commit's to prune, and a row with no
 # writer is harmless to move.
-_READERLESS = frozenset({".update_check"})
+# ``honcho.json`` joined it when the honcho provider left the tree for the plugin
+# catalog: no in-tree reader remains, and the contract row stays pinned elsewhere.
+_READERLESS = frozenset({".update_check", "honcho.json"})
 
 # ``spawn-ledger.json`` was a member of the coverage set above while it was a PROFILE ``runtime/``
 # row. It is not any more: it is declared on the DATA side at ``state/spawn-ledger.json``
@@ -215,15 +214,7 @@ _SIBLING_OF = {"gateway.lock": "gateway.pid"}
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
-    """A profile home the process actually resolves, with an identity marker on it."""
-    root = tmp_path / "profile"
-    root.mkdir()
-    (root / "config.yaml").write_text("telemetry: {}\n", encoding="utf-8")
-    monkeypatch.setenv("HERMES_HOME", str(root))
-    # The sandbox reader honours this override; a machine that sets it would otherwise send the
-    # expectation to a path the home fixture never made.
-    monkeypatch.delenv("TERMINAL_SANDBOX_DIR", raising=False)
-    return root
+    return make_profile_home(tmp_path, monkeypatch, delenv=("TERMINAL_SANDBOX_DIR",))
 
 
 def test_every_repointed_reader_covers_every_relocated_entry():
