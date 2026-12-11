@@ -10,8 +10,34 @@ import pytest
 # ---------------------------------------------------------------------------
 
 @pytest.fixture
-def hermes_home(tmp_path, monkeypatch):
-    """Set up an isolated HERMES_HOME with minimal logs."""
+def install_root(tmp_path, monkeypatch):
+    """An isolated INSTALL root — the machine-owned payload side of the layout contract.
+
+    ``HERMES_INSTALL_DIR`` has to be pinned before anything resolves the install root, because
+    ``desktop.log`` is written by the Electron main process ABOVE every profile. Leaving the
+    variable unpinned does not merely change where the fixture writes: the reader resolves the
+    developer's real install tree, and a miss there is indistinguishable from a miss on a box
+    that never ran the app.
+    """
+    root = tmp_path / "hermes_install"
+    (root / "logs").mkdir(parents=True)
+    monkeypatch.setenv("HERMES_INSTALL_DIR", str(root))
+    return root
+
+
+@pytest.fixture(autouse=True)
+def isolated_install_root(install_root):
+    """No test in this file may read or write the real install root's ``logs/``."""
+    return install_root
+
+
+@pytest.fixture
+def hermes_home(tmp_path, monkeypatch, install_root):
+    """Set up an isolated HERMES_HOME with minimal logs, plus the install root's desktop.log.
+
+    ``desktop.log`` is created under ``install_root``, where the resolver points — writing it
+    under the profile home would make these tests pin the divergence they exist to catch.
+    """
     home = tmp_path / ".hermes"
     home.mkdir()
     monkeypatch.setenv("HERMES_HOME", str(home))
@@ -33,7 +59,8 @@ def hermes_home(tmp_path, monkeypatch):
     (logs_dir / "gui.log").write_text(
         "2026-04-12 17:00:12 INFO hermes_cli.web_server: dashboard request\n"
     )
-    (logs_dir / "desktop.log").write_text(
+    # The desktop main process writes here, not under the profile home.
+    (install_root / "logs" / "desktop.log").write_text(
         "2026-04-12 17:00:15 INFO desktop: backend spawned\n"
     )
 
@@ -136,16 +163,16 @@ class TestMissingLogNote:
         assert snap.full_text is None
         assert snap.tail_text == "(file not found)"
 
-    def test_client_written_log_names_its_writer_and_path(self, hermes_home):
+    def test_client_written_log_names_its_writer_and_path(self, hermes_home, install_root):
         from hermes_cli.debug import _capture_log_snapshot
 
-        (hermes_home / "logs" / "desktop.log").unlink()
+        (install_root / "logs" / "desktop.log").unlink()
 
         snap = _capture_log_snapshot("desktop", tail_lines=10)
         assert snap.full_text is None
         assert "not on this host" in snap.tail_text
         # The reader needs the path to collect by hand on the client machine.
-        assert str(hermes_home / "logs" / "desktop.log") in snap.tail_text
+        assert str(install_root / "logs" / "desktop.log") in snap.tail_text
 
     def test_present_client_log_is_captured_normally(self, hermes_home):
         """A local backend still reads desktop.log — the note is only for a miss."""
@@ -155,24 +182,64 @@ class TestMissingLogNote:
         assert "backend spawned" in snap.tail_text
         assert "not on this host" not in snap.tail_text
 
-    def test_empty_client_log_is_empty_not_absent(self, hermes_home):
+    def test_empty_client_log_is_empty_not_absent(self, hermes_home, install_root):
         """An empty file means the app ran and logged nothing — a different fact."""
         from hermes_cli.debug import _capture_log_snapshot
 
-        (hermes_home / "logs" / "desktop.log").write_text("")
+        (install_root / "logs" / "desktop.log").write_text("")
 
         snap = _capture_log_snapshot("desktop", tail_lines=10)
         assert snap.tail_text == "(file empty)"
 
-    def test_report_carries_the_note_for_a_remote_backend(self, hermes_home):
+    def test_report_carries_the_note_for_a_remote_backend(self, hermes_home, install_root):
         """The uploaded report — what people paste into support — must explain it."""
         from hermes_cli.debug import collect_debug_report
 
-        (hermes_home / "logs" / "desktop.log").unlink()
+        (install_root / "logs" / "desktop.log").unlink()
 
         report = collect_debug_report(log_lines=10, dump_text="dump\n")
         assert "--- desktop.log" in report
         assert "not on this host" in report
+
+
+class TestLogSides:
+    """``desktop`` is a machine artefact; every other log is written under one profile.
+
+    ``_primary_log_path`` used to re-derive ``get_hermes_home() / "logs"`` for all of them, so
+    the desktop log was looked for in a directory no writer ever creates — and the miss was
+    reported as "not on this host" rather than as the wrong path. Both readers now go through
+    ``logs._log_dir``; these assertions fail the moment either side re-joins the profile home.
+    """
+
+    def test_the_desktop_log_resolves_under_the_install_root(self, hermes_home, install_root):
+        from hermes_constants import get_install_root_dir
+        from hermes_cli.debug import _primary_log_path
+
+        path = _primary_log_path("desktop")
+        assert path == install_root / "logs" / "desktop.log"
+        assert path.is_relative_to(get_install_root_dir())
+        assert not path.is_relative_to(hermes_home), (
+            "the desktop log must not be joined onto the profile home — it exists for the "
+            "boot before any profile is established"
+        )
+
+    def test_the_agent_log_resolves_under_the_profile_home(self, hermes_home, install_root):
+        from hermes_cli.debug import _primary_log_path
+
+        path = _primary_log_path("agent")
+        assert path == hermes_home / "logs" / "agent.log"
+        assert path.is_relative_to(hermes_home)
+        assert not path.is_relative_to(install_root), (
+            "a per-profile log that escapes the profile home is the same drift in reverse"
+        )
+
+    def test_both_readers_resolve_one_path(self, hermes_home):
+        """``hermes logs`` and ``hermes debug`` must not derive the location independently."""
+        from hermes_cli.debug import _primary_log_path
+        from hermes_cli.logs import LOG_FILES, _log_dir
+
+        for name in LOG_FILES:
+            assert _primary_log_path(name) == _log_dir(name) / LOG_FILES[name], name
 
 
 

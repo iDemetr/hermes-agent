@@ -38,14 +38,14 @@ def test_clock_gate_due_when_never_run(homed):
 
 
 def test_clock_gate_not_due_within_interval(homed, monkeypatch):
-    marker = homed / "plugin-update-checks"
-    marker.mkdir()
-    (marker / "last-run").write_text("x", encoding="utf-8")
+    marker = cad._marker_path()
+    marker.parent.mkdir(parents=True)
+    marker.write_text("x", encoding="utf-8")
     # fresh mtime
     recent = time.time() - 100
     import os
 
-    os.utime(marker / "last-run", (recent, recent))
+    os.utime(marker, (recent, recent))
     assert cad.check_due(now=time.time(), interval_hours=24) is False
 
 
@@ -111,6 +111,6 @@ def test_housekeeping_runs_real_cadence_and_backs_off(homed, monkeypatch, caplog
     saved = receipt.latest()
     assert saved['outcome'] == ('failed' if failed else 'updates-available')
     assert saved['exit_code'] == int(failed)
-    assert (homed / 'plugin-update-checks/last-run').is_file()
+    assert cad._marker_path().is_file()
     if failed:
         assert saved['warnings'][0]['message'] in caplog.text
