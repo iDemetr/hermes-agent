@@ -14,7 +14,7 @@ from contextlib import nullcontext
 
 import pytest
 
-from hermes_cli import update_cmd, update_cmd_fleet, update_cmd_fleet_localpatch as localpatch
+from hermes_cli import update_cmd, update_cmd_fleet, update_cmd_fleet_verify as fleet_verify, update_cmd_fleet_localpatch as localpatch
 
 
 def _call_verify(monkeypatch, migrated, *, state="current"):
@@ -25,9 +25,9 @@ def _call_verify(monkeypatch, migrated, *, state="current"):
         relaunched_profiles=[], externally_supervised_profiles=[], killed_pids=set(),
     )
     snapshot = [{"profile": "default", "pid": 1234, "state": state}]
-    monkeypatch.setattr(update_cmd_fleet, "_print_legacy_units_warning", lambda: None)
+    monkeypatch.setattr(fleet_verify, "_print_legacy_units_warning", lambda: None)
     monkeypatch.setattr(update_cmd, "_surviving_pre_update_serve_runtimes", lambda plan: [])
-    monkeypatch.setattr(update_cmd_fleet, "_collect_fleet_snapshot", lambda o, rows: snapshot)
+    monkeypatch.setattr(fleet_verify, "_collect_fleet_snapshot", lambda o, rows: snapshot)
     monkeypatch.setattr(
         "hermes_cli.gateway_migrate.maybe_auto_migrate_after_update",
         lambda: migrated.append(True),
