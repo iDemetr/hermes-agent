@@ -329,7 +329,8 @@ def _print_nous_401_diagnostics(agent: Any, api_error: Exception) -> None:
     """Nous 401 that survived a credential refresh: likely Portal OAuth expired/revoked,
     no credits, or agent key blocked."""
     from agent.conversation_loop import _print_nous_entitlement_guidance
-    from hermes_constants import display_hermes_home
+    from hermes_cli.auth import auth_store_path_for
+    from hermes_constants import display_hermes_path, get_hermes_home
     _body_text = ""
     try:
         _body = getattr(api_error, "body", None) or getattr(api_error, "response", None)
@@ -352,12 +353,13 @@ def _print_nous_401_diagnostics(agent: Any, api_error: Exception) -> None:
         pass
     if not _print_nous_entitlement_guidance(agent, "Nous model access"):
         _plines(agent, "   Most likely: Portal OAuth expired, account out of credits, or agent key revoked.")
+    store_display = display_hermes_path(auth_store_path_for(get_hermes_home()))
     _plines(
         agent,
         "   Troubleshooting:",
         "     • Re-authenticate: hermes auth add nous",
         "     • Check credits / billing: https://portal.nousresearch.com",
-        f"     • Verify stored credentials: {display_hermes_home()}/auth.json",
+        f"     • Verify stored credentials: {store_display}",
         "     • Switch providers temporarily: /model <model> --provider openrouter",
     )
 

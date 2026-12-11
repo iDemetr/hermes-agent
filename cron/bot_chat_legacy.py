@@ -66,6 +66,7 @@ def _dispose(path: Path, record: dict) -> bool:
     from cron.scheduler_delivery import BOT_CHAT_POLICY_PLATFORM, bot_chat_message
     from gateway.warning_notifications import warning_notifications_enabled
     from hermes_cli.config_effective import load_user_config_effective
+    from hermes_state import default_db_path_for
     from tools.bot_live_delivery import deliver_to_live_owner, find_canonical_live_owner
 
     if reason := _malformed(record):
@@ -73,7 +74,7 @@ def _dispose(path: Path, record: dict) -> bool:
         return True
     home = Path(record["home"]).resolve()
     for_failure = bool(record.get("for_failure"))
-    if not (home / "state.db").is_file():
+    if not default_db_path_for(home).is_file():
         record.update(status="ambiguous", error=f"bot-chat delivery target no longer exists: {home}")
     elif for_failure and not warning_notifications_enabled(
             BOT_CHAT_POLICY_PLATFORM, load_user_config_effective(home / "config.yaml")):

@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, Optional
 
+from hermes_constants import profile_home_for_store
 from hermes_state_common import _RESET_CHILD_SQL, _sql_json_extract
 
 # Same logger the code used before extraction (record parity).
@@ -104,7 +105,7 @@ def _session_mutation_context(request, profile):
     else:
         raise HTTPException(status_code=401, detail='Unauthorized')
     authority = getattr(request.app.state, 'session_authority', None)
-    home = Path(_cron_profile_home(profile)[1]) if profile else Path(_default_db_path()).parent
+    home = Path(_cron_profile_home(profile)[1]) if profile else profile_home_for_store(Path(_default_db_path()))
     capabilities = frozenset({'session:read', 'session:control', 'session:create', 'session:operator'})
     if authority is None:
         if getattr(request.app.state, 'gateway_runner', None) is not None:
@@ -117,7 +118,7 @@ def _session_mutation_context(request, profile):
     from gateway.session_authorities import authority_for_home
     runner = getattr(request.app.state, 'gateway_runner', None)
     owner = authority_for_home(runner, home) if runner is not None else None
-    if owner is None and home.resolve() == Path(authority.db.db_path).parent.resolve():
+    if owner is None and home.resolve() == profile_home_for_store(Path(authority.db.db_path)).resolve():
         owner = authority
     if owner is None:
         raise HTTPException(status_code=403, detail='profile_mismatch')
@@ -214,7 +215,7 @@ async def _mutate_via_gateway_owner(profile, actor, params):
     from hermes_cli.web_server_cron import _cron_profile_home
     from hermes_state import _default_db_path
 
-    home = Path(_cron_profile_home(profile)[1]) if profile else Path(_default_db_path()).parent
+    home = Path(_cron_profile_home(profile)[1]) if profile else profile_home_for_store(Path(_default_db_path()))
     # Discovery is read-only and never starts a gateway.
     discovery = await asyncio.to_thread(discover_gateway_endpoint, home, timeout=1.5)
     endpoint = getattr(discovery, 'endpoint', None)
@@ -309,7 +310,7 @@ def _with_session_maintenance(profile, operation, *args):
     from hermes_cli.web_server_cron import _cron_profile_home
     from hermes_state import _default_db_path
 
-    home = Path(_cron_profile_home(profile)[1]) if profile else Path(_default_db_path()).parent
+    home = Path(_cron_profile_home(profile)[1]) if profile else profile_home_for_store(Path(_default_db_path()))
     try:
         with exclusive_maintenance([home]):
             return operation(*args)
@@ -406,11 +407,11 @@ def _open_session_db_at_path(db_path: Path, *, read_only: bool):
 def _session_db_path_for_profile(profile: Optional[str]) -> Path:
     """state.db path for ``profile`` (None/empty = this process's own)."""
     from hermes_cli.web_server_cron import _cron_profile_home
-    from hermes_state import _default_db_path
+    from hermes_state import _default_db_path, default_db_path_for
 
     if profile:
         _name, home = _cron_profile_home(profile)
-        return Path(home) / "state.db"
+        return default_db_path_for(home)
     return Path(_default_db_path())
 
 
@@ -444,13 +445,20 @@ def _maybe_auto_archive_for_profile(profile: Optional[str]) -> None:
         _last_auto_archive_check[key] = now
 
         from hermes_cli.config import load_config as _load_full_config
-        from hermes_constants import reset_hermes_home_override, set_hermes_home_override
+        from hermes_constants import (
+            profile_home_for_store,
+            reset_hermes_home_override,
+            set_hermes_home_override,
+        )
 
         # The config that governs a store is the one in that store's OWN home. A zero-arg
         # load_config() resolves through the PROCESS HERMES_HOME, so the dashboard swept every
         # profile's sessions with the launch profile's sessions.auto_archive/auto_archive_days —
-        # one profile's retention silently decided another's.
-        profile_home = _session_db_path_for_profile(profile).parent
+        # one profile's retention silently decided another's. ``profile_home_for_store`` rather
+        # than ``.parent``: on a migrated store the parent is the ``state`` category directory, so
+        # ``<profile>/state/config.yaml`` was read (found nothing) and retention fell back to
+        # DEFAULT_CONFIG for every migrated profile.
+        profile_home = profile_home_for_store(_session_db_path_for_profile(profile))
         _home_token = set_hermes_home_override(str(profile_home))
         try:
             cfg = (_load_full_config().get("sessions") or {})

@@ -226,7 +226,9 @@ def _agent_home(agent: Any) -> Optional[Path]:
     """The agent's OWN profile home, or None to use ambient resolution.
     A bound HERMES_HOME ContextVar override wins (the gateway multiplexes
     profiles over one shared session DB and binds the home per turn); else the
-    parent of ``_session_db.db_path`` — ground truth on threads that lost the
+    profile home derived from ``_session_db.db_path`` via
+    ``hermes_constants.profile_home_for_store`` (a relocated store is
+    ``<home>/state/state.db``) — ground truth on threads that lost the
     ContextVar, where ambient resolution would leak the launch profile.
 
     1. Surfaces that multiplex several profiles over ONE shared session DB (the messaging gateway:
@@ -234,7 +236,8 @@ def _agent_home(agent: Any) -> Optional[Path]:
     via ``_profile_runtime_scope`` + ``copy_context``) would otherwise have the db-derived launch home STOMP
     the correctly-bound profile — inverting the leak this helper exists to fix (found by @kshitijk4poor's
     post-merge probe on #86313). 2. Fallback: the home containing the agent's ``_session_db.db_path``
-    (``<home>/state.db``) — ground truth on threads that lost the ContextVar (ContextVars don't propagate
+    (``<home>/state/state.db``, derived with ``hermes_constants.profile_home_for_store``) — ground truth on
+    threads that lost the ContextVar (ContextVars don't propagate
     into ``threading.Thread``), where the unbound build previously fell back to the launch home and leaked
     the default profile's skills/identity into a bot prompt.
     """
@@ -246,8 +249,11 @@ def _agent_home(agent: Any) -> Optional[Path]:
     except Exception:
         pass
     try:
+        from hermes_constants import profile_home_for_store
         db_path = getattr(getattr(agent, "_session_db", None), "db_path", None)
-        return Path(db_path).parent if db_path else None
+        # A relocated store is ``<home>/state/state.db``; the home is one level above the
+        # declared ``state`` category, not the store's own parent.
+        return profile_home_for_store(Path(db_path)) if db_path else None
     except Exception:
         return None
 
