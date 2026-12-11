@@ -333,12 +333,23 @@ fi
 # (issue #19788, PR #19795). The list mirrors the top-level *file*
 # entries of hermes_cli.profile_distribution.USER_OWNED_EXCLUDE plus the
 # runtime lock files; keep them in sync if that set changes.
+#
+# The category-relative spellings are listed BESIDE the root ones, not
+# instead of them: a home the state/runtime relocation has already
+# converged writes them under state/ and runtime/ (hermes_home_layout's
+# PROFILE_ROOT_ENTRIES), and one that has not still writes them here. The
+# [ -e ] guard makes the absent half free.
 for f in \
     auth.json auth.lock .env \
+    state/auth.json state/auth.lock state/.env \
     state.db state.db-shm state.db-wal \
+    state/state.db state/state.db-shm state/state.db-wal \
     hermes_state.db \
     response_store.db response_store.db-shm response_store.db-wal \
     gateway.pid gateway.lock gateway_state.json processes.json \
+    state/gateway_state.json state/processes.json \
+    state/response_store.db state/response_store.db-shm state/response_store.db-wal \
+    runtime/gateway.pid runtime/gateway.lock \
     active_profile; do
     if [ -e "$HERMES_HOME/$f" ]; then
         if refuse_symlinked_path "chown" "$HERMES_HOME/$f"; then
@@ -430,6 +441,11 @@ if [ -f "$HERMES_HOME/.install_method" ]; then
 fi
 
 # --- Seed config files (only on first boot) ---
+# The .env rung the backend reads (size gate: empty state/.env falls to root); all writes below target it.
+_env_file="$HERMES_HOME/.env"
+if [ -s "$HERMES_HOME/state/.env" ]; then
+    _env_file="$HERMES_HOME/state/.env"
+fi
 seed_one() {
     dest=$1
     src=$2
@@ -441,7 +457,10 @@ seed_one() {
         fi
     fi
 }
-seed_one ".env" ".env.example"
+# No root seed while a live state/.env is served (it would sit unread).
+if [ "$_env_file" = "$HERMES_HOME/.env" ]; then
+    seed_one ".env" ".env.example"
+fi
 seed_one "config.yaml" "cli-config.yaml.example"
 seed_one "SOUL.md" "docker/SOUL.md"
 
@@ -471,8 +490,8 @@ seed_one "SOUL.md" "docker/SOUL.md"
 # a generated key written here would silently SHADOW the operator's env
 # key and 401 every client still using the supplied credential.
 if [ -n "${API_SERVER_KEY:-}" ]; then
-    if [ -f "$HERMES_HOME/.env" ] && grep -q '^API_SERVER_KEY=..*' "$HERMES_HOME/.env" 2>/dev/null; then
-        echo "[stage2] Warning: API_SERVER_KEY is set in both the container environment and $HERMES_HOME/.env — the .env value wins at runtime (loaded with override=True)"
+    if [ -f "$_env_file" ] && grep -q '^API_SERVER_KEY=..*' "$_env_file" 2>/dev/null; then
+        echo "[stage2] Warning: API_SERVER_KEY is set in both the container environment and $_env_file — the .env value wins at runtime (loaded with override=True)"
     else
         # The env key is the effective key on this boot (no .env key wins
         # over it). The api_server startup guard refuses keys shorter than
@@ -489,41 +508,41 @@ if [ -n "${API_SERVER_KEY:-}" ]; then
         # override=True and python-dotenv sets the empty string, which fails
         # the api_server's startup guard — the exact silent-cron-loss symptom
         # this hook exists to prevent. Drop it so the operator key wins.
-        if [ -f "$HERMES_HOME/.env" ] && ! refuse_symlinked_path "clean" "$HERMES_HOME/.env"; then
-            sed -i '/^API_SERVER_KEY=$/d' "$HERMES_HOME/.env" 2>/dev/null || true
+        if [ -f "$_env_file" ] && ! refuse_symlinked_path "clean" "$_env_file"; then
+            sed -i '/^API_SERVER_KEY=$/d' "$_env_file" 2>/dev/null || true
         fi
         echo "[stage2] API_SERVER_KEY provided via container environment — skipping generation"
     fi
-elif ! grep -q '^API_SERVER_KEY=..*' "$HERMES_HOME/.env" 2>/dev/null; then
-    if refuse_symlinked_path "append" "$HERMES_HOME/.env"; then
+elif ! grep -q '^API_SERVER_KEY=..*' "$_env_file" 2>/dev/null; then
+    if refuse_symlinked_path "append" "$_env_file"; then
         :
     else
-        if [ ! -f "$HERMES_HOME/.env" ]; then
+        if [ ! -f "$_env_file" ]; then
             # Create an empty, owner-only .env so the append below (and any
             # later runtime save_env_value writes) have a durable target.
             # Created under a restrictive umask so the file is 0600 from the
             # first instant — no touch→chmod window, and no dependence on a
             # silenced chmod succeeding. The chown/chmod block below still
             # re-tightens perms every boot.
-            (umask 077 && as_hermes touch "$HERMES_HOME/.env") 2>/dev/null || true
+            (umask 077 && as_hermes touch "$_env_file") 2>/dev/null || true
         fi
-        if [ -f "$HERMES_HOME/.env" ]; then
+        if [ -f "$_env_file" ]; then
             _gen_key=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
             if [ -n "$_gen_key" ]; then
                 # Drop an empty assignment line if the seed left one behind,
                 # then append the generated key. The append is guarded: on a
                 # read-only volume / full disk it must degrade to the warning
                 # below, not abort the whole stage2 hook under `set -e`.
-                sed -i '/^API_SERVER_KEY=$/d' "$HERMES_HOME/.env" 2>/dev/null || true
-                if printf 'API_SERVER_KEY=%s\n' "$_gen_key" >> "$HERMES_HOME/.env" 2>/dev/null; then
+                sed -i '/^API_SERVER_KEY=$/d' "$_env_file" 2>/dev/null || true
+                if printf 'API_SERVER_KEY=%s\n' "$_gen_key" >> "$_env_file" 2>/dev/null; then
                     echo "[stage2] Generated API_SERVER_KEY for the loopback gateway api_server"
                 else
-                    echo "[stage2] Warning: could not write API_SERVER_KEY to $HERMES_HOME/.env (read-only volume?) — gateway api_server (cron fires) will be unavailable"
+                    echo "[stage2] Warning: could not write API_SERVER_KEY to $_env_file (read-only volume?) — gateway api_server (cron fires) will be unavailable"
                 fi
             fi
             unset _gen_key
         else
-            echo "[stage2] Warning: could not create $HERMES_HOME/.env — gateway api_server (cron fires) will be unavailable"
+            echo "[stage2] Warning: could not create $_env_file — gateway api_server (cron fires) will be unavailable"
         fi
     fi
 fi
@@ -592,7 +611,7 @@ sync_routing_overrides() {
         fi
     done
 }
-sync_routing_overrides "$HERMES_HOME/.env"
+sync_routing_overrides "$_env_file"
 for _profile_dir in "$HERMES_HOME"/profiles/*/; do
     [ -d "$_profile_dir" ] || continue
     sync_routing_overrides "${_profile_dir}.env"
@@ -602,12 +621,12 @@ unset _profile_dir _file _name _value _managed _line _rest _rc
 # .env holds API keys and secrets — restrict to owner-only access. Applied
 # unconditionally (not only on first-seed) so a host-mounted .env that was
 # created with a permissive umask gets tightened on every container start.
-if [ -f "$HERMES_HOME/.env" ]; then
-    if refuse_symlinked_path "chown/chmod" "$HERMES_HOME/.env"; then
+if [ -f "$_env_file" ]; then
+    if refuse_symlinked_path "chown/chmod" "$_env_file"; then
         :
     else
-        chown hermes:hermes "$HERMES_HOME/.env" 2>/dev/null || true
-        chmod 600 "$HERMES_HOME/.env" 2>/dev/null || true
+        chown hermes:hermes "$_env_file" 2>/dev/null || true
+        chmod 600 "$_env_file" 2>/dev/null || true
     fi
 fi
 
@@ -669,13 +688,18 @@ print("[stage2] collected", len(removed), "unused dependency generations")
 # auth.json: bootstrap from env on first boot only. Same semantics as the
 # pre-s6 entrypoint — the [ ! -f ] guard is critical to avoid clobbering
 # rotated refresh tokens on container restart.
-if [ ! -f "$HERMES_HOME/auth.json" ] && [ -n "${HERMES_AUTH_JSON_BOOTSTRAP:-}" ]; then
-    if refuse_symlinked_path "seed" "$HERMES_HOME/auth.json"; then
+# Seed the ladder rung the backend reads: state/auth.json once migrated, else root.
+_auth_store="$HERMES_HOME/auth.json"
+if [ -f "$HERMES_HOME/state/auth.json" ]; then
+    _auth_store="$HERMES_HOME/state/auth.json"
+fi
+if [ ! -f "$_auth_store" ] && [ -n "${HERMES_AUTH_JSON_BOOTSTRAP:-}" ]; then
+    if refuse_symlinked_path "seed" "$_auth_store"; then
         :
     else
-        printf '%s' "$HERMES_AUTH_JSON_BOOTSTRAP" > "$HERMES_HOME/auth.json"
-        chown hermes:hermes "$HERMES_HOME/auth.json" 2>/dev/null || true
-        chmod 600 "$HERMES_HOME/auth.json"
+        printf '%s' "$HERMES_AUTH_JSON_BOOTSTRAP" > "$_auth_store"
+        chown hermes:hermes "$_auth_store" 2>/dev/null || true
+        chmod 600 "$_auth_store"
     fi
 fi
 
@@ -694,19 +718,27 @@ fi
 # local session. Older/incomparable seeds remain no-ops, so leaving the env set
 # cannot roll a healthy rotated token backward. Runs as its own stdlib-only
 # subprocess (no app imports) and always exits 0.
-if [ -f "$HERMES_HOME/auth.json" ] && [ -n "${HERMES_AUTH_JSON_REBOOTSTRAP:-}" ]; then
-    if refuse_symlinked_path "reseed" "$HERMES_HOME/auth.json"; then
+if [ -f "$_auth_store" ] && [ -n "${HERMES_AUTH_JSON_REBOOTSTRAP:-}" ]; then
+    if refuse_symlinked_path "reseed" "$_auth_store"; then
         :
     else
         s6-setuidgid hermes "$INSTALL_DIR/.venv/bin/python" \
             "$INSTALL_DIR/scripts/docker_rebootstrap_nous_session.py" \
-            "$HERMES_HOME/auth.json" \
+            "$_auth_store" \
             || echo "[stage2] Warning: docker_rebootstrap_nous_session.py failed; continuing"
     fi
 fi
 
 # gateway_state.json: declare the gateway's INITIAL supervised state on a
 # fresh volume. Same first-boot-only env-seed pattern as auth.json above.
+#
+# Seeded at state/gateway_state.json, where the reconciler
+# (gateway/status._get_runtime_status_path, resolved through
+# hermes_home_layout's contract) reads it — the root spelling is dead on a
+# converged home, so writing there left the reconciler re-seeding nothing
+# while a file nobody reads sat at the root. The root copy is still checked
+# before seeding: a home that has not been relocated yet serves that copy,
+# and a gateway the operator deliberately stopped must stay stopped.
 #
 # On a blank volume there is no gateway_state.json, so the boot reconciler
 # (cont-init.d/02-reconcile-profiles → container_boot.reconcile_profile_gateways)
@@ -730,14 +762,17 @@ fi
 # Only a literal "running" is honoured (the sole value in the reconciler's
 # _AUTOSTART_STATES); any other value is ignored so a typo can't write a
 # bogus state the reconciler would treat as "no prior state" anyway.
-if [ ! -f "$HERMES_HOME/gateway_state.json" ] && \
+if [ ! -f "$HERMES_HOME/state/gateway_state.json" ] && \
+        [ ! -f "$HERMES_HOME/gateway_state.json" ] && \
         [ "${HERMES_GATEWAY_BOOTSTRAP_STATE:-}" = "running" ]; then
-    if refuse_symlinked_path "seed" "$HERMES_HOME/gateway_state.json"; then
+    if refuse_symlinked_path "seed" "$HERMES_HOME/state/gateway_state.json"; then
         :
     else
-        printf '{"gateway_state":"running"}\n' > "$HERMES_HOME/gateway_state.json"
-        chown hermes:hermes "$HERMES_HOME/gateway_state.json" 2>/dev/null || true
-        chmod 644 "$HERMES_HOME/gateway_state.json"
+        # state/ is a LAZY category: on a blank volume it does not exist yet.
+        mkdir -p "$HERMES_HOME/state"
+        printf '{"gateway_state":"running"}\n' > "$HERMES_HOME/state/gateway_state.json"
+        chown hermes:hermes "$HERMES_HOME/state/gateway_state.json" 2>/dev/null || true
+        chmod 644 "$HERMES_HOME/state/gateway_state.json"
     fi
 fi
 
