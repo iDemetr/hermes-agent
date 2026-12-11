@@ -1572,7 +1572,12 @@ os.environ["_HERMES_GATEWAY"] = "1"
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from hermes_constants import get_hermes_home, get_hermes_home_override, get_process_hermes_home
+from hermes_constants import (
+    get_hermes_home,
+    get_hermes_home_override,
+    get_hermes_home_path,
+    get_process_hermes_home,
+)
 # The PROCESS's own home, never an import-time ContextVar: a multiplexed backend (``hermes serve``)
 # first imports this module lazily from a session's agent build, under that session's routed profile
 # override, and the import-time config bridge below would then latch the secondary's terminal.* and
@@ -1581,7 +1586,6 @@ _hermes_home = get_process_hermes_home()
 
 # Load ~/.hermes/.env first: user-managed env files must override stale shell exports on restart.
 from hermes_cli.env_loader import load_hermes_dotenv
-_env_path = _hermes_home / '.env'
 load_hermes_dotenv(hermes_home=_hermes_home, project_env=Path(__file__).resolve().parents[1] / '.env')
 
 
@@ -1695,9 +1699,11 @@ def _cron_profile_gate(name: str, home: Path) -> bool:
     from gateway.status import get_running_pid, resolve_gateway_liveness
 
     try:
+        profile_dir = Path(home)
         liveness = resolve_gateway_liveness(
-            profile_dir=Path(home), use_cache=False,
-            pid_probe=lambda path: get_running_pid(path, cleanup_stale=False))
+            profile_dir=profile_dir, use_cache=False,
+            pid_probe=lambda path: get_running_pid(
+                path, cleanup_stale=False, expected_home=profile_dir))
     except Exception as exc:
         logger.debug("Cron profile gate probe failed for %s (ticking it): %s", name, exc)
         return True
@@ -3628,7 +3634,7 @@ class GatewayRunner(
             "This is fine if the model already emits host-visible paths, but MEDIA file delivery can fail "
             "for container-local paths like '/workspace/...' or '/output/...'.")
 
-    _VOICE_MODE_PATH = _hermes_home / "gateway_voice_mode.json"
+    _VOICE_MODE_PATH = get_hermes_home_path("gateway_voice_mode.json", category="state", home=_hermes_home)
 
     should_exit_cleanly = property(lambda self: self._exit_cleanly)
     should_exit_with_failure = property(lambda self: self._exit_with_failure)

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from hermes_cli.config import get_hermes_home
+from hermes_constants import get_hermes_home_path
 from utils import atomic_json_write
 
 logger = logging.getLogger(__name__)
@@ -38,11 +39,11 @@ _SLACK_RAW_ID_PREFIXES = ("C0", "D0", "G0")
 
 
 def _directory_path() -> Path:
-    return DIRECTORY_PATH or get_hermes_home() / "channel_directory.json"
+    return DIRECTORY_PATH or get_hermes_home_path("channel_directory.json", category="state")
 
 
 def _aliases_path() -> Path:
-    return CHANNEL_ALIASES_PATH or get_hermes_home() / "channel_aliases.json"
+    return CHANNEL_ALIASES_PATH or get_hermes_home_path("channel_aliases.json", category="state")
 
 
 def _read_json(path: Path) -> Any:

@@ -80,6 +80,7 @@ async def publish_local_auto_prune_notice(authority, ref) -> None:
     from gateway.config import Platform
     from gateway.session_policy import policy_for_source
     from hermes_cli import prune_advisor
+    from hermes_constants import profile_home_for_store
     from hermes_state_runtime import RuntimeStoreError
 
     live = authority.sessions.get(ref.session_id)
@@ -92,7 +93,7 @@ async def publish_local_auto_prune_notice(authority, ref) -> None:
         return
     if policy is None or policy.source not in {"tui", "gui"}:
         return
-    home = Path(authority.db.db_path).parent
+    home = profile_home_for_store(Path(authority.db.db_path))
     if not prune_advisor.notice_due(home, _LOCAL_NOTIFIED):
         return
     _LOCAL_NOTIFIED[str(home)] = time.time()  # in-flight claim: one estimate per home at a time

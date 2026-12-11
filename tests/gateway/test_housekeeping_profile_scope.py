@@ -316,5 +316,9 @@ def test_multiplexed_plugin_update_check_visits_every_served_profiles_plugins(tw
         set_multiplex_active(False)
 
     assert checked == [(a / "plugins", False), (b / "plugins", True)]
-    assert (a / "plugin-update-checks" / "last-run").exists()
-    assert (b / "plugin-update-checks" / "last-run").exists()
+    # The marker directory is declared by the layout contract; ask for it per home rather
+    # than re-spelling a per-home path, so the assertion stays about SCOPE.
+    from hermes_constants import get_hermes_cache_path
+
+    assert (get_hermes_cache_path("plugin-update-checks", home=a) / "last-run").exists()
+    assert (get_hermes_cache_path("plugin-update-checks", home=b) / "last-run").exists()

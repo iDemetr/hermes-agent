@@ -140,6 +140,7 @@ def _prepare(authority, session_id, mcp_only=False, adopt_only=False):
     of a frozen Bot Chat alone, without the config-derived settings (a later open on the same attachment)."""
     from gateway.run import _load_gateway_config
     from gateway.session_policy import SURFACES, restore_policy
+    from hermes_constants import profile_home_for_store
     from hermes_state_local import local_receipt
     from hermes_state_mutation_prepared import policy_picks
     from tools.terminal_scope import build_profile_terminal_scope
@@ -149,7 +150,7 @@ def _prepare(authority, session_id, mcp_only=False, adopt_only=False):
     # A bypass launch never reads the profile; cron, Kanban and room routes are not resumed CLI sessions.
     if old.ignore_user_config or old.source not in SURFACES:
         return None
-    home = Path(authority.db.db_path).resolve().parent
+    home = profile_home_for_store(Path(authority.db.db_path).resolve())
     terminal = {} if mcp_only or adopt_only else build_profile_terminal_scope(home)
     live, picked = _load_gateway_config(home / 'config.yaml'), policy_picks(authority.db, session_id)
     base = old
