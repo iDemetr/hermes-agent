@@ -119,11 +119,10 @@ def _print_fts_optimize_available_notice() -> None:
         return
 
     try:
-        from hermes_constants import get_hermes_home
-        from hermes_state import SessionDB
+        from hermes_state import SessionDB, _default_db_path
     except Exception:
         return
-    db_path = get_hermes_home() / "state.db"
+    db_path = _default_db_path()
     if not db_path.exists():
         return
     try:
@@ -430,7 +429,9 @@ def _verify_and_restore_one_state_db(home: Path, *, label: str) -> None:
     Never raises: a guard that crashes the update tail is worse than what it detects."""
     try:
         from hermes_cli.backup import _quick_snapshot_root, verify_sqlite_integrity
-        state_path = home / "state.db"
+        from hermes_cli.home_data_layout import contract_relpaths
+        from hermes_state import default_db_path_for
+        state_path = default_db_path_for(home)
         if not state_path.exists():
             return
         ok = verify_sqlite_integrity(state_path, check_header=True, run_pragma=True)
@@ -444,8 +445,11 @@ def _verify_and_restore_one_state_db(home: Path, *, label: str) -> None:
             print("  ⚠ No pre-update snapshot for this home")
             return
         for snap_dir in sorted((d for d in snap_root.iterdir() if d.is_dir()), reverse=True):
-            snap_state = snap_dir / "state.db"
-            if not snap_state.exists():
+            snap_state = next(
+                (snap_dir / rel for rel in contract_relpaths("state.db") if (snap_dir / rel).is_file()),
+                None,
+            )
+            if snap_state is None:
                 continue
             if not verify_sqlite_integrity(snap_state, check_header=True, run_pragma=True).get("valid"):
                 continue
@@ -638,7 +642,9 @@ def _verify_state_db_after_snapshot(snapshot_id: str) -> None:
     gateway, Windows filter driver) can corrupt it and we'd otherwise exit 0 silently."""
     from hermes_cli.backup import _quick_snapshot_root, verify_sqlite_integrity
     from hermes_cli.config import get_hermes_home
-    _src_path = get_hermes_home() / "state.db"
+    from hermes_cli.home_data_layout import contract_relpaths
+    from hermes_state import _default_db_path
+    _src_path = _default_db_path()
     if not _src_path.exists():
         return
     _integrity = verify_sqlite_integrity(
@@ -647,8 +653,12 @@ def _verify_state_db_after_snapshot(snapshot_id: str) -> None:
     if _integrity.get("valid"):
         return
     print(f"  ⚠ state.db integrity check FAILED after snapshot: {_integrity.get('message', 'unknown error')}")
-    _snap_state = _quick_snapshot_root(get_hermes_home()) / snapshot_id / "state.db"
-    if not _snap_state.exists():
+    _snap_dir = _quick_snapshot_root(get_hermes_home()) / snapshot_id
+    _snap_state = next(
+        (_snap_dir / rel for rel in contract_relpaths("state.db") if (_snap_dir / rel).is_file()),
+        None,
+    )
+    if _snap_state is None:
         print("  ⚠ Snapshot does not contain state.db (was skipped or too large).")
     elif verify_sqlite_integrity(_snap_state, check_header=True, run_pragma=True).get("valid"):
         print("  ✓ Snapshot copy is valid — continuing update.")
@@ -670,7 +680,7 @@ def _run_quick_snapshots() -> Optional[str]:
         print(f"◆ Pre-update snapshot: {snapshot_id}")
 
     # The code swap + fleet restart touch EVERY profile, so each gets the same snapshot
-    # under its own state-snapshots/. Best-effort per profile.
+    # under its own backups/. Best-effort per profile.
     with _best_effort('Sibling profile snapshots failed: %s'):
         from hermes_cli.backup import create_pre_update_snapshots_all_profiles
         _sibling_snaps = create_pre_update_snapshots_all_profiles(
@@ -742,7 +752,7 @@ def _run_pre_update_backup(args) -> Optional[str]:
     """Run the pre-update backup; return the quick-snapshot id (None when off/failed). Never raises.
 
     ``off`` — nothing. ``quick`` (default) — snapshot of critical small files under
-    ``state-snapshots/``, files over 1 GiB skipped so a bloated state.db can't stall the update.
+    ``backups/``, files over 1 GiB skipped so a bloated state.db can't stall the update.
     ``full`` — quick snapshot PLUS a zip of HERMES_HOME under ``backups/`` (``hermes import``).
 
     Explicit user opt-out is honored fully. See #34600.
@@ -916,6 +926,31 @@ def _print_checkpoint_footprint_notice() -> None:
         print(f"\n\033[1;33mℹ  {notice}\033[0m")
 
 
+def _print_plugin_compat_notice() -> None:
+    """Installed plugins importing paths that the Sep 2026 decomposition scheduled for removal."""
+    from hermes_cli.plugin_compat import compat_report, removal_in_effect, summary_lines
+    lines = summary_lines(compat_report(force=True))
+    if not lines:
+        return
+    colour = "\033[1;31m" if removal_in_effect() else "\033[1;33m"
+    print(f"\n{colour}⚠  {lines[0]}\033[0m\n   {lines[1]}")
+
+
+_log = logging.getLogger(__name__)
+
+
+def log_warn(message: str, *args: object) -> None:
+    """Surface a post-update notice to the operator's terminal, not just the log.
+
+    These steps run after the summary is printed, so a silent warning would
+    leave a half-converged layout with nothing on screen saying so.
+    """
+    text = message % args if args else message
+    with suppress(Exception):
+        print(text, file=sys.stderr)
+    _log.warning(text)
+
+
 def _print_post_update_notices_and_self_heals() -> None:
     """Best-effort notices (FTS optimize, curator) and self-heals (FHS PATH, ACP launcher,
     Windows bin launchers, cua-driver refresh) that run after the summary."""
@@ -928,12 +963,32 @@ def _print_post_update_notices_and_self_heals() -> None:
         from hermes_cli._install_repair import migrate_windows_bin_path
         migrate_windows_bin_path(_m().PROJECT_ROOT)
 
+    def _converge_layout() -> None:
+        # The machine payload follows the install side, but a machine that
+        # accumulated it under its data root still has it there, and the
+        # launcher heal below would write a second copy into the canonical tree
+        # rather than relocate the first. Running it here -- in the same pass
+        # that swapped the code -- is what makes the layout converge once,
+        # instead of leaving a transfer for after every update exit. Idempotent
+        # and a no-op on a single-tree install, so the next run costs a probe.
+        from hermes_cli.layout_migration import migrate_machine_root
+
+        report = migrate_machine_root()
+        if report.conflicts:
+            log_warn(
+                "Layout migration left %d file(s) in place to be resolved by hand: %s",
+                len(report.conflicts), ", ".join(sorted(report.conflicts)),
+            )
+        elif report.changed:
+            log_warn("Moved the machine payload to %s", report.install_root)
+
     for message, step in (
         # v23 FTS layout is opt-in (existing indexes untouched); surface the command here.
         ('FTS optimize notice failed: %s', _print_fts_optimize_available_notice),
         ('Curator first-run notice failed: %s', _print_curator_first_run_notice),
         ('Curator recent-run notice failed: %s', _print_curator_recent_run_notice),
         ('FHS PATH guard check failed: %s', _ensure_fhs_path_guard),
+        ('Layout migration failed: %s', _converge_layout),
         ('CLI launcher exposure failed: %s', lambda: _launchers.expose_cli(_m().PROJECT_ROOT)),
         ('Windows bin launcher migration failed: %s', _migrate_windows_bin_path),
         ('cua-driver refresh failed: %s', _refresh_cua_driver_after_update),

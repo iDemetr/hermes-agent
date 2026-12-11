@@ -242,7 +242,7 @@ def test_quick_snapshot_flags_corrupt_state_db(tmp_path):
     snap_id = create_quick_snapshot(label="conformance", hermes_home=home)
     if snap_id is None:
         return  # refused outright: honest
-    snap_dir = home / "state-snapshots" / snap_id
+    snap_dir = home / "backups" / snap_id
     meta = json.loads((snap_dir / "manifest.json").read_text())
     if "state.db" in meta.get("files", {}):
         copied = snap_dir / "state.db"
