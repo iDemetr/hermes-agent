@@ -23,7 +23,7 @@ import sqlite3
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Optional
 from hermes_dir_acl import make_user_dir
 
 logger = logging.getLogger(__name__)
@@ -75,6 +75,22 @@ def _get_flush_dir():
     return flush_dir
 
 
+def _spool_candidates() -> list[Path]:
+    """Every directory a payload may still be sitting in, without creating either.
+
+    The check that decides whether a profile has anything to replay must not ``mkdir``: a served
+    profile with an empty spool would gain a spool directory on every boot. ``_spool_read_dirs``
+    is the creating form for the recovery pass itself.
+    """
+    from hermes_constants import get_hermes_home, get_hermes_home_path
+    from hermes_home_layout import PROFILE, classify
+
+    category, directory = classify(PROFILE, _SPOOL_NAME)
+    canonical = get_hermes_home() / directory
+    served = get_hermes_home_path(_SPOOL_NAME, category=category)
+    return [canonical] if served == canonical else [canonical, served]
+
+
 def _spool_read_dirs() -> list[Path]:
     """Every directory a payload may still be sitting in: the one writes land in, then the
     pre-relocation root spelling an older build wrote.
@@ -90,9 +106,10 @@ def _spool_read_dirs() -> list[Path]:
     from hermes_constants import get_hermes_home_path
     from hermes_home_layout import PROFILE, classify
 
-    canonical = _get_flush_dir()
+    candidates = _spool_candidates()
+    _get_flush_dir()  # the live-profile guard, plus the canonical directory the pass writes to
     served = get_hermes_home_path(_SPOOL_NAME, category=classify(PROFILE, _SPOOL_NAME)[0])
-    return [canonical] if served == canonical else [canonical, served]
+    return candidates if served == candidates[0] else [candidates[0], served]
 
 
 def _retire_legacy_dir(spool_dirs: list[Path]) -> None:
@@ -108,7 +125,7 @@ def _retire_legacy_dir(spool_dirs: list[Path]) -> None:
             directory.rmdir()
 
 
-def _write_payload(flush_dir: Path, payload: Dict[str, Any]) -> Path:
+def _write_payload(flush_dir: Path, payload: dict[str, Any]) -> Path:
     """Atomically write one private, uniquely named recovery payload; return its path."""
     from utils import atomic_json_write
     final_path = flush_dir / f"pending-{uuid.uuid4().hex}.json"
@@ -521,10 +538,16 @@ def recover_gateway_pending(runner) -> int:
         return recovered
     launch_home = Path(get_hermes_home()).resolve()
     for name, home in _multiplex_profile_homes(runner.config):
-        if Path(home).resolve() == launch_home or not (Path(home) / "pending_messages").is_dir():
+        if Path(home).resolve() == launch_home:
             continue
         token = set_hermes_home_override(str(home))
         try:
+            # The spool's directory is the contract's ``pending-messages`` category, not the
+            # pre-relocation ``pending_messages`` root spelling this loop used to check: that
+            # spelling is absent on a migrated home, so every non-launch profile was skipped and
+            # its queued transcript backlog was never replayed after a restart.
+            if not any(directory.is_dir() for directory in _spool_candidates()):
+                continue
             count, held_back = recover_pending_spool(session_resolver=store.resolve_session_id_for_key)
         except Exception:  # one profile's unreadable spool must not strand the others'
             logger.warning("Pending-message recovery failed for profile %s", name, exc_info=True)
