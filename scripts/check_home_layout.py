@@ -14,10 +14,12 @@ Usage::
     python scripts/check_home_layout.py --home /path/to/home     # a home you name
     python scripts/check_home_layout.py --json                   # machine-readable
 
-Exit status is 1 when the report has misplaced or undeclared entries -- a name in the
-wrong place, or a name no table accounts for -- and 0 otherwise. Unmanaged entries
-(``.git`` and friends) and populated legacy paths are reported but never fail: neither
-is Hermes's to fix, and a check that cried wolf over them would be a check nobody ran.
+Exit status is 1 when the report has misplaced, undeclared, duplicate or shadowed entries --
+a name in the wrong place, a name no table accounts for, a relocation whose two copies both
+hold data, or a declared name sitting under a category it does not belong to -- and 0
+otherwise. Markers, the frozen conflict journal, retired paths, unmanaged entries (``.git``
+and friends) and populated legacy paths are reported but never fail: none of them is
+Hermes's to fix, and a check that cried wolf over them would be a check nobody ran.
 """
 
 from __future__ import annotations
@@ -32,9 +34,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-import hermes_constants  # noqa: E402  (the repo root has to be importable first)
-import hermes_home_layout as layout  # noqa: E402
-import hermes_home_layout_check as checker  # noqa: E402
+import hermes_constants  # the repo root has to be importable first
+import hermes_home_layout as layout
+import hermes_home_layout_check as checker
 
 # The one resolver per side, and each is the authority that already owns it: the profile side
 # is this process's own home (override, ``HERMES_HOME``, platform default, in that order), the

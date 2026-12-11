@@ -17,6 +17,13 @@ from pathlib import Path
 # way and not the other. Read by :func:`get_hermes_home_path`, the one resolver whose
 # destination is a table row rather than a path a caller already knows.
 import hermes_home_layout as home_layout
+import hermes_home_layout_deep as home_layout_deep
+import hermes_home_layout_entities as home_layout_entities
+from hermes_constants_categories import (
+    get_hermes_category_path,
+    get_hermes_path,
+    get_hermes_subcategory_path,
+)
 
 _profile_fallback_warned: bool = False
 _UNSET = object()
@@ -557,7 +564,20 @@ def get_hermes_dir(new_subpath: str, old_name: str, *, home: Path | None = None)
     scaffolds, manual ``mkdir`` work, and cleared-then-abandoned locations all create empty stubs that would
     otherwise silently shadow real data populated at ``<new_subpath>/``. See #27602 for the pairing-store
     regression where a dormant empty ``pairing/`` orphaned approved-user data in ``platforms/pairing/``.
+
+    The pair is a CLAIM, not an answer: ``(old_name, new_subpath)`` must be a row of
+    :data:`hermes_home_layout.LEGACY_ALIASES`, and a pair the table does not hold is a
+    ``KeyError``. That is the whole point of the table — a caller can no longer carry a second
+    spelling of a relocation (``get_hermes_dir("cache/imags", "image_cache")`` would have
+    silently served a path nothing migrates).
     """
+    if (old_name, new_subpath) not in home_layout.LEGACY_ALIASES:
+        raise KeyError(
+            f"({old_name!r}, {new_subpath!r}) is not a LEGACY_ALIASES row of the home contract. "
+            f"Declare the pair in hermes_home_layout.LEGACY_ALIASES (alias, canonical) before "
+            f"resolving it here: the pair at the call site is a claim, and the table is the "
+            f"authority on where an old name's content actually migrated."
+        )
     home = home or get_hermes_home()
     old_path = home / old_name
     return old_path if _legacy_path_has_content(old_path) else home / new_subpath
@@ -571,8 +591,8 @@ def first_existing_home_entry(
 ) -> Path:
     """The first candidate the caller's predicate accepts, else ``fallback``.
 
-    One parameterised walk for the relocatable-home ladders (``state.db`` today; ``.env`` and
-    ``auth.json`` as their lanes land): the destination spelling first, the pre-move one as the
+    One parameterised walk for the relocatable-home ladders (``state.db``, ``.env`` and
+    ``auth.json``): the destination spelling first, the pre-move one as the
     legacy fallback, so a name's location stays a table row and a caller cannot grow a second
     spelling of the walk.
 
@@ -617,10 +637,14 @@ def _contract_home_path(side: str, name: str, *, category: str, base: Path) -> P
     check, the refusal to resolve an ADJACENT name — is the behaviour documented on
     :func:`get_hermes_home_path`.
     """
-    resolved = home_layout.classify(side, name)
-    if resolved is not None and resolved[0] == category and resolved[1] != name:
-        target = resolved[1]
-        # A declared SECOND-LEVEL grouping (``home_layout.SUBcategories``) gets the same
+    row = home_layout_entities.placement_by_source(name, side=side)
+    if (
+        row is not None
+        and row.location != name
+        and row.location.split("/", 1)[0] == category
+    ):
+        target = row.location
+        # A declared SECOND-LEVEL grouping (``home_layout_deep._SUBCATEGORIES``) gets the same
         # root-while-populated treatment one level down, because the same pre-migration shape
         # exists there: a file that was loose in ``cache/`` before the contract grouped it
         # into ``cache/models/``. Without this, repointing the reader would silently orphan a
@@ -632,7 +656,7 @@ def _contract_home_path(side: str, name: str, *, category: str, base: Path) -> P
         # ``models_dev.json``) never sat there under its own name, so the probe misses and the
         # canonical path wins, which is right -- that one really was at the home root, and the
         # probe below covers it.
-        if home_layout.classify_subcategory(side, name) is not None:
+        if home_layout_deep.classify_subcategory(side, name) is not None:
             loose = base / category / name
             if _legacy_path_has_content(loose):
                 return loose
@@ -678,7 +702,7 @@ def get_hermes_home_path(name: str, *, category: str, home: Path | None = None) 
     ``get_hermes_dir`` keeps one: an install whose migration has not run yet must go on
     serving the state it has, and an empty stub must never shadow the canonical path with a
     directory holding no data. For an entry inside a declared second-level grouping
-    (``hermes_home_layout.SUBcategories``) the same rule applies to a copy still loose in the
+    (``hermes_home_layout_deep._SUBCATEGORIES``) the same rule applies to a copy still loose in the
     parent category, which is the shape that grouping replaced.
 
     A name the FILESYSTEM derives is resolved through the same entry point, because a
@@ -699,6 +723,42 @@ def get_hermes_home_path(name: str, *, category: str, home: Path | None = None) 
     return _contract_home_path(
         home_layout.PROFILE, name, category=category, base=home or get_hermes_home()
     )
+
+
+def get_hermes_deep_path(path: str, *, home: Path | None = None) -> Path:
+    """Resolve a declared SECOND-LEVEL name (``cache/banner_snapshot.json``) to its path.
+
+    ``get_hermes_home_path`` answers for a home-root entry the contract relocates; this answers
+    for a name that never sat at the root and is therefore placed by
+    ``hermes_home_layout_deep._DEEP_ENTRIES`` instead. The argument is the full category-relative
+    path, not a bare name, because a second-level name has no unambiguous short spelling --
+    ``sessions.json`` exists under ``sessions/`` today and could exist under another category
+    tomorrow, and a resolver that took the basename would have to guess.
+
+    Accepts a FILE entry or anything inside a declared SUBTREE (``cron/output`` resolves, and so
+    would a child path if a caller had one). Raises ``KeyError`` for anything the table does not
+    place: an undeclared deep name is how a feature invents ``<category>/<anything>/``, which is
+    the state TD-13 exists to end.
+    """
+    row = home_layout_entities.placement_by_location(
+        path,
+        side=home_layout.PROFILE,
+        kinds=(
+            home_layout_entities.KIND_FILE,
+            home_layout_entities.KIND_SUBTREE,
+            home_layout_entities.KIND_CONTAINER,
+        ),
+    )
+    if row is None:
+        raise KeyError(
+            f"{path!r} is not a declared second-level name of the profile home. Declare it in "
+            f"hermes_home_layout_deep._DEEP_ENTRIES before resolving it here "
+            f"(DEEP_FILE for a name a reader must find, DEEP_SUBTREE for a directory the "
+            f"writer owns)."
+        )
+    from hermes_constants_categories import get_hermes_path
+
+    return get_hermes_path(row.entity, home=home, side=home_layout.PROFILE)
 
 
 def get_data_root_path(name: str, *, category: str, root: Path | None = None) -> Path:
@@ -1615,10 +1675,8 @@ def _resolve_env_path_for(home: Path) -> Path:
     empty ``state/.env`` is a state Hermes itself produces, so it falls through to the root
     spelling rather than shadowing populated secrets behind nothing (the size gate in this
     ladder is what keeps an empty ``state/.env`` from shadowing populated root secrets)."""
-    return next(
-        (candidate for rel in _ENV_FILE_CANDIDATES[:-1] if _has_secrets(candidate := home / rel)),
-        home / _ENV_FILE_CANDIDATES[-1],
-    )
+    candidates = [home / rel for rel in _ENV_FILE_CANDIDATES]
+    return first_existing_home_entry(candidates, accept=_has_secrets, fallback=candidates[-1])
 
 
 def get_env_path() -> Path:

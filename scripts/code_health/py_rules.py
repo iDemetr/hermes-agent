@@ -867,14 +867,31 @@ _HOME_RESOLVERS = frozenset({
     "get_profile_dir",
     "get_default_hermes_root",
 })
+# The two sides a resolver can name unambiguously (the profile side is the default).
+_DATA_HOME_RESOLVERS = frozenset({"get_default_hermes_root", "get_data_root"})
+_INSTALL_HOME_RESOLVERS = frozenset({"get_install_root_dir", "get_install_root"})
+# A call that RETURNS a category directory; a join onto one is a second-level join.
+_CATEGORY_RESOLVERS = frozenset({
+    "get_hermes_home_path", "get_data_root_path", "get_install_root_path", "get_hermes_dir",
+})
+# The deep arm asks a narrower question than the depth-1 arm: see _DEEP_HOME_NAMES below.
 # Joining a name onto a *category* directory is the correct deep spelling, so the category
 # resolvers (`get_hermes_home_path`, `get_data_root_path`) are deliberately NOT home-ish.
 _PATH_WRAPPERS = frozenset({"Path", "PurePath"})
+# Zero-argument methods that return the same path in another form. They keep the "this is a
+# Hermes root" fact, so a join onto one is judged exactly like a join onto their receiver: the
+# common spelling ``get_hermes_home().resolve() / "cron" / "x.db"`` used to be invisible.
+_PATH_NORMALISERS = frozenset({"resolve", "expanduser", "absolute", "expandvars"})
 _HOME_ISH_NAMES = frozenset({
     "home", "profile_home", "root", "base", "_home", "hermes_home",
     "data_root", "install_root", "default_home", "prof", "profile_dir",
-    "home_path", "source_home", "global_root",
+    "home_path", "source_home", "global_root", "source_root",
+    "launch_home", "new_dir", "target_root", "hermes_root",
 })
+# The deep arm asks a narrower question than the depth-1 arm, so a bare ``root``/``base`` is
+# NOT a home there: ``root / "scripts"`` is a project tree in an unrelated module far more often
+# than it is a profile (a real home is spelled by a resolver or by ``hermes_home``).
+_DEEP_HOME_NAMES = _HOME_ISH_NAMES - {"root", "base", "new_dir"}
 _JOINERS = frozenset({"os.path.join"})  # canonicalization spells it `os.path.join`
 # The names ``hermes_home_layout.PROFILE_ROOT_ENTRIES`` relocates (``dest != name``), filled on
 # first use. The table is stdlib-only data, so importing it lazily keeps this module free of a
@@ -891,19 +908,310 @@ def _relocatable_entries() -> frozenset[str]:
     return _RELOCATABLE
 
 
+# The profile side's first-level directory names (``logs``, ``skills``, ``state``...), filled on
+# first use. A reader may not spell one: the level has its own resolver so a relocation is a
+# table edit rather than a sweep (TD-21).
+_PROFILE_CATEGORIES: frozenset[str] | None = None
+
+
+def _profile_categories() -> frozenset[str]:
+    global _PROFILE_CATEGORIES
+    if _PROFILE_CATEGORIES is None:
+        import hermes_home_layout as layout
+
+        _PROFILE_CATEGORIES = frozenset(layout.category_names(layout.PROFILE))
+    return _PROFILE_CATEGORIES
+
+
+# Names that unambiguously belong to a side other than the profile: the depth-1 arm's
+# ``_home_side`` treats every vocabulary name as PROFILE (the safe default for a *relocatable*
+# entry, because a category of another side is then skipped), but a CATEGORY arm must be the
+# other way round -- ``get_default_hermes_root() / "cache"`` is the data root's cache, and
+# flagging it would be a false positive on the one side the rule does not own.
+_DATAISH_HOME_NAMES = frozenset({"data_root", "global_root", "source_root", "default_root"})
+_INSTALLISH_HOME_NAMES = frozenset({"install_root"})
+
+
+def _category_side(node: ast.AST) -> str | None:
+    """Which side's home *node* roots, for the category arm.
+
+    Stricter than :func:`_home_side`: an explicit data/install name is honoured before the
+    profile default, and only the document's own home vocabulary counts at all. The extra
+    names are the ones a module actually uses for the data root; a bare ``root``/``base``
+    stays PROFILE (its 11 remaining sites are burn-down rows a human reads, never silently
+    waived).
+    """
+    node = _unwrap_path(node)
+    if isinstance(node, ast.Call):
+        tail = _call_name(node).rsplit(".", 1)[-1]
+        if tail in _DATA_HOME_RESOLVERS:
+            return "data"
+        if tail in _INSTALL_HOME_RESOLVERS:
+            return "install"
+        if tail in _HOME_RESOLVERS:
+            return "profile"
+        return None
+    if isinstance(node, ast.Name):
+        if node.id in _DATAISH_HOME_NAMES:
+            return "data"
+        if node.id in _INSTALLISH_HOME_NAMES:
+            return "install"
+        return "profile" if node.id in _HOME_ISH_NAMES else None
+    if isinstance(node, ast.Attribute):
+        if node.attr in _DATAISH_HOME_NAMES:
+            return "data"
+        if node.attr in _INSTALLISH_HOME_NAMES:
+            return "install"
+        return "profile" if node.attr in _HOME_ISH_NAMES else None
+    return None
+
+
+def category_join(tree: ast.Module, ctx: Ctx) -> Iterable[int]:
+    """A PROFILE category joined by hand instead of resolved by name (TD-21).
+
+    Two spellings, one question: does this expression know where ``logs``/``skills``/``state``
+    lives, rather than asking :func:`hermes_constants.get_hermes_category_path`? A category has
+    no destination of its own today (it IS its name), which is why HX014 cannot see it -- so a
+    table edit that moves one is invisible to every gate and becomes a reader sweep.
+
+    The second half closes the *pair* hole: ``get_hermes_dir(old_name, new_subpath)`` used to
+    trust two call-site strings, so a typo served a path nothing migrates. The runtime now
+    asks :data:`hermes_home_layout.LEGACY_ALIASES`; this reports the same drift before a test
+    has to reach it.
+
+    Only constant names are judged: a segment held in a variable is a path the rule cannot
+    answer without running the code, and guessing is how a ratchet earns its waivers.
+    """
+    categories = _profile_categories()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            right = node.right
+            if (isinstance(right, ast.Constant) and isinstance(right.value, str)
+                    and right.value in categories
+                    and _category_side(node.left) == "profile"):
+                yield node.lineno
+        elif isinstance(node, ast.Call) and _call_name(node) == "os.path.join":
+            if (len(node.args) == 2 and isinstance(node.args[1], ast.Constant)
+                    and node.args[1].value in categories
+                    and _category_side(node.args[0]) == "profile"):
+                yield node.lineno
+        elif isinstance(node, ast.Call) and _call_name(node).rsplit(".", 1)[-1] == "get_hermes_dir":
+            if len(node.args) < 2 or not all(
+                isinstance(arg, ast.Constant) and isinstance(arg.value, str)
+                for arg in node.args[:2]
+            ):
+                continue
+            from hermes_home_layout import LEGACY_ALIASES
+
+            if (node.args[1].value, node.args[0].value) not in LEGACY_ALIASES:
+                yield node.lineno
+
+
+def _unwrap_path(node: ast.AST) -> ast.AST:
+    """Peel the wrappers a path can legitimately wear before a join.
+
+    ``Path(x)``/``PurePath(x)`` construct one from a root, and a zero-argument normaliser
+    (``.resolve()``, ``.expanduser()``, ``.absolute()``, ``.expandvars()``) returns the same root
+    in another form. Both preserve the question the arms ask -- "is this a Hermes root?" -- so
+    both are peeled the same way, and a new normaliser is one name in :data:`_PATH_NORMALISERS`.
+    """
+    while isinstance(node, ast.Call):
+        tail = _call_name(node).rsplit(".", 1)[-1]
+        if tail in _PATH_WRAPPERS and len(node.args) == 1 and not node.keywords:
+            node = node.args[0]
+            continue
+        if (tail in _PATH_NORMALISERS and not node.args and not node.keywords
+                and isinstance(node.func, ast.Attribute)):
+            node = node.func.value
+            continue
+        break
+    return node
+
+
 def _home_ish(node: ast.AST) -> bool:
+    node = _unwrap_path(node)
     if isinstance(node, ast.Name):
         return node.id in _HOME_ISH_NAMES
     if isinstance(node, ast.Attribute):
         return node.attr in _HOME_ISH_NAMES
     if isinstance(node, ast.Call):
-        tail = _call_name(node).rsplit(".", 1)[-1]
-        if tail in _HOME_RESOLVERS:
-            return True
-        if tail in _PATH_WRAPPERS and len(node.args) == 1 and not node.keywords:
-            return _home_ish(node.args[0])
-        return False
+        return _call_name(node).rsplit(".", 1)[-1] in _HOME_RESOLVERS
     return False
+
+
+def _home_side(node: ast.AST) -> str | None:
+    """Which home side *node* roots, or ``None`` when it is not a Hermes root.
+
+    Only the resolvers name a side unambiguously; a plain name from the home vocabulary is
+    assumed to be the PROFILE side (that is the common spelling and the safe default, because
+    a category that does not belong to the assumed side is then skipped rather than flagged).
+    """
+    node = _unwrap_path(node)
+    if isinstance(node, ast.Call):
+        tail = _call_name(node).rsplit(".", 1)[-1]
+        if tail in _DATA_HOME_RESOLVERS:
+            return "data"
+        if tail in _INSTALL_HOME_RESOLVERS:
+            return "install"
+        if tail in _HOME_RESOLVERS:
+            return "profile"
+        return None
+    if isinstance(node, ast.Name):
+        return "profile" if node.id in _DEEP_HOME_NAMES else None
+    if isinstance(node, ast.Attribute):
+        return "profile" if node.attr in _DEEP_HOME_NAMES else None
+    return None
+
+
+def _deep_leftmost(node: ast.AST) -> ast.AST:
+    while isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        node = node.left
+    return node
+
+
+def _category_resolver(node: ast.AST) -> tuple[str, str] | None:
+    """``(side, category)`` when *node* is a call that returns a declared CATEGORY directory.
+
+    ``get_hermes_home_path("logs", category="logs")`` returns the category root, so a join onto
+    it is a second-level join. ``get_hermes_home_path("telemetry", category="state")`` does not
+    -- it returns the relocated entry's own path (``state/telemetry``), and a join onto that is
+    a join inside an entry's subtree, which the row already declares.
+    """
+    if not isinstance(node, ast.Call):
+        return None
+    tail = _call_name(node).rsplit(".", 1)[-1]
+    if tail not in _CATEGORY_RESOLVERS or not node.args:
+        return None
+    name = node.args[0]
+    if not (isinstance(name, ast.Constant) and isinstance(name.value, str)):
+        return None
+    keyword_category = None
+    for keyword in node.keywords:
+        if keyword.arg == "category":
+            value = keyword.value
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                keyword_category = value.value
+    import hermes_home_layout
+
+    for side in hermes_home_layout.sides():
+        classified = hermes_home_layout.classify(side, name.value)
+        if classified is None:
+            continue
+        category, target = classified
+        if target != name.value:
+            return None
+        if keyword_category is not None and keyword_category != category:
+            continue
+        return side, category
+    return None
+
+
+def _parent_map(tree: ast.Module) -> dict[ast.AST, ast.AST]:
+    parents: dict[ast.AST, ast.AST] = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[child] = node
+    return parents
+
+
+def _deep_resolver_line(node: ast.AST) -> int | None:
+    """``get_hermes_deep_path("<path>")`` with a path the table does not declare.
+
+    The resolver is itself the declaration, so its argument is the thing to check: migrating a
+    reader onto it must not hide a name the contract never agreed to.
+    """
+    import hermes_home_layout_deep as deep
+
+    if not isinstance(node, ast.Call) or _call_name(node).rsplit(".", 1)[-1] != "get_hermes_deep_path":
+        return None
+    if not node.args:
+        return None
+    argument = node.args[0]
+    if not (isinstance(argument, ast.Constant) and isinstance(argument.value, str)):
+        return None
+    return None if deep.is_declared_deep("profile", argument.value) else node.lineno
+
+
+def _deep_join_call_line(node: ast.AST) -> int | None:
+    """``os.path.join(<home-ish>, "<category>", "<segment>")`` with an undeclared second level."""
+    import hermes_home_layout as layout
+    import hermes_home_layout_deep as deep
+
+    if not isinstance(node, ast.Call) or _call_name(node) not in _JOINERS or len(node.args) < 3:
+        return None
+    side = _home_side(node.args[0])
+    category, segment = node.args[1], node.args[2]
+    if side is None:
+        return None
+    if not (isinstance(category, ast.Constant) and isinstance(category.value, str)):
+        return None
+    if not (isinstance(segment, ast.Constant) and isinstance(segment.value, str)):
+        return None
+    if category.value not in layout.category_names(side):
+        return None
+    if deep.is_declared_deep(side, f"{category.value}/{segment.value}"):
+        return None
+    return node.lineno
+
+
+def _is_category_name(name: str) -> bool:
+    import hermes_home_layout as layout
+
+    return any(name in layout.category_names(side) for side in layout.sides())
+
+
+def _deep_div_line(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> int | None:
+    """A ``/`` join at depth 2, either onto a category resolver or a literal category."""
+    import hermes_home_layout as layout
+    import hermes_home_layout_deep as deep
+
+    if not (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div)):
+        return None
+    segment = node.right
+    if not (isinstance(segment, ast.Constant) and isinstance(segment.value, str)):
+        return None
+    # <category-resolver>(...) / "<seg>": the category comes from the call, not a literal.
+    resolved = _category_resolver(node.left)
+    if resolved is not None:
+        side, category = resolved
+        return None if deep.is_declared_deep(side, f"{category}/{segment.value}") else node.lineno
+    # <home-ish> / "<category>" / "<seg>": only the OUTER join is judged, and only when the
+    # second segment names a category of the side its base belongs to.
+    if not _is_category_name(segment.value):
+        return None
+    side = _home_side(_deep_leftmost(node.left))
+    if side is None or segment.value not in layout.category_names(side):
+        return None
+    parent = parents.get(node)
+    if not (isinstance(parent, ast.BinOp) and isinstance(parent.op, ast.Div) and parent.left is node):
+        return None
+    child = parent.right
+    if not (isinstance(child, ast.Constant) and isinstance(child.value, str)):
+        return None
+    if deep.is_declared_deep(side, f"{segment.value}/{child.value}"):
+        return None
+    return parent.lineno
+
+
+def _undeclared_deep_join(tree: ast.Module) -> Iterator[int]:
+    """Deep joins onto a category the contract does not place (TD-13).
+
+    Four spellings, one question: is ``<category>/<second segment>`` declared by the contract?
+    A declared FILE, a declared SUBTREE (or container), a SUBGROUP and a home-root row's
+    destination all answer yes; anything else is a feature inventing a second-level directory.
+    The gate stops at the SECOND segment on purpose -- a declared subtree owns everything below
+    it, and a declared file is judged as a whole path. Each spelling is one helper, so a new
+    one is a function rather than another branch in a ladder.
+    """
+    parents = _parent_map(tree)
+    for node in ast.walk(tree):
+        for line in (
+            _deep_resolver_line(node),
+            _deep_join_call_line(node),
+            _deep_div_line(node, parents),
+        ):
+            if line is not None:
+                yield line
 
 
 def relocatable_home_entry(tree: ast.Module, ctx: Ctx) -> Iterable[int]:
@@ -913,9 +1221,16 @@ def relocatable_home_entry(tree: ast.Module, ctx: Ctx) -> Iterable[int]:
 
     Narrow on purpose: only a direct ``<home> / "<name>"`` or ``os.path.join(home, "<name>")``
     where *name* has a destination that differs from its name. Deeper joins
-    (``home / "state" / "state.db"``, ``os.path.join(home, "state", "state.db")``) are the
-    correct deep spelling and are not flagged. ``Path(...)`` / ``PurePath(...)`` wrappers
-    around a home-ish value are unwrapped.
+    (``home / "state" / "state.db"``, ``os.path.join(home, "state", "state.db")``) are not
+    flagged by THIS arm, and ``Path(...)`` / ``PurePath(...)`` wrappers around a home-ish value
+    are unwrapped -- as are the zero-argument normalisers (``.resolve()``, ``.expanduser()``,
+    ``.absolute()``, ``.expandvars()``), so the common
+    ``get_hermes_home().resolve() / "state.db"`` spelling is judged like the bare one.
+
+    The second arm is the depth-2 question TD-13 answered: a ``<home>/<category>/<segment>``
+    join (or a ``get_hermes_deep_path("<path>")`` call, or a join onto a category resolver) is
+    flagged when the contract declares neither the file, the subtree/container, a subgroup, nor
+    a home-root row's destination at that path. See :func:`_undeclared_deep_join`.
     """
     relocatable = _relocatable_entries()
     for node in ast.walk(tree):
@@ -932,6 +1247,7 @@ def relocatable_home_entry(tree: ast.Module, ctx: Ctx) -> Iterable[int]:
                     and isinstance(node.args[1].value, str)
                     and node.args[1].value in relocatable):
                 yield node.lineno
+    yield from _undeclared_deep_join(tree)
 
 
 CHECKERS: dict[str, Callable[[ast.Module, Ctx], Iterable[int]]] = {
@@ -949,4 +1265,5 @@ CHECKERS: dict[str, Callable[[ast.Module, Ctx], Iterable[int]]] = {
     "HX012": raw_thread,
     "HX013": wall_clock_sleep,
     "HX014": relocatable_home_entry,
+    "HX015": category_join,
 }
