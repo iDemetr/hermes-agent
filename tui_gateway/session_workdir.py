@@ -307,7 +307,7 @@ def _is_other_profiles_cwd(cwd: str, profile_home) -> bool:
         return False
     if path == own or own in path.parents:
         return False
-    return path in (root, root / "home") or (root / "profiles") in path.parents or _is_install_tree(path)
+    return path in (root, root / "home") or (root / "profiles") in path.parents or _is_install_tree(path)  # health: allow HX015 -- root is get_default_hermes_root(); `home` there is the data root's directory, not a profile category
 
 
 def _resumable_stored_cwd(cwd, profile_home) -> str:
@@ -765,8 +765,9 @@ def _workdir_owner_db(session: dict, fail_log: str):
     db, close_db = None, False
     if profile_home := session.get("profile_home"):
         try:
+            from hermes_state import default_db_path_for
             from hermes_state_registry import acquire
-            db, close_db = acquire(Path(profile_home) / "state.db"), True
+            db, close_db = acquire(default_db_path_for(profile_home)), True
         except Exception:
             logger.debug(fail_log, exc_info=True)
             db = _WORKDIR_DB_OPEN_FAILED

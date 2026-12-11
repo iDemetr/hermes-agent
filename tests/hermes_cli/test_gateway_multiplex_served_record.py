@@ -26,11 +26,13 @@ def served_root(tmp_path, monkeypatch):
         (root / "profiles" / name).mkdir(parents=True)
         (root / "profiles" / name / "config.yaml").write_text("{}\n")  # identity marker
     (root / "config.yaml").write_text("model: {default: x}\n")  # NO multiplex flag: env-only opt-in
-    (root / "gateway.pid").write_text(json.dumps({"pid": os.getpid(), "hermes_home": str(root)}))
-    (root / "gateway_state.json").write_text(json.dumps(
+    (root / "runtime").mkdir(parents=True, exist_ok=True)
+    (root / "state").mkdir(parents=True, exist_ok=True)
+    (root / "runtime" / "gateway.pid").write_text(json.dumps({"pid": os.getpid(), "hermes_home": str(root)}))
+    (root / "state" / "gateway_state.json").write_text(json.dumps(
         {"pid": os.getpid(), "hermes_home": str(root), "gateway_state": "running",
          "served_profiles": ["default", "coder"]}))
-    monkeypatch.setenv("HERMES_HOME", str(root / "profiles" / "coder"))
+    monkeypatch.setenv("HERMES_HOME", str(root))
     monkeypatch.delenv("GATEWAY_MULTIPLEX_PROFILES", raising=False)
     # Never read the developer's / CI's REAL host rendezvous record (superseded by the
     # tests/conftest.py hook in #118097 once that lands).
@@ -58,7 +60,7 @@ def test_probe_trusts_live_record_over_cli_side_config(served_root):
 
 def test_probe_falls_back_to_config_only_without_recorded_key(served_root):
     from hermes_cli.gateway import named_profile_served_by_running_multiplexer
-    (served_root / "gateway_state.json").write_text(json.dumps(
+    (served_root / "state" / "gateway_state.json").write_text(json.dumps(
         {"pid": os.getpid(), "hermes_home": str(served_root), "gateway_state": "running"}))
     assert named_profile_served_by_running_multiplexer("coder") is False
     (served_root / "config.yaml").write_text("gateway: {multiplex_profiles: true}\n")
@@ -72,7 +74,7 @@ def test_probe_survives_a_missing_default_pid_file(served_root):
     that was in fact serving the profile."""
     from hermes_cli.gateway import named_profile_served_by_running_multiplexer
     from hermes_cli.gateway_multiplex_served import live_default_gateway_pid
-    (served_root / "gateway.pid").unlink()
+    (served_root / "runtime" / "gateway.pid").unlink()
     assert live_default_gateway_pid() == os.getpid()
     assert named_profile_served_by_running_multiplexer("coder") is True
 
@@ -141,7 +143,7 @@ def test_recycled_pid_does_not_lend_a_stale_record_its_served_profiles(served_ro
     child = subprocess.Popen(["sleep", "60"])
     try:
         stale_start = (status._get_process_start_time(child.pid) or 10**9) - 4242
-        for name in ("gateway.pid", "gateway_state.json"):
+        for name in ("runtime/gateway.pid", "state/gateway_state.json"):
             (served_root / name).write_text(json.dumps({
                 "pid": child.pid, "hermes_home": str(served_root), "gateway_state": "running",
                 "start_time": stale_start, "served_profiles": ["default", "coder"]}))
@@ -221,7 +223,7 @@ def test_dashboard_liveness_ladder_reports_served_profile_running(served_root):
     profile has no gateway.pid/gateway_state.json, so without the multiplexer rung the dashboard said
     "stopped" while `hermes -p X status` said running. Alpha's `<X>:<platform>` entries project as its own."""
     from gateway.status import profile_platforms_from_multiplexer, resolve_gateway_liveness
-    (served_root / "gateway_state.json").write_text(json.dumps({
+    (served_root / "state" / "gateway_state.json").write_text(json.dumps({
         "pid": os.getpid(), "hermes_home": str(served_root), "gateway_state": "running",
         "served_profiles": ["default", "coder"],
         "platforms": {"api_server": {"state": "connected"}, "coder:telegram": {"state": "connected"}}}))

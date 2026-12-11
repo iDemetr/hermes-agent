@@ -64,10 +64,17 @@ function Get-HermesRuntimeCommand {
 
     # Earlier PM installers published only to user-bin. The established
     # --version surface reports the bound source root; never trust PATH alone.
+    # The probe dirs are on the INSTALL root, not $env:HERMES_HOME: launchers are
+    # machine payload, and a re-homed HERMES_HOME has no bin/ to find (which is
+    # also why $env:HERMES_HOME must not be joined here -- an unset variable made
+    # Join-Path throw before any probe ran). $InstallRoot is the checkout
+    # (<install root>\hermes-agent), so its parent IS the install root -- the same
+    # directory HERMES_INSTALL_DIR names when it is set. On a fresh single-tree
+    # install both resolve to %LOCALAPPDATA%\hermes, unchanged.
     if (Test-Path -LiteralPath (Join-Path $InstallRoot 'hermes_cli/_launchers.py') -PathType Leaf) {
+        $installRoot = Split-Path -Parent $InstallRoot
         $directories = @(
-            (Join-Path $env:HERMES_HOME 'bin'),
-            (Join-Path (Split-Path -Parent $InstallRoot) 'bin')
+            (Join-Path $installRoot 'bin')
         )
         if ($env:LOCALAPPDATA) { $directories += Join-Path $env:LOCALAPPDATA 'hermes/bin' }
         foreach ($directory in ($directories | Select-Object -Unique)) {

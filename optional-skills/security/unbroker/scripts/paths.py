@@ -13,6 +13,24 @@ def hermes_home() -> Path:
     return Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes"))
 
 
+def google_token_path(home: Path | None = None) -> Path:
+    """Where the Google Workspace skill's OAuth token lives.
+
+    The home contract places ``google_token.json`` under ``platforms/google_chat/``, so a literal
+    root join reports the capability as ABSENT on any home whose migration has run: an existence
+    check that silently misses a moved path, not an error. Asked by NAME, and stdlib-only when
+    the contract is not importable (this skill also runs outside the checkout), where the root
+    spelling stands — which is the one location such a run can have any claim to. The real
+    resolver keeps a populated root copy winning until its own home migrates.
+    """
+    base = home or hermes_home()
+    try:
+        from hermes_constants import get_hermes_home_path
+    except ImportError:
+        return base / "google_token.json"
+    return get_hermes_home_path("google_token.json", category="platforms", home=base)
+
+
 def data_dir() -> Path:
     override = os.environ.get("PDD_DATA_DIR")
     return Path(override) if override else hermes_home() / "unbroker"

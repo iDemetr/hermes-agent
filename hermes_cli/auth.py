@@ -30,7 +30,9 @@ from pathlib import Path
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Tuple
 from urllib.parse import urlparse
 
-from hermes_constants import OPENROUTER_BASE_URL, hermes_home_key, secure_parent_dir
+import hermes_home_layout as home_layout
+from hermes_constants import (
+    OPENROUTER_BASE_URL, first_existing_home_entry, hermes_home_key, secure_parent_dir)
 from agent.credential_persistence import sanitize_borrowed_credential_payload
 from utils import atomic_json_write, env_float, file_signature, is_truthy_value
 from hermes_cli.auth_zai_kimi import (
@@ -489,17 +491,52 @@ def _nonempty_str(value: Any) -> bool:
 
 # ── Auth Store — persistence layer for ~/.hermes/auth.json ──────────────────────────────────────────
 
+# Transitional reader ladder for the auth store, new spelling first. ``auth.json`` is no longer a
+# PINNED identity name in ``hermes_home_layout``; the contract now carries its ``PROFILE_ROOT_ENTRIES``
+# row, and the DESTINATION below is read off that row rather than spelled again here -- so moving
+# the row moves every rung of the ladder. Read-first-new: a home a migration pass has already moved
+# is served from ``state/``, and a home it has not keeps the root spelling it has always used --
+# including a fresh home, which must keep writing the root copy served until the migration moves
+# it. The walk itself is ``hermes_constants.first_existing_home_entry``; this constant is only the
+# order it takes. The second candidate is the legacy root spelling and is the only literal: no
+# contract row names it, because a migrated home is not supposed to have it.
+_AUTH_STORE_CANDIDATES: tuple[str, ...] = (
+    home_layout.classify(home_layout.PROFILE, "auth.json")[1], "auth.json",
+)
+
+
 def _auth_file_path() -> Path:
-    path = get_hermes_home() / "auth.json"
+    home = get_hermes_home()
+    path = auth_store_path_for(home)
     # Seat belt: under pytest, refuse to touch the real user's auth store (tests that forgot to
-    # monkeypatch HERMES_HOME or escaped the hermetic conftest). In production: one dict lookup.
+    # monkeypatch HERMES_HOME or escaped the hermetic conftest). Keyed on the HOME rather than the
+    # file so it covers every rung of the ladder. In production: one dict lookup.
     if (os.environ.get("PYTEST_CURRENT_TEST")
-            and _same_path(path, Path.home() / ".hermes" / "auth.json")):
+            and _same_path(home, Path.home() / ".hermes")):
         raise RuntimeError(
             f"Refusing to touch real user auth store during test run: {path}. "
             "Set HERMES_HOME to a tmp_path in your test fixture, or run "
             "via scripts/run_tests.sh for hermetic CI-parity env.")
     return path
+
+
+def auth_store_path_for(home: str | Path) -> Path:
+    """The auth store of an EXPLICIT home, same ladder as ``_auth_file_path()``.
+
+    Named-profile and caller-scoped readers resolve through this (never from the ambient
+    ``HERMES_HOME``): a migrated home reads ``state/auth.json``, an unmigrated or fresh one the
+    root spelling served until the migration moves it. The pytest seat belt lives on
+    ``_auth_file_path()`` because it guards the AMBIENT home; a caller that passes an explicit
+    tmp home is already hermetic.
+    """
+    home = Path(home)
+    # ``accept`` is plain existence on purpose: an empty or corrupt store at the destination is
+    # damage ``_load_auth_store`` quarantines there, not a reason to read a different spelling.
+    return first_existing_home_entry(
+        [home / rel for rel in _AUTH_STORE_CANDIDATES],
+        accept=Path.exists,
+        fallback=home / _AUTH_STORE_CANDIDATES[-1],
+    )
 
 
 def _global_auth_file_path() -> Optional[Path]:
@@ -511,7 +548,7 @@ def _global_auth_file_path() -> Optional[Path]:
         global_root = get_default_hermes_root()
     except Exception:
         return None
-    return None if _same_path(get_hermes_home(), global_root) else global_root / "auth.json"
+    return None if _same_path(get_hermes_home(), global_root) else auth_store_path_for(global_root)
 
 
 def _load_global_auth_store() -> dict[str, Any]:

@@ -12,7 +12,7 @@ import sqlite3
 import time
 from hermes_dir_acl import make_user_dir
 
-from hermes_constants import get_hermes_home
+from hermes_constants import get_hermes_home, get_hermes_category_path
 from utils import atomic_json_write
 
 logger = logging.getLogger("tools.process_registry")
@@ -28,7 +28,7 @@ _RESULT_FIELDS = (
 
 def _result_paths():
     """Prune by completion time, not start time (jobs can take days)."""
-    directory = get_hermes_home() / "logs" / "process-results"
+    directory = get_hermes_category_path("logs") / "process-results"
     cutoff = time.time() - RESULT_RETENTION_SECONDS
     retained = []
     for path in directory.glob("proc_*.json"):
@@ -56,7 +56,7 @@ def save_completed_result(session) -> None:
     # Live-output opt-out must not persist raw credentials in durable receipts.
     record["output"] = redact_terminal_output(record["output"], record["command"], force=True)
     record["command"] = redact_sensitive_text(record["command"], code_file=True, force=True)
-    directory = get_hermes_home() / "logs" / "process-results"
+    directory = get_hermes_category_path("logs") / "process-results"
     try:
         from hermes_constants import assert_named_profile_home_live
         assert_named_profile_home_live(directory)

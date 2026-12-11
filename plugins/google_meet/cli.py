@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Optional
 
 from hermes_cli.browser_runtime import chromium_executable
-from hermes_constants import get_hermes_home
+from hermes_constants import get_hermes_home, get_hermes_category_path
 
 from plugins.google_meet import process_manager as pm
 from plugins.google_meet.meet_bot import _is_safe_meet_url
@@ -30,7 +30,7 @@ from plugins.google_meet.tools import resolve_node
 
 
 def _auth_state_path() -> Path:
-    return Path(get_hermes_home()) / "workspace" / "meetings" / "auth.json"
+    return get_hermes_category_path("workspace") / "meetings" / "auth.json"
 
 
 # ``hermes meet <sub>`` in help order.

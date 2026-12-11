@@ -654,9 +654,19 @@ def has_invalid_sqlite_header_preopen(path: Path, *, probe_bytes: int = 100, for
 
 @contextlib.contextmanager
 def quarantine_cross_process_lock(path: Path, timeout: float = 5.0):
-    """Acquire the cross-process lock for path.quarantine.lock."""
+    """Acquire the cross-process lock for path.quarantine.lock.
+
+    Through ``get_hermes_db_lock_path``, because the contract declares ``state.db.<kind>.lock``
+    a ``state``-category name and this one was still being written at the home root: the
+    ``state`` relocation moved it, this guard put it back on the next quarantine, and two
+    processes then held two different locks for the same quarantine — the split-guard failure
+    the row exists to prevent. A database outside this home's contract keeps the lock beside
+    itself, which is the rule that resolver already applies.
+    """
     import platform
-    lock_path = path.with_name(path.name + ".quarantine.lock")
+    from hermes_constants import get_hermes_db_lock_path
+
+    lock_path = get_hermes_db_lock_path(path, ".quarantine.lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     handle = lock_path.open("a+b")
     acquired = False
@@ -693,6 +703,35 @@ def quarantine_cross_process_lock(path: Path, timeout: float = 5.0):
             handle.close()
 
 
+def _quarantine_dest(db_path: Path, name: str) -> Path:
+    """Where the quarantined copy of *db_path* named *name* goes.
+
+    The contract declares ``state.db.<kind>.bak`` a ``backups``-category derived name, so a
+    quarantined session store is written where the contract says — and the ``-wal``/``-shm``
+    the caller then renames against this path follow it there, which is the point: SQLite
+    resolves a sidecar against the EXACT database path, and this file is what
+    ``hermes sessions recover --source <qpath>`` is pointed at.
+
+    Resolved against the DATABASE's own profile home, not the process home, because this
+    function is also reached for a store outside it: a repair run against another profile, or
+    ``hermes sessions --db <other>``. And when the contract declares nothing for the name — a
+    database it does not describe — the copy stays beside the database it is a copy of, which
+    is the same rule ``hermes_constants.get_hermes_db_lock_path`` applies to a lock.
+    """
+    import hermes_home_layout as layout
+
+    derived = layout.classify_derived(layout.PROFILE, name)
+    if derived is None or derived[0] != "backups":
+        return db_path.parent / name
+    from hermes_constants import get_hermes_home_path, profile_home_for_store
+
+    dest = get_hermes_home_path(
+        name, category="backups", home=profile_home_for_store(db_path)
+    )
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    return dest
+
+
 def quarantine_invalid_state_db(path: Path, *, already_locked: bool = False) -> Optional[Path]:
     """Move a non-SQLite state.db (zeroed or clobbered page 0) aside with its -wal/-shm sidecars,
     preserving bytes; return the quarantine path.  A cross-process lock stops two concurrent
@@ -711,11 +750,11 @@ def quarantine_invalid_state_db(path: Path, *, already_locked: bool = False) -> 
         except Exception:
             ts = "unknown"
         stem = f"{path.name}.{kind}-{ts}-{os.getpid()}"
-        dest = path.with_name(f"{stem}.bak")
+        dest = _quarantine_dest(path, f"{stem}.bak")
         n = 0
         while dest.exists():
             n += 1
-            dest = path.with_name(f"{stem}-{n}.bak")
+            dest = _quarantine_dest(path, f"{stem}-{n}.bak")
         try:
             path.rename(dest)
         except OSError as exc:

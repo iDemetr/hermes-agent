@@ -26,7 +26,7 @@ from typing import Callable
 
 import psutil
 
-from hermes_constants import get_hermes_home
+from hermes_constants import get_hermes_home_path
 from tools.environments.base import _file_mtime_key
 from utils import mtime_is_racy
 
@@ -328,7 +328,7 @@ class FileSyncManager:
             logger.debug("sync_back: no prior push state — skipping")
             return
 
-        lock_path = (hermes_home or get_hermes_home()) / ".sync.lock"
+        lock_path = get_hermes_home_path(".sync.lock", category="runtime", home=hermes_home)
         lock_path.parent.mkdir(parents=True, exist_ok=True)
 
         last_exc: Exception | None = None

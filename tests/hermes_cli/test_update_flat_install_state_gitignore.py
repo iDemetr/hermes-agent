@@ -44,7 +44,6 @@ FLAT_INSTALL_RUNTIME_STATE = (
     "response_store.db",
     "response_store.db-wal",
     "gateway/discord_message_recovery.db",
-    "state-snapshots/2026-09-14T06-00-00-pre-update/state.db",
     "sessions/2026-09-14_06-00-00_abcd123d.jsonl",
     "browser-profile/Cookies",
     "cron/executions.db",
@@ -71,7 +70,7 @@ FLAT_INSTALL_RUNTIME_STATE = (
     "hook_outputs/2026-09-14_06-00-00/tool.json",
     "hooks/on_session_end.sh",
     "cache/banner_snapshot.json",
-    "checkpoints/abcd123d/0001.json",
+    "backups/checkpoints/store/refs/hermes/abcd123d",
     "pending_messages/telegram.json",
     "plugin-data/example/state.json",
     "kanban/boards/x",
@@ -93,6 +92,9 @@ FLAT_INSTALL_RUNTIME_STATE = (
     "pairing/telegram.json",
     "platforms/pairing/x.json",
     "backups/2026-09-14T06-00-00-pre-update/state.db",
+    # A quick snapshot IS a backup copy of the store, so `backups/` is what covers it; the
+    # root `state-snapshots/` spelling was retired when the two categories merged.
+    "backups/2026-09-14T06-00-00/state.db",
     "vault.key",
     "vault.json.enc",
 )

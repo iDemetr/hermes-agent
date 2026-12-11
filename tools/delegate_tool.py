@@ -63,9 +63,10 @@ _ROLES = frozenset({"leaf", "orchestrator"})
 def _parent_live_home(parent_agent: Any) -> Optional[Path]:
     """Resolve the live transcripts' profile home from parent-owned state.
 
-    The parent's per-profile SessionDB sits directly under its profile home
-    (``<home>/state.db``), so the db path's parent IS the home. Returns None
-    when the parent exposes no usable SessionDB — the caller then falls back
+    The parent's per-profile SessionDB sits at ``<home>/state.db`` before the layout move
+    and at ``<home>/state/state.db`` after it, so the db path carries its own home as a
+    prefix. Stripping the contract spelling (or the legacy one) yields the home. Returns
+    None when the parent exposes no usable SessionDB — the caller then falls back
     to the ambient resolve, which is exactly the #91996 failure mode, so the
     skip is logged rather than silent.
     """
@@ -75,7 +76,25 @@ def _parent_live_home(parent_agent: Any) -> Optional[Path]:
     # how a Mock "home" slipped through and transcripts landed at
     # str(<MagicMock>) paths (PR #131931 side-effect screen).
     if isinstance(parent_db, (str, Path)):
-        return Path(parent_db).parent
+        from hermes_cli.home_data_layout import contract_relpaths
+
+        db_path = Path(parent_db)
+        parts = db_path.parts
+        existing: Optional[Path] = None
+        for rel in contract_relpaths("state.db"):
+            tail = Path(rel).parts
+            if len(parts) > len(tail) and parts[-len(tail):] == tail:
+                prefix = Path(*parts[:-len(tail)])
+                # A home can itself be named ``state``, in which case the longer
+                # ``state/state.db`` tail also matches the path of the shorter,
+                # legacy spelling and would climb one level too far. A real home
+                # carries ``config.yaml``; prefer that over the plain
+                # "the directory exists" arm, which both candidates satisfy.
+                if (prefix / "config.yaml").is_file():
+                    return prefix
+                if existing is None and prefix.is_dir():
+                    existing = prefix
+        return existing or db_path.parent
     if parent_db is not None:
         logger.debug(
             "delegate_task: parent _session_db.db_path is %r (not a str/Path); "
@@ -567,8 +586,9 @@ def delegate_task(
     # boundary that dropped the session's _HERMES_HOME_OVERRIDE ContextVar,
     # and process-wide HERMES_HOME is unstable under concurrent
     # multi-profile workers — either way transcripts could land in the
-    # wrong profile (#91996). state.db sits directly under the home, so
-    # its parent IS the home; None falls back to today's ambient resolve
+    # wrong profile (#91996). The store sits at <home>/state.db before the layout move
+    # and at <home>/state/state.db after it, so _parent_live_home strips the spelling
+    # back to the home; None falls back to today's ambient resolve
     # (with a warning — that fallback is exactly the #91996 failure mode).
     _live_home = _parent_live_home(parent_agent)
 

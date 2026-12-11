@@ -3,7 +3,7 @@
 Every pm venv sync — startup, plugin install, update rebuild — writes a
 receipt with the SAME schema the updater's receipts use
 (hermes_cli.update_receipt), into the same
-``<HERMES_HOME>/logs/update_receipts/`` dir with a ``kind`` field
+``<data root>/logs/update_receipts/`` dir with a ``kind`` field
 separating kinds. One reader (``hermes pm status``, desktop IPC) serves
 every surface: a failed venv rebuild is as reportable as a failed
 update.
@@ -123,10 +123,13 @@ def _utc_now_iso() -> str:
 
 def _receipt_dir() -> Path:
     """The receipts dir — a pure path computation, NO mkdir side
-    effect: readers (latest()) must not create state."""
-    from hermes_constants import get_hermes_home
+    effect: readers (latest()) must not create state.
 
-    return get_hermes_home() / "logs" / "update_receipts"
+    One implementation, in ``update_receipt.receipts_dir``: the join is a declared contract row
+    (``logs/update_receipts``), not a spelling each module owns."""
+    from hermes_cli.update_receipt import receipts_dir
+
+    return receipts_dir()
 
 
 def begin(kind: str) -> contextvars.Token:

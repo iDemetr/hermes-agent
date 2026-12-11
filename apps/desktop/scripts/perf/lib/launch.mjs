@@ -12,7 +12,7 @@
 // spent regardless of the isolated backend.
 
 import { spawn } from 'node:child_process'
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -56,15 +56,22 @@ function seedConfigFrom(sourceHome, targetHome) {
     return
   }
 
-  for (const name of ['config.yaml', '.env', 'auth.json']) {
-    const from = join(sourceHome, name)
+  // New spelling first, root spelling second: a home whose auth store has been relocated under
+  // `state/` seeds from there, a home that has not keeps seeding from the root. The first
+  // candidate that exists wins, so a home carrying both is served from the one the backend reads.
+  for (const candidates of [['config.yaml'], ['state/.env', '.env'], ['state/auth.json', 'auth.json']]) {
+    const rel = candidates.find(candidate => existsSync(join(sourceHome, candidate)))
 
-    if (existsSync(from)) {
-      try {
-        copyFileSync(from, join(targetHome, name))
-      } catch {
-        // best-effort — a missing file just means onboarding may appear.
-      }
+    if (rel === undefined) {
+      continue
+    }
+
+    try {
+      const to = join(targetHome, rel)
+      mkdirSync(dirname(to), { recursive: true })
+      copyFileSync(join(sourceHome, rel), to)
+    } catch {
+      // best-effort — a missing file just means onboarding may appear.
     }
   }
 }

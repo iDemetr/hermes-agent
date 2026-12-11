@@ -198,9 +198,10 @@ def _hydrate_profile_secret_sources(home: Path) -> dict[str, str]:
     try:
         from agent.secret_scope import _is_global_env, load_env_file
         from agent.secret_sources.registry import apply_all
+        from hermes_constants import default_env_path_for
 
         local_env = {name: value for name, value in os.environ.items() if _is_global_env(name)}
-        local_env.update(load_env_file(home / ".env"))
+        local_env.update(load_env_file(default_env_path_for(home)))
         # Mirror load_hermes_dotenv()'s .op.env bootstrap (1Password token lives in gitignored .op.env)
         # or cold profiles fail 1Password hydration. .env wins.
         # Without seeding it here a cold profile configured for the supported .op.env flow fails 1Password
@@ -503,7 +504,9 @@ def load_hermes_dotenv(
         return []
 
     loaded: list[Path] = []
-    user_env = home_path / ".env"
+    from hermes_constants import default_env_path_for
+
+    user_env = default_env_path_for(home_path)
     project_env_path = Path(project_env) if project_env else None
     load_pass = next(_DOTENV_PASSES)  # one pass: later layers below see the earlier layers' output
 
@@ -614,8 +617,9 @@ def _revoke_secret_source_writes(home_path: Path, *, keep) -> None:
         return
     try:
         from agent.secret_scope import load_env_file
+        from hermes_constants import default_env_path_for
 
-        owned_by_dotenv = set(load_env_file(Path(home_path) / ".env")) | _MANAGED_DOTENV_KEYS
+        owned_by_dotenv = set(load_env_file(default_env_path_for(home_path))) | _MANAGED_DOTENV_KEYS
     except Exception:
         owned_by_dotenv = set(_MANAGED_DOTENV_KEYS)
     kept: dict[str, tuple[str, str, str | None]] = {}

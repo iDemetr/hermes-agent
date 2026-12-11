@@ -19,10 +19,10 @@ from typing import Any, Callable, Dict, List, Optional
 import hermes_yaml as yaml
 
 from hermes_cli.config import get_hermes_home
-from hermes_constants import hermes_home_key
+from hermes_constants import hermes_home_key, get_hermes_category_path
 
 
-HOOKS_DIR = get_hermes_home() / "hooks"
+HOOKS_DIR = get_hermes_category_path("hooks")
 _HOOKS_DIR_AT_IMPORT = HOOKS_DIR
 
 
@@ -33,7 +33,7 @@ def _resolve_hooks_dir() -> Path:
     loaded from the launch home would run the default profile's handlers (arbitrary Python) on
     every other profile's messages, responses and user ids."""
     configured = Path(HOOKS_DIR)
-    return configured if configured != _HOOKS_DIR_AT_IMPORT else get_hermes_home() / "hooks"
+    return configured if configured != _HOOKS_DIR_AT_IMPORT else get_hermes_category_path("hooks")
 
 
 def _skip(name: str, reason: str) -> None:

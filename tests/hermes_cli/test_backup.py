@@ -137,14 +137,22 @@ class TestShouldExclude:
         assert _should_exclude(Path("backups/pre-update-2026-04-27-063400.zip"))
 
     def test_excludes_state_snapshots_dir(self):
-        """state-snapshots/ is excluded for the same reason as backups/: every
-        quick / pre-update snapshot holds its own copy of state.db, so zipping
-        the tree would ship the DB once per retained snapshot."""
-        from hermes_cli.backup import _QUICK_SNAPSHOTS_DIR, _should_exclude
+        """Both spellings of the snapshot tree are excluded, for the same reason as
+        ``backups/``: every quick / pre-update snapshot holds its own copy of state.db,
+        so zipping the tree would ship the DB once per retained snapshot.
+
+        The live spelling is ``backups/`` and is covered by that entry on its own; what this
+        pins is the ROOT spelling, which a home whose merge migration has not run yet still
+        carries and which the full backup must keep skipping in the meantime."""
+        from hermes_cli.backup import (
+            _QUICK_SNAPSHOTS_DIR,
+            _QUICK_SNAPSHOTS_LEGACY_ROOT_DIR,
+            _should_exclude,
+        )
         assert _should_exclude(Path(_QUICK_SNAPSHOTS_DIR) / "20260814-203829-2026-08-15" / "state.db")
-        assert _should_exclude(Path(_QUICK_SNAPSHOTS_DIR) / "20260814-203829-2026-08-15" / "manifest.json")
-        # Named profiles accumulate snapshots too.
         assert _should_exclude(Path("profiles/coder") / _QUICK_SNAPSHOTS_DIR / "x" / "state.db")
+        assert _should_exclude(Path(_QUICK_SNAPSHOTS_LEGACY_ROOT_DIR) / "20260814-203829" / "state.db")
+        assert _should_exclude(Path("profiles/coder") / _QUICK_SNAPSHOTS_LEGACY_ROOT_DIR / "x" / "state.db")
         # The live DB is still backed up.
         assert not _should_exclude(Path("state.db"))
 
@@ -421,7 +429,7 @@ class TestBackup:
             assert all(zf.read(name) != b"outside secret\n" for name in names)
 
     def test_state_snapshots_not_nested_into_backup(self, tmp_path, monkeypatch):
-        """A quick snapshot left under state-snapshots/ must not be re-shipped
+        """A quick snapshot left under backups/ must not be re-shipped
         by the full backup — each snapshot already holds a copy of state.db, so
         nesting them multiplies the archive by (1 + retained snapshots)."""
         hermes_home = tmp_path / ".hermes"
@@ -433,7 +441,7 @@ class TestBackup:
 
         from hermes_cli.backup import _QUICK_SNAPSHOTS_DIR, create_quick_snapshot, run_backup
 
-        # Real producer, so the layout under state-snapshots/ is whatever the
+        # Real producer, so the layout under backups/ is whatever the
         # code actually writes (manifest.json + state.db copy + ...).
         snap_id = create_quick_snapshot(hermes_home=hermes_home)
         assert snap_id and (hermes_home / _QUICK_SNAPSHOTS_DIR / snap_id / "state.db").exists()
@@ -1533,7 +1541,7 @@ class TestQuickSnapshot:
     def test_state_db_safely_copied(self, hermes_home):
         from hermes_cli.backup import create_quick_snapshot
         snap_id = create_quick_snapshot(hermes_home=hermes_home)
-        db_copy = hermes_home / "state-snapshots" / snap_id / "state.db"
+        db_copy = hermes_home / "backups" / snap_id / "state.db"
         assert db_copy.exists()
         conn = sqlite3.connect(str(db_copy))
         rows = conn.execute("SELECT * FROM sessions").fetchall()
@@ -1552,7 +1560,7 @@ class TestQuickSnapshot:
         snap_id = backup_mod.create_quick_snapshot(hermes_home=hermes_home)
         # Other small files still snapshot; the failed DB is recorded, not silently dropped.
         assert snap_id
-        manifest = (hermes_home / "state-snapshots" / snap_id / "manifest.json")
+        manifest = (hermes_home / "backups" / snap_id / "manifest.json")
         data = json.loads(manifest.read_text(encoding="utf-8"))
         assert "state.db" not in data.get("files", {})
         assert "state.db" in data.get("failed_dbs", [])
@@ -1633,7 +1641,7 @@ class TestQuickSnapshot:
         snap_id = create_quick_snapshot(hermes_home=hermes_home)
         assert snap_id is not None
 
-        snap_dir = hermes_home / "state-snapshots" / snap_id
+        snap_dir = hermes_home / "backups" / snap_id
         assert (snap_dir / "platforms" / "pairing" / "telegram-approved.json").exists()
         assert (snap_dir / "platforms" / "pairing" / "discord-approved.json").exists()
         assert (snap_dir / "pairing" / "matrix-approved.json").exists()
@@ -1679,7 +1687,7 @@ class TestQuickSnapshot:
         # First snapshot: complete (state.db is small, under any cap)
         first_id = create_quick_snapshot(label="complete", hermes_home=hermes_home)
         assert first_id is not None
-        first_dir = hermes_home / "state-snapshots" / first_id
+        first_dir = hermes_home / "backups" / first_id
         assert (first_dir / "state.db").exists()
 
         _advance_backup_clock()
@@ -1690,7 +1698,7 @@ class TestQuickSnapshot:
             label="oversized", hermes_home=hermes_home, max_file_size=1024, keep=1
         )
         assert second_id is not None
-        second_dir = hermes_home / "state-snapshots" / second_id
+        second_dir = hermes_home / "backups" / second_id
         assert not (second_dir / "state.db").exists()
 
         # Manifest must record the oversized skip
@@ -1754,7 +1762,7 @@ class TestQuickSnapshotProjectsKanban:
 
         snap_id = create_quick_snapshot(hermes_home=hermes_home)
         copy = (
-            hermes_home / "state-snapshots" / snap_id
+            hermes_home / "backups" / snap_id
             / "kanban" / "boards" / "work" / "kanban.db"
         )
         assert copy.exists(), "non-default board kanban.db was not snapshotted"
@@ -1800,7 +1808,7 @@ class TestQuickSnapshotProjectsKanban:
         snap_id = create_quick_snapshot(hermes_home=hermes_home)
         # The board db was copied via _safe_copy_db (not raw copy).
         assert any(s.endswith("boards/work/kanban.db") for s in called["db"]), called["db"]
-        copy = hermes_home / "state-snapshots" / snap_id / "kanban" / "boards" / "work" / "kanban.db"
+        copy = hermes_home / "backups" / snap_id / "kanban" / "boards" / "work" / "kanban.db"
         rows = sqlite3.connect(str(copy)).execute("SELECT * FROM tasks").fetchall()
         assert rows == [("w1", "ship")]
 
@@ -2010,7 +2018,7 @@ class TestRunPreUpdateBackup:
 
     @staticmethod
     def _snaps(hermes_home):
-        d = hermes_home / "state-snapshots"
+        d = hermes_home / "backups"
         return [p for p in d.iterdir() if p.is_dir()] if d.exists() else []
 
 

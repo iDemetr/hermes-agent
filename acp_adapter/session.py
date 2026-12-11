@@ -6,7 +6,7 @@ survive process restarts and appear in ``session_search``; ``load_session`` /
 """
 from __future__ import annotations
 
-from hermes_constants import get_hermes_home, translate_cwd_for_wsl_backend, windows_path_to_wsl
+from hermes_constants import translate_cwd_for_wsl_backend, windows_path_to_wsl
 
 import copy
 import json
@@ -161,7 +161,9 @@ class SessionManager:
 
     def __init__(self, agent_factory=None, db=None):
         """``agent_factory``: AIAgent-like factory (tests); default builds a real AIAgent from
-        the runtime provider config. ``db``: SessionDB; default lazily opens ``~/.hermes/state.db``."""
+        the runtime provider config. ``db``: SessionDB; default lazily opens the profile store
+        through the ``state.db`` store ladder (``hermes_state.default_db_path_for``), not the
+        home-root spelling."""
         self._sessions: dict[str, SessionState] = {}
         self._lock = threading.Lock()
         # Serializes DB restores: session construction runs off the event loop, so two
@@ -245,9 +247,12 @@ class SessionManager:
 
     def _catalog_rows(self) -> dict[str, dict[str, Any]]:
         from acp_adapter.catalog import read_catalog_rows
+        from hermes_constants import get_hermes_home
+        from hermes_state import default_db_path_for
         from pathlib import Path
 
-        path = Path(self._db_instance.db_path) if self._db_instance is not None else get_hermes_home() / "state.db"
+        path = (Path(self._db_instance.db_path) if self._db_instance is not None
+                else default_db_path_for(get_hermes_home()))
         return read_catalog_rows(path)
 
     def update_cwd(self, session_id: str, cwd: str) -> Optional[SessionState]:
@@ -324,8 +329,9 @@ class SessionManager:
         acquire, so the ACP server holds ONE writer on state.db instead of two (#100896)."""
         if self._db_instance is None:
             try:
+                from hermes_state import _default_db_path
                 from hermes_state_registry import acquire
-                self._db_instance = acquire(get_hermes_home() / "state.db")
+                self._db_instance = acquire(_default_db_path())
             except Exception:
                 logger.debug("SessionDB unavailable for ACP persistence", exc_info=True)
         if self._db_instance is not None and not self._cwd_backfilled:

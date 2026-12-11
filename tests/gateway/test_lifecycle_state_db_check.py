@@ -50,9 +50,9 @@ def _write_sentinel(home: Path, phase: str = "running") -> None:
     )
 
 
-def _make_state_db(home: Path, *, corrupt: bool, journal_mode: str = "delete") -> Path:
-    """Build a real SQLite file, optionally with a genuinely torn b-tree page."""
-    path = home / "state.db"
+def _write_store(path: Path, *, corrupt: bool, journal_mode: str = "delete") -> Path:
+    """Build a real SQLite file at *path*, optionally with a genuinely torn b-tree page."""
+    path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
     if journal_mode != "delete":
         assert conn.execute(f"PRAGMA journal_mode={journal_mode}").fetchone()[0] == journal_mode
@@ -67,6 +67,10 @@ def _make_state_db(home: Path, *, corrupt: bool, journal_mode: str = "delete") -
             handle.seek(4096 * 6)
             handle.write(b"\xEF" * 4096)
     return path
+
+
+def _make_state_db(home: Path, *, corrupt: bool, journal_mode: str = "delete") -> Path:
+    return _write_store(home / "state.db", corrupt=corrupt, journal_mode=journal_mode)
 
 
 def _make_multi_page_state_db(home: Path, rows: int = 300_000) -> Path:
@@ -107,6 +111,26 @@ def test_checker_reports_a_torn_btree_page(tmp_path: Path) -> None:
 
 def test_checker_tolerates_a_missing_store(tmp_path: Path) -> None:
     assert check_state_db_integrity(home=tmp_path) == "absent"
+
+
+def test_checker_reads_a_migrated_home_from_state(tmp_path: Path) -> None:
+    """A migrated home keeps the store in ``state/``. A root join read a file nothing wrote, so
+    the probe answered "absent" and the unclean-exit scan silently skipped the real store."""
+    _write_store(tmp_path / "state" / "state.db", corrupt=False)
+
+    assert check_state_db_integrity(home=tmp_path) == "ok"
+
+
+def test_unclean_exit_records_the_verdict_for_a_migrated_store(tmp_path: Path) -> None:
+    """Same wiring on the path that matters: after an unclean exit the corrupt store under
+    ``state/`` must be the one scanned, not a root path that does not exist."""
+    _write_store(tmp_path / "state" / "state.db", corrupt=True)
+    _write_sentinel(tmp_path)
+
+    evidence = record_startup(home=tmp_path, defer_integrity_check=False)
+
+    assert evidence is not None
+    assert evidence["state_db_integrity"] not in ("ok", "absent"), evidence["state_db_integrity"]
 
 
 # ── wiring into the unclean-exit path ───────────────────────────────────────

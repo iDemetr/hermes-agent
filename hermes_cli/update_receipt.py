@@ -226,34 +226,50 @@ class UpdateReceipt:
         self.data["post_update"] = _code_identity(refresh=True)
 
 
-def _receipt_dir() -> Path:
-    # ``hermes_constants`` (stdlib-only), never ``hermes_cli.config``: the receipt must be
-    # writable from the refused/failed paths where config loading itself may be what broke
-    # (#112465, #112558). The ROOT home, never a sticky profile's: an update mutates the
-    # checkout every profile shares, and the Desktop and the hand-off scripts read the root.
+def receipts_dir() -> Path:
+    """The install-wide receipt store: ``<data root>/logs/update_receipts``.
+
+    Resolved by NAME from the layout contract (``update_receipts`` is a declared row on the DATA
+    side) rather than spelled here: this join used to be written out in three Python modules, three
+    Electron modules and both desktop-update shims, and each copy could drift on its own. The ROOT
+    home, never a sticky profile's — an update mutates the checkout every profile shares, and the
+    Desktop and the hand-off scripts read the root.
+
+    ``hermes_constants``/``hermes_home_layout``, never ``hermes_cli.config``: the receipt must be
+    writable from the refused/failed paths where config loading itself may be what broke
+    (#112465, #112558).
+    """
+    from hermes_cli.home_data_layout import contract_relpaths
     from hermes_constants import get_default_hermes_root
+    from hermes_home_layout import DATA
 
-    return get_default_hermes_root() / "logs" / "update_receipts"
+    return get_default_hermes_root() / contract_relpaths("update_receipts", side=DATA)[0]
 
 
-def _receipt_dirs() -> list[Path]:
-    """The root store, then the profile's own when a named profile makes them differ. ``pm/``
-    writes its sync receipts to ``get_hermes_home()`` and receipts from before the root move live
-    there too, so readers take both and writers mirror ``latest.json`` into it (``hermes -p <name>
-    pm status`` reads only that one)."""
+def _legacy_profile_receipt_dir() -> Path:
+    """The pre-move per-profile spelling: readable, never written.
+
+    ``pm.receipt`` writes the data root too, so a store here is residue from before the move.
+    It is consulted only when the root store has no answer.
+    """
     from hermes_constants import get_hermes_home
 
-    root, profile = _receipt_dir(), get_hermes_home() / "logs" / "update_receipts"
-    return [root] if profile.resolve() == root.resolve() else [root, profile]
+    return get_hermes_home() / "logs" / "update_receipts"  # health: allow HX014, HX015 -- the pre-move per-profile spelling, read-only residue (TD-4/D15); a row would re-declare the location the migration left, and the category resolver would serve the moved one
+
+
+def _receipt_stores() -> list[Path]:
+    """Stores a reader may consult, root first. Writers use ``receipts_dir()`` only."""
+    root, legacy = receipts_dir(), _legacy_profile_receipt_dir()
+    return [root] if legacy.resolve() == root.resolve() else [root, legacy]
 
 
 def _write_latest(payload: bytes) -> None:
-    """Replace ``latest.json`` in every store a reader of this home consults."""
+    """Replace the one ``latest.json`` every reader resolves."""
     from hermes_cli.runtime_state import _atomic_bytes
 
-    for directory in _receipt_dirs():
-        directory.mkdir(parents=True, exist_ok=True)
-        _atomic_bytes(directory / "latest.json", payload)
+    directory = receipts_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    _atomic_bytes(directory / "latest.json", payload)
 
 
 def _run_file(directory: Path, data: dict[str, Any]) -> Path:
@@ -271,7 +287,7 @@ def read_run_record(update_id: str) -> Optional[tuple[Path, dict[str, Any]]]:
     callers treat all of those exactly like a missing archive.
     """
     with suppress(OSError):
-        for path in _receipt_dir().glob(f"update_*_{update_id}.json"):
+        for path in receipts_dir().glob(f"update_*_{update_id}.json"):
             with suppress(OSError, ValueError):
                 record = json.loads(path.read_text(encoding="utf-8-sig"))
                 if isinstance(record, dict) and record.get("update_id") == update_id:
@@ -284,7 +300,7 @@ def _persist_running(data: dict[str, Any]) -> None:
     with suppress(Exception):
         from hermes_cli.runtime_state import _atomic_bytes
 
-        directory = _receipt_dir()
+        directory = receipts_dir()
         directory.mkdir(parents=True, exist_ok=True)
         path = _run_file(directory, data)
         # A completion child can finalize while its parent still holds the pre-child
@@ -328,7 +344,7 @@ def reconcile_interrupted_runs() -> list[dict[str, Any]]:
     with suppress(Exception):
         from hermes_cli.runtime_state import _atomic_bytes
 
-        directory = _receipt_dir()
+        directory = receipts_dir()
         latest = read_latest_receipt() or {}
         for path in sorted(directory.glob("update_*.json"), key=lambda p: p.stat().st_mtime)[-_RECEIPT_KEEP:]:
             with suppress(Exception):
@@ -690,7 +706,7 @@ def finalize_update_receipt(outcome: str, fleet: list | None = None, stop_reason
                     receipt.data["pm_refusal"] = sync["refusal"]
         except Exception as exc:  # pragma: no cover — embedding is additive
             logger.debug("pm sync-section embed skipped: %s", exc)
-        directory = _receipt_dir()
+        directory = receipts_dir()
         directory.mkdir(parents=True, exist_ok=True)
         # Unique name: stamp+pid collides for nested/concurrent receipts in
         # the same process+second — the correlation id makes the name unique
@@ -819,10 +835,10 @@ def _park_metric_receipt(data: dict[str, Any], enabled: Optional[bool]) -> None:
     """Keep the bounded fields for the next Hermes start (stdlib only): ``report_pending_updates``
     records them when collection is on, ``begin_process`` purges them when it is off. Collection
     known off: park nothing and purge what an earlier run parked."""
-    from hermes_constants import get_hermes_home
+    from hermes_constants import get_hermes_home_path
     from hermes_cli.runtime_state import _atomic_bytes
 
-    pending = get_hermes_home() / "telemetry" / "shared_metrics" / "pending_updates"  # = PENDING_DIRNAME
+    pending = get_hermes_home_path("telemetry", category="state") / "shared_metrics" / "pending_updates"  # = PENDING_DIRNAME
     if enabled is False:
         import shutil
 
@@ -962,7 +978,7 @@ def settle_latest_receipt_fleet(fleet: list[dict[str, Any]], *, discharges) -> b
     rewritten; the archived per-run file keeps the original outcome. Never raises.
     """
     try:
-        path = _receipt_dir() / "latest.json"
+        path = receipts_dir() / "latest.json"
         receipt = json.loads(path.read_text(encoding="utf-8-sig"))
         if not isinstance(receipt, dict):
             return False
@@ -983,32 +999,35 @@ def settle_latest_receipt_fleet(fleet: list[dict[str, Any]], *, discharges) -> b
 
 
 def read_latest_receipt() -> Optional[dict[str, Any]]:
-    """Read the most recent update receipt, or None. Never raises."""
+    """The root store's ``latest.json``, or a legacy profile copy when the root has none.
+
+    The root is canonical: a newer profile copy never wins. Never raises.
+    """
     with suppress(Exception):
-        # The newest pointer wins (the root on a tie): the last writer of either store, exactly
-        # as when updater and pm shared one folder.
-        points = [d / "latest.json" for d in _receipt_dirs() if (d / "latest.json").is_file()]
-        if not points:
-            return None
-        path = max(points, key=lambda p: p.stat().st_mtime)
-        payload = json.loads(path.read_text(encoding="utf-8-sig"))
-        return payload if isinstance(payload, dict) else None
+        for directory in _receipt_stores():
+            path = directory / "latest.json"
+            if not path.is_file():
+                continue
+            payload = json.loads(path.read_text(encoding="utf-8-sig"))
+            return payload if isinstance(payload, dict) else None
     return None
 
 
 def read_receipt_for_action(action_id: str) -> Optional[dict[str, Any]]:
     """Newest receipt written by the dashboard action ``action_id`` (``latest.json`` first, then
-    the retained archive), or None. Never raises."""
+    the retained archive), or None. The legacy profile store answers only when the root has no
+    match. Never raises."""
     latest = read_latest_receipt()
     if latest and latest.get("action_id") == action_id:
         return latest
     with suppress(Exception):
-        archives = (p for d in _receipt_dirs() for p in d.glob("update_*.json"))
-        for path in sorted(archives, key=lambda p: p.stat().st_mtime, reverse=True):
-            with suppress(Exception):
-                payload = json.loads(path.read_text(encoding="utf-8-sig"))
-                if isinstance(payload, dict) and payload.get("action_id") == action_id:
-                    return payload
+        for directory in _receipt_stores():
+            archives = directory.glob("update_*.json")
+            for path in sorted(archives, key=lambda p: p.stat().st_mtime, reverse=True):
+                with suppress(Exception):
+                    payload = json.loads(path.read_text(encoding="utf-8-sig"))
+                    if isinstance(payload, dict) and payload.get("action_id") == action_id:
+                        return payload
     return None
 
 
@@ -1076,8 +1095,9 @@ def _gateway_code_root(pid: int, home: Path) -> Optional[Path]:
     # module path for ``python -m`` launches).
     with suppress(Exception):
         from gateway.status import read_runtime_status
+        from hermes_constants import get_hermes_home_path
 
-        record = read_runtime_status(home / "gateway_state.json") or {}
+        record = read_runtime_status(get_hermes_home_path("gateway_state.json", category="state", home=home)) or {}
         if int(record.get("pid")) == pid:
             for probe in record.get("argv") or []:
                 root = _code_root_for_path(probe)
@@ -1184,6 +1204,7 @@ def collect_fleet_versions(
             read_runtime_status,
             runtime_status_pid_is_live,
         )
+        from hermes_constants import get_hermes_home_path
 
         for profile, home in _profile_homes():
             sock = _socket_identity(home)
@@ -1197,7 +1218,7 @@ def collect_fleet_versions(
                 )
                 results.append({**row, "source": "socket"})
                 continue
-            record = read_runtime_status(home / "gateway_state.json")
+            record = read_runtime_status(get_hermes_home_path("gateway_state.json", category="state", home=home))
             if not record:
                 continue
             try:

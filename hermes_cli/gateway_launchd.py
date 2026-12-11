@@ -18,6 +18,7 @@ from xml.sax.saxutils import escape
 from datetime import UTC
 
 from hermes_cli import gateway_service_owner
+from hermes_constants import get_hermes_category_path
 
 
 def _gw():
@@ -119,7 +120,7 @@ def _launchctl_bootstrap(domain: str, plist_path, label: str, *, timeout: int = 
 
 def _launchd_reload_log_path() -> Path:
     """Path the launchd reload watchdog tails for persistent-orphan detection."""
-    return _gw().get_hermes_home() / "logs" / "launchd-reload.log"
+    return get_hermes_category_path("logs") / "launchd-reload.log"
 
 
 def _append_launchd_reload_log(message: str) -> None:
@@ -185,8 +186,17 @@ def _retry_launchctl_bootstrap_until_registered(
 
 # launchd-unsupported marker: written when the domain can't be managed (exit 5/125, macOS 26+) so
 # `launchd_status()` can explain missing supervision; cleared on successful bootstrap/kickstart.
+#
+# It relocates to `state/` (``hermes_home_layout``), unlike the gateway control socket and the
+# two 60-second handshake markers, which are pinned at the root: every reader and writer of
+# THIS one is in this tree, so repointing it here is the whole of the work. It is a statement
+# about the current boot rather than a receipt of anything, and a Windows home never has one.
 def _launchd_unsupported_marker_path() -> Path:
-    return _gw().get_hermes_home() / ".gateway-launchd-unsupported"
+    from hermes_constants import get_hermes_home_path
+
+    return get_hermes_home_path(
+        ".gateway-launchd-unsupported", category="state", home=_gw().get_hermes_home()
+    )
 
 
 def _write_launchd_unsupported_marker() -> None:
@@ -287,18 +297,23 @@ def _spawn_detached_gateway() -> bool:
     file that `run_gateway` writes, so stop/status/restart keep working.
     """
     from hermes_cli._subprocess_compat import windows_detach_popen_kwargs
-    from hermes_constants import get_hermes_home
+    from hermes_constants import get_hermes_home, get_hermes_home_path
     from tools.environments.local import served_profile_child_env
-    log_dir = _gw().get_hermes_home() / "logs"
-    log_dir.mkdir(parents=True, exist_ok=True)
+    # The two log paths come from the contract (``gateway.log`` and ``gateway.error.log`` are
+    # declared ``logs``-category entries), not from a join on a log directory: this backend
+    # writes BOTH, and a declared relocation has to reach the two of them together.
+    home = _gw().get_hermes_home()
+    stdout_log = get_hermes_home_path("gateway.log", category="logs", home=home)
+    error_log = get_hermes_home_path("gateway.error.log", category="logs", home=home)
+    stdout_log.parent.mkdir(parents=True, exist_ok=True)
     child_env = served_profile_child_env(
         target_home=get_hermes_home(), inherit_credentials=True,
     )
     child_env.pop("_HERMES_GATEWAY", None)
     try:
-        with open(log_dir / "gateway.log", "ab") as out:
+        with open(stdout_log, "ab") as out:
             subprocess.Popen(
-                _timestamped_stderr_gateway_command(log_dir / "gateway.error.log"),
+                _timestamped_stderr_gateway_command(error_log),
                 stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL,
                 env=child_env,
                 **windows_detach_popen_kwargs(),
@@ -355,8 +370,16 @@ def generate_launchd_plist() -> str:
     # Stable cwd anchor — never the volatile source checkout (same rot risk as systemd's WorkingDirectory).
     working_dir = _gw()._stable_service_working_dir()
     hermes_home = str(_gw().get_hermes_home().resolve())
-    log_dir = _gw().get_hermes_home() / "logs"
-    log_dir.mkdir(parents=True, exist_ok=True)
+    from hermes_constants import get_hermes_home_path
+
+    # The plist's own stdout/stderr paths, resolved through the contract for the same reason the
+    # detached fallback's are: this is the OTHER writer of these two names, and a plist that
+    # disagreed with the contract's answer would silently write to a file `hermes logs` never reads.
+    stdout_log_path = get_hermes_home_path(
+        "gateway.log", category="logs", home=_gw().get_hermes_home())
+    error_log_path = get_hermes_home_path(
+        "gateway.error.log", category="logs", home=_gw().get_hermes_home())
+    stdout_log_path.parent.mkdir(parents=True, exist_ok=True)
     label = _gw().get_launchd_label()
 
     # launchd's default PATH misses Homebrew, nvm, cargo…; prepend venv/bin + node dirs (as in the
@@ -367,7 +390,7 @@ def generate_launchd_plist() -> str:
 
     # ProgramArguments (incl. --profile); the stderr wrapper keeps launchd restart semantics while timestamping
     # stderr; the osascript wrapper gives the job a Local Network identity (see launchd_program_arguments).
-    stdout_log, stderr_log = log_dir / "gateway.log", log_dir / "gateway.error.log"
+    stdout_log, stderr_log = stdout_log_path, error_log_path
     command = _timestamped_stderr_gateway_command(stderr_log, external_supervisor=True)
     prog_args_xml = "\n        ".join(
         f"<string>{escape(part)}</string>" for part in launchd_program_arguments(command, stdout_log, stderr_log)
@@ -956,7 +979,10 @@ def launchd_status(deep: bool = False):
             print(f"  Detached gateway process is running (PID {fallback_pid})")
 
     if deep:
-        log_file = _gw().get_hermes_home() / "logs" / "gateway.log"
+        from hermes_constants import get_hermes_home_path
+
+        log_file = get_hermes_home_path(
+            "gateway.log", category="logs", home=_gw().get_hermes_home())
         if log_file.exists():
             print()
             print("Recent logs:")

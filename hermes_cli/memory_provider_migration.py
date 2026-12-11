@@ -25,6 +25,7 @@ import sys
 import time
 from pathlib import Path
 from typing import Callable, Optional
+from hermes_constants import get_hermes_category_path
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +45,7 @@ STARTUP_RETRY_MAX_SECONDS = 7 * 24 * 3600.0
 
 def _failure_stamp(home: Path, plugin: str) -> Path:
     """Written on every failed automatic install: its mtime and failure count gate the next startup attempt."""
-    return home / "cache" / f"left-core-{plugin}.failed"
+    return get_hermes_category_path("cache", home=home) / f"left-core-{plugin}.failed"
 
 
 def _failure_count(stamp: Path) -> int:

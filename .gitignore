@@ -191,9 +191,9 @@ docs/superpowers/*
 # cron SQLite stores (executions/deliveries/notepad, WAL-mode like the root
 # ones), gateway lock/pid/state files and per-launch markers, cache/spill
 # directories, and the profile's own config/credential/
-# memory/profile/pairing roots, the pre-update backups (the very copies a
-# swept state.db is restored from) and the secret vault are Hermes-managed
-# runtime state, never code changes. (`*-snapshots/` above already covers state-snapshots/.)
+# memory/profile/pairing roots, the pre-update backups and quick snapshots (the
+# very copies a swept state.db is restored from) and the secret vault are
+# Hermes-managed runtime state, never code changes.
 # Ignore them so `hermes update`'s `git stash push --include-untracked` cannot
 # sweep the live state.db/-wal into the stash and unlink it under the running
 # gateway (#110648). Nested installs keep all of this under $HERMES_HOME outside
@@ -203,6 +203,12 @@ docs/superpowers/*
 /*.db-shm
 /*.db-journal
 /*.db.*
+# The session store's RELOCATED spelling. The rules above are anchored to the checkout root, so
+# they do not cover `state/state.db` — and the whole point of the list above is that `hermes
+# update`'s untracked autostash cannot sweep the live database while the gateway holds it. Both
+# spellings have to be ignored or that protection silently stops covering the live one.
+# `hermes_home_layout.PROFILE_ROOT_ENTRIES` is where the destination is declared.
+/state/
 /gateway/discord_message_recovery.db*
 /sessions/
 /browser-profile/
@@ -229,7 +235,7 @@ docs/superpowers/*
 /hook_outputs/
 /hooks/
 /cache/
-/checkpoints/
+/backups/checkpoints/
 /pending_messages/
 /plugin-data/
 /kanban/
@@ -244,6 +250,30 @@ docs/superpowers/*
 /channel_directory.json
 /channel_aliases.json
 /feishu_comment_pairing.json
+# The rest of the platform credential/state names the contract places under `platforms/`.
+# Their contract DESTINATIONS need no rows of their own — the `/platforms/` tree below
+# already covers every one of them (verified with `git check-ignore -v`), because a
+# directory pattern matches the whole tree beneath it. What has to be listed here is
+# the ROOT spelling, which is where an un-migrated flat install still keeps a populated
+# copy: the contract resolver keeps serving a populated root copy until that home
+# migrates, so it is still written, and `hermes update`'s untracked autostash must skip it.
+/a2a_audit.jsonl
+/feishu_comment_rules.json
+/feishu_seen_message_ids.json
+/google_chat_bot_id.json
+/google_chat_thread_counts.json
+/google_chat_user_tokens/
+/google_chat_user_oauth_pending/
+# Google Chat's legacy single-user token, pending state and client secret have NO contract
+# row (the table places the per-user DIRECTORY), so they stay spelled at the home root by
+# design — see plugins/platforms/google_chat/oauth.py::_token_path. Trailing slashes above are
+# deliberate: `/google_chat_user_tokens/` is the directory, `/google_chat_user_token.json` the file.
+/google_chat_user_token.json
+/google_chat_user_oauth_pending.json
+/google_chat_user_client_secret.json
+# `bot_relay` is a DATA-root entry placed at `platforms/relay`; under a flat install the data
+# root IS the checkout root, so the legacy root tree has the same hazard.
+/bot_relay/
 /memories/
 /profiles/
 /credentials/

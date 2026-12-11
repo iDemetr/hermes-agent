@@ -59,12 +59,14 @@ def _due_stamp() -> tuple:
     first chat), the shared Nous store (another profile's sign-in or connector guest) and the managed
     layer's ``config.yaml`` and ``.env`` (an admin's onboarding or provider policy)."""
     from hermes_cli import managed_scope
-    from hermes_constants import get_default_hermes_root
+    from hermes_cli.auth import auth_store_path_for
+    from hermes_constants import default_env_path_for, get_default_hermes_root
     from utils import file_signature
 
     home = Path(_profile_home("default") or get_default_hermes_root())
     managed = managed_scope.get_managed_dir()
-    paths = (get_default_hermes_root() / "config.yaml", home / "config.yaml", home / ".env", home / "auth.json",
+    paths = (get_default_hermes_root() / "config.yaml", home / "config.yaml",
+             default_env_path_for(home), auth_store_path_for(home),
              *_shared_nous_store(), *((managed / "config.yaml", managed / ".env") if managed else ()))
     return tuple(file_signature(st) if (st := _stat(path)) else None for path in paths)
 

@@ -115,15 +115,24 @@ def _in_test_context() -> bool:
 
 
 def _is_production_state_db(resolved: Path, root: Path) -> bool:
-    """*resolved* is ``<root>/state.db`` or ``<root>/profiles/<name>/state.db``;
-    deeper scratch paths (repo worktrees) are deliberately NOT matched."""
-    if resolved.parent == root:
-        return True
+    """*resolved* is the LIVE store: ``state.db`` directly under *root* or under
+    ``state/`` there, or under a ``profiles/<name>/`` home (both spellings);
+    backup/snapshot copies and deeper scratch paths are deliberately NOT matched."""
+    if resolved.name != "state.db":
+        return False  # WHY: sidecars (``-wal``/``-shm``) are never the store itself.
+    parent = resolved.parent
+    if parent == root or parent == root / "state":  # health: allow HX015 -- root is the data root; `state/` there is the relocated data-side store, matched deliberately in both spellings
+        return True  # WHY: ambient store, old spelling + relocated ``state/`` spelling.
     try:
-        parts = resolved.relative_to(root).parts
+        rel = parent.relative_to(root).parts
     except ValueError:
         return False
-    return len(parts) == 3 and parts[0] == "profiles"
+    # WHY: named-profile store, old (``profiles/<n>``) + relocated
+    # (``profiles/<n>/state``) spelling; anything else (backups, snapshots,
+    # scratch) is not the LIVE store, so test fixtures there stay allowed.
+    return (len(rel) == 2 and rel[0] == "profiles") or (
+        len(rel) == 3 and rel[0] == "profiles" and rel[2] == "state"
+    )
 
 
 # Test-only SessionDB instance registry. Under the hermetic suite every

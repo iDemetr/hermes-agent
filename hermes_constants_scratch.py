@@ -182,12 +182,20 @@ def _registered_live_pids(home: Path) -> set[int]:
     matches is a reused pid, not ownership."""
     import psutil
 
-    from hermes_cli.process_identity import spawner_is_dead
-    from hermes_constants import get_default_hermes_root
+    from hermes_cli.process_identity import LEDGER_FILENAME, spawner_is_dead
+    from hermes_constants import get_default_hermes_root, get_hermes_home_path
 
     root = get_default_hermes_root(home=home)
-    sources = [(root / "spawn-ledger.json", "create_time")]
-    sources += [(base / "processes.json", "host_start_time") for base in {home, root}]
+    # ``spawn-ledger.json`` is a DATA-root entry, and this is the destination its writer
+    # (``process_identity._ledger_path``) joins explicitly rather than through the resolver:
+    # that function refuses the legacy ladder on purpose, so a roster of LIVE processes cannot
+    # read a root copy the migration has already emptied.
+    sources = [(root / "state" / LEDGER_FILENAME, "create_time")]  # health: allow HX015 -- root is get_default_hermes_root(); `state/` there is the data-side entry, not a profile category
+    # The checkpoint registry is per-profile, yet a profile home may BE the data root (the
+    # pre-move default profile), so both roots are still probed -- each by name, because a
+    # root-spelling join misses ``state/processes.json`` on a migrated home.
+    sources += [(get_hermes_home_path("processes.json", category="state", home=base), "host_start_time")
+                for base in {home, root}]
     pids: set[int] = set()
     for path, stamp_key in sources:
         try:

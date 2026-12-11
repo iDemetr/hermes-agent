@@ -38,7 +38,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from hermes_constants import get_default_hermes_root
+from hermes_constants import get_default_hermes_root, get_hermes_home_path
 from tools.environments.base import get_sandbox_dir
 from tools.environments.remote_common import run_capture
 
@@ -119,7 +119,10 @@ def _sandbox_binds(info: dict) -> list[tuple[str, str]]:
     container metadata (labels and binds are settable via extra args or the image): this process's
     ``<sandbox>/docker`` or the default one of any profile of this Hermes root (shared containers)."""
     hermes_root = get_default_hermes_root()
-    roots = {os.path.realpath(d / "sandboxes" / "docker") for d in [hermes_root, *hermes_root.glob("profiles/*")]}
+    # The sandbox tree lives under the contract's ``runtime/sandboxes``; the pre-move
+    # ``<home>/sandboxes`` spelling is only a legacy read and is not what a live container binds.
+    roots = {os.path.realpath(get_hermes_home_path("sandboxes", category="runtime", home=d))
+             for d in [hermes_root, *hermes_root.glob("profiles/*")]}
     roots.add(os.path.realpath(get_sandbox_dir() / "docker"))
     binds = [(os.path.realpath(m.get("Source") or "/nonexistent"), m.get("Destination")) for m in info.get("Mounts") or []
              if m.get("Type") == "bind" and m.get("Destination") in ("/root", "/workspace")]

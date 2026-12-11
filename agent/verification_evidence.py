@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone, UTC
 from pathlib import Path
 from typing import Any, Optional
 
-from hermes_constants import get_hermes_home
+from hermes_constants import get_hermes_home_path
 
 
 _DB_LOCK = threading.Lock()
@@ -116,7 +116,7 @@ def _utc_now() -> str:
 
 
 def _db_path() -> Path:
-    return get_hermes_home() / "verification_evidence.db"
+    return get_hermes_home_path("verification_evidence.db", category="state")
 
 
 def _ledger_enabled() -> bool:

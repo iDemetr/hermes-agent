@@ -28,6 +28,8 @@ from hermes_cli import _early_recovery as _early_recovery_mod
 if _early_recovery_mod.restore_interrupted_pull():
     _early_recovery_mod.relaunch_after_restore()
 
+from hermes_constants import get_hermes_category_path
+
 # Windows: neutralize CPython's ``platform._syscmd_ver`` before anything else
 # imports — it shells out ``cmd /c ver`` and flashes a console when this
 # process is windowless (pythonw gateway, kanban workers). No-op on POSIX.
@@ -695,6 +697,34 @@ if sys.argv[1:2] == ["pm"]:
 # resolving in every new terminal (venv\Scripts itself must stay off PATH — it shadows the user's
 # ``python``, #83797). Costs a few stat calls when healthy; gates fail toward inaction so source checkouts
 # are untouched.
+# Converge a split layout before anything resolves against it. The payload now
+# lives on the install side, but a machine that accumulated it in its user data
+# still has it there. This runs BEFORE the launcher heal below so the heal sees
+# the relocated launchers and can replace the stale venv-bound ones, rather than
+# the two racing over the same files. Cross-platform because the payload move
+# is; a no-op on a single-tree install, and a drained source means every later
+# start costs one directory probe. The install root is machine-scoped, so it
+# resolves the same before and after the profile override.
+try:
+    from hermes_cli.layout_migration import migrate_data_root, migrate_machine_root, migrate_profile_home
+
+    migrate_machine_root()
+    # Same rule one scope over: a profile home's relocated categories (cache, state, runtime,
+    # logs, backups) hold their entries under their category directories now, and the readers
+    # resolve them from the contract. A home whose relocation has not run keeps its copies at
+    # the root until this does -- which is why it runs here, beside the machine payload, rather
+    # than as a separate repair nobody triggers. Sits AFTER the profile override, so
+    # `hermes -p <name>` converges that profile's own home.
+    migrate_profile_home()
+    # And one scope out again, on the tree that holds every profile: the data root's kanban
+    # database, the shared state database, the relay and the receipts move under their
+    # categories, with the paths derived from each database travelling beside it. The machine
+    # pass above runs first because it owns two of the data root's names outright
+    # (INSTALL_ROOT_OWNED_ENTRIES) — moving them here as well would give one name two homes.
+    migrate_data_root()
+except Exception:
+    pass  # never let a layout repair block a CLI start
+
 if sys.platform == "win32":
     try:
         from hermes_cli import _install_repair as _install_repair_mod
@@ -1005,7 +1035,7 @@ def _termux_bundled_skills_fingerprint() -> str:
 
 
 def _termux_bundled_skills_stamp_path() -> Path:
-    return get_hermes_home() / "skills" / ".termux_bundled_sync_stamp"
+    return get_hermes_category_path("skills") / ".termux_bundled_sync_stamp"
 
 
 def _termux_bundled_skills_sync_needed() -> bool:
@@ -1101,8 +1131,8 @@ def _has_any_provider_configured(*, strict_profile_scope: bool = False) -> bool:
     env and host-wide fallbacks (gh auth, Claude Code credentials) must not
     make it appear ready. Unscoped callers keep the legacy behavior.
     """
-    from hermes_cli.config import DEFAULT_CONFIG, get_env_path, get_hermes_home, load_config
-    from hermes_cli.auth import PROVIDER_REGISTRY, get_auth_status
+    from hermes_cli.config import DEFAULT_CONFIG, get_env_path, load_config
+    from hermes_cli.auth import PROVIDER_REGISTRY, _auth_file_path, get_auth_status
 
     cfg = load_config()
     model_cfg = cfg.get("model")
@@ -1143,7 +1173,7 @@ def _has_any_provider_configured(*, strict_profile_scope: bool = False) -> bool:
     # Cheap on-disk checks (auth.json, config.yaml) first: the PROVIDER_REGISTRY
     # sweep below spawns subprocesses (gh) and can take 15-20s — long enough
     # that desktop setup.status calls time out.
-    if _auth_store_logged_in(get_hermes_home() / "auth.json", PROVIDER_REGISTRY, strict_profile_scope):
+    if _auth_store_logged_in(_auth_file_path(), PROVIDER_REGISTRY, strict_profile_scope):
         return True
 
     # model as a dict with provider/base_url/api_key means setup ran (fresh
@@ -1301,9 +1331,10 @@ def _session_db():
     callers fall through to their ``return None``."""
     db = None
     try:
-        from hermes_state import SessionDB
+        from hermes_constants import get_hermes_home
+        from hermes_state import SessionDB, default_db_path_for
 
-        db = SessionDB(db_path=get_hermes_home() / "state.db", read_only=True)
+        db = SessionDB(db_path=default_db_path_for(get_hermes_home()), read_only=True)
     except Exception:
         pass
     try:
@@ -1608,7 +1639,7 @@ def _start_chat_background_prefetch() -> None:
     def _skills_dir_is_unseeded() -> bool:
         try:
             from hermes_cli.config import get_hermes_home
-            skills_dir = Path(get_hermes_home()) / "skills"
+            skills_dir = get_hermes_category_path("skills")
             if not skills_dir.is_dir():
                 return True
             return next(skills_dir.rglob("SKILL.md"), None) is None

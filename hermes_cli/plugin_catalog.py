@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional
 
 import hermes_yaml as yaml
 from datetime import UTC
+from hermes_constants import get_hermes_category_path
 
 logger = logging.getLogger(__name__)
 
@@ -310,7 +311,7 @@ def match_removed(
 
 def _live_cache_path() -> Path:
     from hermes_constants import get_hermes_home
-    return get_hermes_home() / "cache" / "plugin-catalog.json"
+    return get_hermes_category_path("cache") / "plugin-catalog.json"
 
 
 def invalidate_live_cache_for_home(home: Path) -> None:
@@ -324,7 +325,7 @@ def invalidate_live_cache_for_home(home: Path) -> None:
     cache is absent (first run, other profiles that never opened the plugins hub).
     """
     try:
-        (Path(home) / "cache" / "plugin-catalog.json").unlink(missing_ok=True)
+        (get_hermes_category_path("cache", home=Path(home)) / "plugin-catalog.json").unlink(missing_ok=True)
     except Exception as exc:
         logger.debug("Plugin catalog: could not drop the live cache under %s: %s", home, exc)
 

@@ -19,7 +19,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from hermes_constants import get_hermes_home
+from hermes_constants import get_hermes_home, get_hermes_category_path
 from tools.environments.local import hermes_subprocess_env
 
 logger = logging.getLogger(__name__)
@@ -149,7 +149,7 @@ class HostSupervisor:
         expected_hermes_home: str | None = None, autostart: bool = True) -> None:
         self.registry_path = (
             Path(registry_path) if registry_path is not None
-            else get_hermes_home() / "state" / _REGISTRY_NAME)
+            else get_hermes_category_path("state") / _REGISTRY_NAME)
         self.argv = argv or [sys.executable, "-m", "tui_gateway.compute_host"]
         self.cwd = Path(cwd) if cwd is not None else _repo_root()
         self.env = env
