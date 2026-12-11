@@ -397,6 +397,34 @@ def _resolve_cron_interpreter(interpreter: str) -> tuple[Optional[str], Optional
     return str(resolved), None
 
 
+def _windows_bash() -> Optional[str]:
+    """The Git Bash install, never the WSL shim.
+
+    ``shutil.which("bash")`` answers ``C:\\Windows\\System32\\bash.exe`` on a Windows host that
+    has the WSL stub on PATH. WSL bash is a different filesystem (``/mnt/c/...``): handed a
+    Hermes script by its Windows path it answers "No such file or directory" and the fire fails
+    with 127 (TD-19). So the Git for Windows install is probed first, and a PATH hit is accepted
+    only when it is not the System32/WindowsApps stub.
+    """
+    program_files = Path(os.environ.get("ProgramFiles") or r"C:\Program Files")
+    local_appdata = Path(os.environ.get("LOCALAPPDATA") or "")
+    for candidate in (
+        program_files / "Git" / "bin" / "bash.exe",
+        program_files / "Git" / "usr" / "bin" / "bash.exe",
+        local_appdata / "Programs" / "Git" / "bin" / "bash.exe",
+    ):
+        if candidate.is_file():
+            return str(candidate)
+    found = shutil.which("bash")
+    if not found:
+        return None
+    stub_dirs = {Path(os.environ.get("SystemRoot") or r"C:\Windows") / "System32"}
+    resolved = Path(found).resolve()
+    if resolved.parent in stub_dirs or "WindowsApps" in str(resolved):
+        return None
+    return found
+
+
 def _script_argv(
     path: Path, interpreter: Optional[str] = None,
 ) -> tuple[Optional[list[str]], dict[str, str], Optional[str]]:
@@ -406,15 +434,20 @@ def _script_argv(
     / ``_windows_cron_python_invocation``. Interpreter selection reads PM's install records and
     may raise; callers run this inside their ``try``."""
     if path.suffix.lower() in {".sh", ".bash"}:
-        # which() finds Git Bash on Windows; None there → clear error instead of a "[WinError 2]".
-        _bash = shutil.which("bash") or ("/bin/bash" if os.path.isfile("/bin/bash") else None)
+        # which() finds Git Bash on Windows; the WSL stub is refused (_windows_bash), and a
+        # POSIX path is passed because MSYS reads a backslash as an escape (TD-19).
+        _bash = _windows_bash() if sys.platform == "win32" else (
+            shutil.which("bash") or ("/bin/bash" if os.path.isfile("/bin/bash") else None))
         if _bash is None:
             return None, {}, (
                 f"Cannot run .sh/.bash script {path.name!r}: bash not found on PATH. "
                 "On Windows, install Git for Windows (which ships Git Bash) "
                 "or rewrite the script as Python (.py)."
             )
-        return [_bash, str(path)], {}, None
+        # A POSIX path, not str(path): on Windows the interpreter is Git Bash (MSYS), which
+        # reads a backslash as an escape, so `bash C:\...\scripts\fire.sh` exits 127 with the
+        # separators eaten (TD-19). `as_posix()` is the identity on POSIX.
+        return [_bash, path.as_posix()], {}, None
     if isinstance(interpreter, str) and interpreter.strip():
         # A user venv gets none of the managed-store overlays: the repo bootstrap / PYTHONPATH
         # exist to run Hermes' own dependency venv and would shadow the user's packages.
