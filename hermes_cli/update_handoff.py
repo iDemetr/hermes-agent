@@ -30,7 +30,12 @@ def is_post_swap_child() -> bool:
 
 
 def write_handoff(payload: dict[str, Any]) -> Path:
-    """Persist the post-swap payload beside the receipts (the ROOT home); returns its path."""
+    """Persist the post-swap payload under the data root; returns its path.
+
+    The data root is where the rest of the update receipts live (an update is install-wide;
+    see ``update_receipt._receipt_dir``). The path is returned and handed to the child
+    explicitly, so the location is not part of any wire contract between the two processes.
+    """
     from hermes_constants import get_default_hermes_root
 
     directory = get_default_hermes_root() / "logs" / "update_receipts"

@@ -10,9 +10,11 @@ import copy
 import json
 import logging
 import os
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from hermes_cli.auth_constants import _decode_jwt_claims
+from hermes_constants import get_hermes_cache_path
 from utils import file_signature
 
 # Log-record parity with the origin module (caplog tests pin "hermes_cli.auth").
@@ -217,7 +219,8 @@ def strip_cloned_single_use_oauth_grants(profile_dir: Path) -> dict[str, Any]:
     "files": [...]}`` of what was stripped. Never raises: a clone must not fail because hygiene
     could not run — the caller logs the summary.
     """
-    from hermes_cli.auth import _same_path, _save_auth_store
+    from hermes_cli.auth import (
+        _global_auth_file_path, _same_path, _save_auth_store, auth_store_path_for)
     stripped: dict[str, Any] = {"pool": [], "providers": [], "files": []}
     profile_dir = Path(profile_dir)
     for name in SINGLE_USE_OAUTH_SINGLETON_FILES:
@@ -228,17 +231,27 @@ def strip_cloned_single_use_oauth_grants(profile_dir: Path) -> dict[str, Any]:
                 stripped["files"].append(name)
         except OSError:
             logger.debug("Could not remove cloned %s from %s", name, profile_dir, exc_info=True)
-    auth_path = profile_dir / "auth.json"
+    auth_path = auth_store_path_for(profile_dir)
     if not auth_path.is_file():
         return stripped
     # A profile auth.json that IS the shared root store (symlink / hardlink) is not a clone;
     # stripping it would delete every profile's single-use grants. _is_same_auth_store swallows
     # a samefile() OSError as "two stores", which here would fail OPEN — so resolve identity
     # positively: same path, or samefile() says so; any error refuses.
+    #
+    # BOTH sides go through the auth store's ladder. A literal ``profile_dir / "auth.json"`` read
+    # "no clone" on a profile whose store a migration already moved to ``state/``, leaving the
+    # forked grants in place; and the ROOT side is the store this call is handed compared against
+    # the global root's store — decided against ``profile_dir``, never the ambient home (a clone
+    # under a classic root is still a clone). Any failure here fails closed (the clone is left).
+    # "Is this profile the global store" decides against the store THIS call was handed,
+    # never against the ambient home: a clone under a classic root is still a clone and
+    # still must be stripped. Any failure here fails closed (the clone is left alone).
     try:
         from hermes_constants import get_default_hermes_root
-        root_auth_path = get_default_hermes_root() / "auth.json"
-        if _same_path(auth_path, root_auth_path) or (
+        global_root = get_default_hermes_root()
+        root_auth_path = auth_store_path_for(global_root) if global_root else None
+        if root_auth_path is None or _same_path(auth_path, root_auth_path) or (
             root_auth_path.exists() and auth_path.samefile(root_auth_path)
         ):
             return stripped
@@ -312,11 +325,27 @@ def _json_shape(fingerprint: tuple) -> list:
 
 
 def _oauth_heal_clean_mark_path() -> Optional[Path]:
-    """Where the persisted clean marks live, or None when unavailable."""
+    """Where the persisted clean marks live, or None when unavailable.
+
+    Resolved through the contract (``oauth_heal_clean.json`` is a declared ``cache``-category
+    entry) so this writer follows a declared relocation. The home is the auth store's own PROFILE
+    home, which is where the fingerprint has to be measured from: it records the CREDENTIAL
+    STORES, and a mark written under a different profile's home would vouch for the wrong one.
+
+    The store's own DIRECTORY is not that home. The contract moved ``auth.json`` under
+    ``state/``, so resolving against its directory treated ``state/`` as a profile and wrote the
+    mark to ``state/cache/oauth_heal_clean.json`` — a path no table declares, one level deeper
+    than the row above says it belongs.
+    """
     try:
         from hermes_cli.auth import _auth_file_path
 
-        return _auth_file_path().parent / "cache" / _OAUTH_HEAL_CLEAN_MARK_FILENAME
+        from hermes_constants import profile_home_for_store
+
+        return get_hermes_cache_path(
+            _OAUTH_HEAL_CLEAN_MARK_FILENAME,
+            home=profile_home_for_store(_auth_file_path()),
+        )
     except Exception:
         return None
 
@@ -737,10 +766,17 @@ def _heal_forked_single_use_oauth_grants(provider_id: str) -> Optional[dict[str,
         if real_home_env and _same_path(root_path, Path(real_home_env) / ".hermes" / "auth.json"):
             return None
     profile_path = _auth_file_path()
-    profile_home = profile_path.parent
+    # The HOME, not the store's directory: on a migrated home the store is ``<home>/state/auth.json``
+    # and ``.parent`` is the ``state`` category (the P6 trap). Both singletons live at their home
+    # root (``agent.anthropic_credentials`` spells ``<home>/.anthropic_oauth.json``), so deriving
+    # them from ``Path.parent`` made the heal look in ``state/``, find nothing, and never
+    # consolidate a forked single-use grant.
+    from hermes_constants import profile_home_for_store
+    profile_home = profile_home_for_store(profile_path)
+    root_home = profile_home_for_store(root_path)
     is_anthropic = provider_id == "anthropic"
     profile_singleton = profile_home / ".anthropic_oauth.json" if is_anthropic else None
-    root_singleton = root_path.parent / ".anthropic_oauth.json" if is_anthropic else None
+    root_singleton = root_home / ".anthropic_oauth.json" if is_anthropic else None
 
     # Hot-path short-circuit: load_pool() runs per model call. Once this profile's store was
     # verified clean for *provider_id*, skip the locked read-modify-write until one of the files
@@ -783,8 +819,13 @@ def _heal_forked_single_use_oauth_grants(provider_id: str) -> Optional[dict[str,
     with _auth_store_lock():
         profile_store = (
             _load_auth_store(profile_path) if profile_path.exists() else {"providers": {}})
-        with _auth_store_lock(target_path=root_path):
-            root_store = _load_auth_store(root_path) if root_path.exists() else {"providers": {}}
+        # ``_file_lock`` CREATES ``<root>/auth.lock`` as a side effect of taking the lock, so a
+        # root store that is not there must not be locked: the profile would leave a lock file
+        # guarding a nonexistent store. Root's singleton grant can still be live without a root
+        # auth.json, so the pass runs either way — unlocked there.
+        root_exists = root_path.exists()
+        with (_auth_store_lock(target_path=root_path) if root_exists else nullcontext()):
+            root_store = _load_auth_store(root_path) if root_exists else {"providers": {}}
             run = _HealPass(profile_store, root_store, provider_id, root_singleton)
             run.heal_pool_rows()
             run.heal_provider_block()

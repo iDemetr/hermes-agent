@@ -47,6 +47,10 @@ from hermes_constants import (
 # Re-export from hermes_constants — canonical definition lives there.
 from hermes_constants import get_hermes_home, get_process_hermes_home
 from utils import atomic_replace, fast_safe_load, file_signature, mkstemp_beside
+# Authoritative home-layout tables. Import-safe by design (stdlib only, no filesystem
+# access at import) precisely so a module-level constant can be DERIVED from them;
+# the skeleton below is that derivation, not a lazy dependency.
+import hermes_home_layout
 from hermes_cli.config_read_errors import (
     _CONFIG_PARSE_FAILURES, _FIX_PERMS, _FIX_YAML, FailedConfigRead, _backups_dir_display,
     _refuse_failed_read, _refuse_overwrite, _warn_config_parse_failure, _yaml_error_details,
@@ -470,8 +474,15 @@ def require_parseable_user_config(*, ignore_user_config: bool = False) -> None:
 
 
 def get_env_path() -> Path:
-    """Get the .env file path (for API keys)."""
-    return get_hermes_home() / ".env"
+    """Get the .env file path (for API keys).
+
+    Delegates to ``hermes_constants.get_env_path``, which owns the candidate ladder: this name is
+    the seam ~30 callers and their tests bind, but it must not be a second spelling of the answer.
+    The late import keeps the constants module the single definition and stays a live patch seam.
+    """
+    from hermes_constants import get_env_path as resolve_env_path
+
+    return resolve_env_path()
 
 
 def get_project_root() -> Path:
@@ -560,9 +571,25 @@ def _ensure_default_soul_md(home: Path) -> None:
 # Home paths whose directory skeleton was created this process. Only successful passes are
 # recorded, so a raised managed-mode/missing-profile error keeps re-checking on later loads.
 _HERMES_HOME_ENSURED: set = set()
-_HERMES_HOME_SUBDIRS = (
-    "cron", "sessions", "logs", "logs/curator", "memories",
-    "pairing", "hooks", "image_cache", "audio_cache", "skills")
+# This tuple used to be the SECOND source of truth for the home skeleton: a hand-written
+# literal here, drifted from the layout contract beside it. It still named the legacy
+# spellings the code had already moved past (``pairing`` -> ``platforms/pairing``,
+# ``image_cache`` -> ``cache/images``, ``audio_cache`` -> ``cache/audio``), so a fresh
+# home re-materialised the old layout before it held a byte of data — and every install
+# taught users three directory names nothing writes. Derived from the contract now, so
+# the skeleton can only ever name what the contract declares.
+_HERMES_HOME_SUBDIRS = hermes_home_layout.skeleton_dirs(hermes_home_layout.PROFILE) + (
+    # ``logs/curator`` is a SUBDIRECTORY of the declared ``logs`` category, not a category
+    # of its own, so the contract's skeleton cannot carry it. Named explicitly here so the
+    # curator's first run finds its log dir already secured.
+    "logs/curator",
+)
+
+
+# Paths this guard has already refused, so the diagnosis is logged once rather than on every
+# ``load_config()``. The guard sits above the ensure memo (it must: reaching the memo would
+# scaffold the bad path), which otherwise puts an ERROR line on the hottest read path there is.
+_REFUSED_HOMES: set[str] = set()
 
 
 def ensure_hermes_home():
@@ -571,6 +598,22 @@ def ensure_hermes_home():
     made repeated loads the dominant cost of hot read paths."""
     home = get_hermes_home()
     key = str(home)
+
+    # A profile home is ``<root>/profiles/<name>``; the contract's categories sit beneath it and
+    # are never named as a profile. Arriving here with a category name means a caller read a home
+    # off a store's PATH (``<profile>/state``) instead of off the profile, and scaffolding it
+    # materialises a second, default-shaped home INSIDE the migrated one — the skeleton, a
+    # SOUL.md and a cache row, all a level too deep. Refuse instead: the memo below is per-path,
+    # so the bad path would be scaffolded exactly once and then read as healthy forever.
+    if home.name in hermes_home_layout.category_names(hermes_home_layout.PROFILE):
+        if key not in _REFUSED_HOMES:
+            _REFUSED_HOMES.add(key)
+            logger.error(
+                "Refusing to scaffold a profile home at %s: %r is a declared %s-category "
+                "directory, so this is a category path mistaken for a profile home.",
+                home, home.name, hermes_home_layout.PROFILE,
+            )
+        return
 
     # Named profiles must be created explicitly. Check tombstones BEFORE the memo so a stale
     # empty shell cannot skip the deleted-profile guard.

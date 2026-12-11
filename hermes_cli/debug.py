@@ -247,9 +247,18 @@ class LogSnapshot:
 
 
 def _primary_log_path(log_name: str) -> Optional[Path]:
-    """Where *log_name* would live if present. Doesn't check existence."""
-    from hermes_cli.logs import log_file_path
-    return log_file_path(log_name)  # update/handoff: the ROOT home's, whatever profile is active
+    """Where *log_name* would live if present. Doesn't check existence.
+
+    Routed through ``logs._log_dir`` rather than joining ``get_hermes_home()`` here, so a log that
+    is NOT per-profile — the desktop main-process log, which belongs to the install root — is not
+    looked for under the profile home. Re-deriving the path independently in each reader is how
+    the two places drifted apart the first time, and the drift fails SILENTLY: the absence gets
+    reported as "not on this host" instead of as a wrong path.
+    """
+    from hermes_cli.logs import LOG_FILES, _log_dir
+
+    filename = LOG_FILES.get(log_name)
+    return (_log_dir(log_name) / filename) if filename else None
 
 
 # Logs written by a client process, invisible to a remote/docker/SSH backend running `debug
