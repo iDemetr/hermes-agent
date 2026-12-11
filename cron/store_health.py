@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Iterable, Optional
+from hermes_constants import get_hermes_category_path
 
 logger = logging.getLogger("cron.jobs")
 
@@ -164,7 +165,7 @@ def outage_covers(cron_dir: Path, due_at: float, grace: float) -> bool:
 
 def store_key(home) -> str:
     """Record key of a profile home's cron store (a symlinked cron/ resolves elsewhere)."""
-    return _key(Path(home) / "cron")
+    return _key(get_hermes_category_path("cron", home=Path(home)))
 
 
 def forget_stores(stores) -> None:

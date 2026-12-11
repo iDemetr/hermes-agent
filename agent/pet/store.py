@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
-from hermes_constants import get_hermes_home
+from hermes_constants import get_hermes_home, get_hermes_category_path
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +62,7 @@ def _ensure_dir(path: Path) -> Path:
 
 def pets_dir() -> Path:
     """Return the profile-scoped pets directory (created on demand)."""
-    return _ensure_dir(get_hermes_home() / "pets")
+    return _ensure_dir(get_hermes_category_path("pets"))
 
 
 def _thumb_path(slug: str) -> Path:

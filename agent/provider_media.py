@@ -15,6 +15,7 @@ import uuid
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 from urllib.parse import urljoin
+from hermes_constants import get_hermes_category_path
 
 # Generated deliverables live in ``cache/generated/<media>/``, OUTSIDE the transient
 # inbound caches the gateway housekeeping sweeps (#126445): for base64-returning
@@ -31,7 +32,7 @@ _MAX_SAVE_URL_REDIRECTS = 5
 def cache_dir(kind: str) -> Path:
     """Return ``$HERMES_HOME/cache/<kind>/``, creating parents as needed."""
     from hermes_constants import get_hermes_home
-    path = get_hermes_home() / "cache" / kind
+    path = get_hermes_category_path("cache") / kind
     path.mkdir(parents=True, exist_ok=True)
     return path
 

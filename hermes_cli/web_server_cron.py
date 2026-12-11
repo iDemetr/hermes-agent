@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from hermes_cli.config import cfg_get
 from hermes_cli.web_models import CronJobCreate
+from hermes_constants import get_hermes_category_path
 
 # Same logger the code used before extraction (record parity).
 _log = logging.getLogger("hermes_cli.web_server")
@@ -42,7 +43,7 @@ def _normalize_dashboard_cron_script(value: Any, profile_home: Path) -> Optional
     text = _cron_optional_text(value)
     if not text:
         return None
-    scripts_root = (profile_home / "scripts").resolve()
+    scripts_root = (get_hermes_category_path("scripts", home=profile_home)).resolve()
     raw_path = Path(text).expanduser()
     candidate = raw_path.resolve() if raw_path.is_absolute() else (scripts_root / raw_path).resolve()
     try:

@@ -17,6 +17,7 @@ import stat
 import sys
 from pathlib import Path
 from typing import Callable, Iterator, Optional
+from hermes_constants import get_hermes_category_path
 
 logger = logging.getLogger(__name__)
 
@@ -848,7 +849,7 @@ def _resolve_script_path(script_path: str) -> Optional[Path]:
     if raw.is_absolute():
         return raw
     try:
-        return get_hermes_home() / "scripts" / raw
+        return get_hermes_category_path("scripts") / raw
     except (RuntimeError, OSError):
         # get_hermes_home() falls back to Path.home(), which raises when neither HERMES_HOME nor
         # HOME is resolvable (launchd/systemd) — same ingestion contract: nothing to scan.

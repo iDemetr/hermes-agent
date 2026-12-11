@@ -12,7 +12,7 @@ from contextlib import contextmanager, nullcontext
 from fastapi import HTTPException
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
-from hermes_constants import default_env_path_for
+from hermes_constants import default_env_path_for, get_hermes_category_path
 from hermes_cli.config import DEFAULT_CONFIG, get_process_hermes_home
 from hermes_cli.web_models import MCPServerCreate
 from hermes_cli.web_server_gateway import _ACTION_LOG_FILES
@@ -266,7 +266,7 @@ def _profile_scope(profile: Optional[str]):
         with _SKILLS_PROFILE_LOCK:
             saved = [(m.HERMES_HOME, m.SKILLS_DIR) for m in modules]
             for m in modules:
-                m.HERMES_HOME, m.SKILLS_DIR = profile_dir, profile_dir / "skills"
+                m.HERMES_HOME, m.SKILLS_DIR = profile_dir, get_hermes_category_path("skills", home=profile_dir)
             try:
                 yield scoped
             finally:
@@ -476,7 +476,7 @@ def _installed_hub_identifiers(profile: Optional[str] = None) -> dict:
             lock = HubLockFile()
         else:
             profile_dir = _resolve_profile_dir(profile.strip())
-            lock = HubLockFile(profile_dir / "skills" / ".hub" / "lock.json")
+            lock = HubLockFile(get_hermes_category_path("skills", home=profile_dir) / ".hub" / "lock.json")
         keys = ("name", "trust_level", "scan_verdict")
         return {entry["identifier"]: {k: entry.get(k) for k in keys}
                 for entry in lock.list_installed() if entry.get("identifier")}

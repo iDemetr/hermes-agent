@@ -28,7 +28,7 @@ except ImportError:  # pragma: no cover - non-Windows
     msvcrt = None
 from datetime import datetime, timedelta, timezone, UTC
 from pathlib import Path
-from hermes_constants import get_hermes_home
+from hermes_constants import get_hermes_home, get_hermes_category_path
 from cron.constants import CLAIM_TTL_INACTIVITY_HEADROOM, FIRE_CLAIM_SKEW_SECONDS, FIRE_CLAIM_TTL_SECONDS
 from cron.env_settings import cron_env_setting
 from cron.jobs_invariants import _validate_job_mode_invariants
@@ -180,14 +180,14 @@ def _current_cron_store() -> _CronStorePaths:
     home = get_hermes_home().resolve()
     if home == HERMES_DIR:
         return live_constants
-    return _CronStorePaths.for_dir(home / "cron")
+    return _CronStorePaths.for_dir(get_hermes_category_path("cron", home=home))
 
 
 @contextlib.contextmanager
 def use_cron_store(home: str | Path):
     """Route cron storage to ``home`` without mutating process globals."""
     token = _cron_store_override.set(
-        _CronStorePaths.for_dir(Path(home).expanduser().resolve() / "cron"))
+        _CronStorePaths.for_dir(get_hermes_category_path("cron", home=Path(home).expanduser().resolve())))
     try:
         yield
     finally:
