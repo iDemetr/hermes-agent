@@ -49,8 +49,30 @@ def _version_of(cmd: list[str]) -> str | None:
     return parts[1] if len(parts) >= 2 and parts[0] == "ruff" else None
 
 
+def _store_uvx() -> str | None:
+    """The Hermes tool store's ``uvx``, or None when PM has no uv entry on this machine.
+
+    ``hermes_platform.resolver.locate_command`` searches PATH plus a static ``known_dirs``
+    table, so it cannot name a store binary: the store directory is versioned
+    (``uv-<version>-<target>``) and recorded only in PM's facts.json. PM's read-only
+    ``uv_launcher`` is the narrowest existing resolver for exactly this executable. A checkout
+    without pm (or an unreadable store) simply has no store launcher.
+    """
+    try:
+        from pm.install import uv_launcher
+
+        launcher = uv_launcher("uvx")
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError):
+        return None
+    return str(launcher) if launcher is not None else None
+
+
 def resolve_ruff(repo: Path) -> list[str]:
-    """Command prefix for the pinned ruff: a matching install, else ``uvx ruff@<pin>``."""
+    """Command prefix for the pinned ruff: a matching install, else ``uvx ruff@<pin>``.
+
+    ``uvx`` is taken from PATH first, then from the Hermes tool store (a sealed install keeps
+    uv off PATH; lefthook already shells out to the same store copy).
+    """
     pin = pinned_version(repo)
     candidates = [Path(sys.prefix) / "bin" / "ruff", Path(sys.prefix) / "Scripts" / "ruff.exe"]
     on_path = shutil.which("ruff")
@@ -59,13 +81,14 @@ def resolve_ruff(repo: Path) -> list[str]:
     for cand in candidates:
         if cand.exists() and _version_of([str(cand)]) == pin:
             return [str(cand)]
-    uvx = shutil.which("uvx")
+    uvx = shutil.which("uvx") or _store_uvx()
     if uvx and _version_of([uvx, f"ruff@{pin}"]) == pin:
         return [uvx, f"ruff@{pin}"]
     found = _version_of(["ruff"]) if on_path else None
     raise RuntimeError(
         f"code health needs ruff {pin} (pyproject dev group); found {found or 'none'}. "
-        f"Install it (`uv tool install ruff=={pin}`) or put uv on PATH so `uvx ruff@{pin}` works."
+        f"Install it (`uv tool install ruff=={pin}`), put uv on PATH, or install the Hermes "
+        f"tool store's uv (`hermes pm install uv`) so `uvx ruff@{pin}` works."
     )
 
 

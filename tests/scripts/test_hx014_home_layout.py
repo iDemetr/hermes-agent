@@ -1,0 +1,101 @@
+"""HX014: a relocatable home entry joined onto a home root reads the path the
+layout moved. Narrow on purpose; the burn-down list may only shrink."""
+
+from __future__ import annotations
+
+import ast
+
+import pytest
+
+from scripts.code_health.config import RULES_BY_ID, _HOME_LAYOUT_BURN_DOWN, rule_applies
+from scripts.code_health.py_rules import CHECKERS, Ctx, canonical_tree
+from tests.scripts.test_code_health import REPO, _repo, _verdict
+
+
+def _hits(src: str) -> list[int]:
+    return sorted(set(CHECKERS["HX014"](canonical_tree(ast.parse(src)), Ctx())))
+
+
+# --- shapes ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("src", [
+    'home / "state.db"\n',
+    'get_hermes_home() / ".env"\n',
+    'self._home / "auth.json"\n',
+    'profile_dir / "gateway.lock"\n',
+    'Path(home) / "state.db"\n',
+    'PurePath(home) / "state.db"\n',
+    'home_path / ".env"\n',
+    'os.path.join(home, "state.db")\n',
+    'Path(get_profile_dir(profile)) / "state.db"\n',
+    'root / "telemetry"\n',
+])
+def test_relocatable_join_shapes_are_flagged(src: str) -> None:
+    assert _hits(src), src
+
+
+@pytest.mark.parametrize("src", [
+    'home / "state" / "state.db"\n',
+    'home / "config.yaml"\n',
+    'state_dir / "state.db"\n',
+    'get_hermes_home_path("logs", category="logs") / "gateway.log"\n',
+    'os.path.join("state", "state.db")\n',
+    'os.path.join(home, "state", "state.db")\n',
+    'Path(work) / "state.db"\n',
+    'PurePath(work) / "state.db"\n',
+    'Path(tmp) / "state.db"\n',
+    'home / "notes.txt"\n',
+    'home / f"{x}.db"\n',
+])
+def test_non_relocatable_or_deep_joins_are_not_flagged(src: str) -> None:
+    assert not _hits(src), src
+
+
+# --- scope ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("path, applies", [
+    ("tests/x.py", False),
+    ("tests/e2e/core/test_y.py", False),
+    ("tests/conftest.py", False),
+    ("plugins/foo/tests/test_z.py", False),
+    ("scripts/release.py", False),
+    ("hermes_constants.py", False),
+    ("hermes_cli/main.py", True),        # its burn-down row was pruned as clean
+    ("gateway/session_helpers.py", True),
+])
+def test_scope(path: str, applies: bool) -> None:
+    assert rule_applies(RULES_BY_ID["HX014"], path) is applies
+
+
+# --- burn-down list invariant -------------------------------------------
+
+
+def test_burn_down_list_is_canonical() -> None:
+    assert _HOME_LAYOUT_BURN_DOWN == tuple(sorted(set(_HOME_LAYOUT_BURN_DOWN)))
+
+
+def test_burn_down_rows_still_have_a_real_site() -> None:
+    for rel in _HOME_LAYOUT_BURN_DOWN:
+        path = REPO / rel
+        assert path.is_file(), f"burn-down row points at a missing file: {rel}"
+        tree = canonical_tree(ast.parse(path.read_text(encoding="utf-8")))
+        hits = list(CHECKERS["HX014"](tree, Ctx()))
+        assert hits, f"{rel} is in the burn-down list but has no site; delete the row"
+
+
+# --- wiring / verdict ----------------------------------------------------
+
+
+def test_new_site_blocks(tmp_path, capsys) -> None:
+    repo, base = _repo(tmp_path)
+    code, out = _verdict(repo, base, {"pkg/new.py": "home = 1\np = home / \"state.db\"\n"}, capsys)
+    assert code == 1, out
+    assert "HX014" in out, out
+
+
+def test_listed_file_is_silent(tmp_path, capsys) -> None:
+    repo, base = _repo(tmp_path)
+    code, out = _verdict(repo, base, {"hermes_cli/main.py": "home = 1\np = home / \"state.db\"\n"}, capsys)
+    assert code == 0, out

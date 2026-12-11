@@ -860,6 +860,80 @@ def raw_thread(tree: ast.Module, ctx: Ctx) -> Iterable[int]:
                 yield node.lineno
 
 
+_HOME_RESOLVERS = frozenset({
+    "get_hermes_home",
+    "get_default_profile_home",
+    "get_process_hermes_home",
+    "get_profile_dir",
+    "get_default_hermes_root",
+})
+# Joining a name onto a *category* directory is the correct deep spelling, so the category
+# resolvers (`get_hermes_home_path`, `get_data_root_path`) are deliberately NOT home-ish.
+_PATH_WRAPPERS = frozenset({"Path", "PurePath"})
+_HOME_ISH_NAMES = frozenset({
+    "home", "profile_home", "root", "base", "_home", "hermes_home",
+    "data_root", "install_root", "default_home", "prof", "profile_dir",
+    "home_path", "source_home", "global_root",
+})
+_JOINERS = frozenset({"os.path.join"})  # canonicalization spells it `os.path.join`
+# The names ``hermes_home_layout.PROFILE_ROOT_ENTRIES`` relocates (``dest != name``), filled on
+# first use. The table is stdlib-only data, so importing it lazily keeps this module free of a
+# runtime dependency and the names themselves have one home: the contract.
+_RELOCATABLE: frozenset[str] | None = None
+
+
+def _relocatable_entries() -> frozenset[str]:
+    global _RELOCATABLE
+    if _RELOCATABLE is None:
+        from hermes_home_layout import PROFILE_ROOT_ENTRIES
+        _RELOCATABLE = frozenset(name for name, dest in PROFILE_ROOT_ENTRIES.items()
+                                 if dest != name)
+    return _RELOCATABLE
+
+
+def _home_ish(node: ast.AST) -> bool:
+    if isinstance(node, ast.Name):
+        return node.id in _HOME_ISH_NAMES
+    if isinstance(node, ast.Attribute):
+        return node.attr in _HOME_ISH_NAMES
+    if isinstance(node, ast.Call):
+        tail = _call_name(node).rsplit(".", 1)[-1]
+        if tail in _HOME_RESOLVERS:
+            return True
+        if tail in _PATH_WRAPPERS and len(node.args) == 1 and not node.keywords:
+            return _home_ish(node.args[0])
+        return False
+    return False
+
+
+def relocatable_home_entry(tree: ast.Module, ctx: Ctx) -> Iterable[int]:
+    """A contract name joined onto a home-ish value instead of resolved through
+    ``get_hermes_home_path``: the reader keeps the home-root path after the layout moves the
+    entry, so it reads or writes a file the rest of the process no longer uses.
+
+    Narrow on purpose: only a direct ``<home> / "<name>"`` or ``os.path.join(home, "<name>")``
+    where *name* has a destination that differs from its name. Deeper joins
+    (``home / "state" / "state.db"``, ``os.path.join(home, "state", "state.db")``) are the
+    correct deep spelling and are not flagged. ``Path(...)`` / ``PurePath(...)`` wrappers
+    around a home-ish value are unwrapped.
+    """
+    relocatable = _relocatable_entries()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            right = node.right
+            if (isinstance(right, ast.Constant) and isinstance(right.value, str)
+                    and right.value in relocatable and _home_ish(node.left)):
+                yield node.lineno
+        elif isinstance(node, ast.Call) and _call_name(node) in _JOINERS:
+            # Only a DIRECT join (home + one relocatable name) is a defect, mirroring the
+            # `/` case. Deeper joins (home, "state", "state.db") are the correct spelling.
+            if (len(node.args) == 2 and _home_ish(node.args[0])
+                    and isinstance(node.args[1], ast.Constant)
+                    and isinstance(node.args[1].value, str)
+                    and node.args[1].value in relocatable):
+                yield node.lineno
+
+
 CHECKERS: dict[str, Callable[[ast.Module, Ctx], Iterable[int]]] = {
     "HX001": hardcoded_home,
     "HX002": new_env_var,
@@ -874,4 +948,5 @@ CHECKERS: dict[str, Callable[[ast.Module, Ctx], Iterable[int]]] = {
     "HX011": elif_ladder,
     "HX012": raw_thread,
     "HX013": wall_clock_sleep,
+    "HX014": relocatable_home_entry,
 }
