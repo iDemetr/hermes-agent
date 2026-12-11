@@ -25,7 +25,8 @@ from typing import Any, Callable, NamedTuple, Optional
 # namespace (method_ctx.bind_module) — deleting one breaks a handler at call time, not import time.
 from agent.secret_scope import build_profile_secret_scope, reset_secret_scope, set_secret_scope
 from hermes_constants import (
-    get_hermes_home, get_hermes_home_override, get_process_hermes_home, profile_name_for_home,
+    get_hermes_home, get_hermes_home_override, get_hermes_home_path, get_process_hermes_home,
+    profile_name_for_home,
     reset_hermes_home_override, set_hermes_home_override)
 from hermes_cli.env_loader import load_hermes_dotenv
 from utils import file_signature, is_truthy_value
@@ -240,7 +241,9 @@ def _prepend_tool_paths(env: dict[str, str]) -> dict[str, str]:
     The PM store dirs go in front of all of them: a user's node/uv in ~/.local/bin never wins."""
     managed_bin = ""
     with contextlib.suppress(Exception):
-        managed_bin = str(Path(get_hermes_home()) / "bin")
+        from hermes_constants import get_install_root_dir
+
+        managed_bin = str(get_install_root_dir() / "bin")
     venv_bin = str(Path(sys.executable).parent)  # <venv>/bin (POSIX) or <venv>/Scripts (Windows)
     parts = [p for p in (managed_bin, venv_bin, str(Path.home() / ".local" / "bin"), env.get("PATH") or "") if p]
     env["PATH"] = os.pathsep.join(parts)
@@ -442,7 +445,8 @@ def _launch_home() -> Path:
 
 def _launch_state_db_path() -> Path:
     """Launch profile's ``state.db`` (see :func:`_launch_home`)."""
-    return _launch_home() / "state.db"
+    from hermes_state import default_db_path_for
+    return default_db_path_for(_launch_home())
 
 
 def _get_db():
@@ -485,8 +489,9 @@ def _open_profile_session_db(profile_home):
     """Open a DEDICATED handle on ``profile_home``'s ``state.db`` — FAIL CLOSED: a silent fallback to the
     launch ``state.db`` would bleed rows into the wrong profile's store exactly when the profile store is
     briefly unopenable (locked, mid-restore); callers let the error abort the build (→ ``agent_error``)."""
+    from hermes_state import default_db_path_for
     from hermes_state_registry import acquire
-    db_path = Path(profile_home) / "state.db"
+    db_path = default_db_path_for(profile_home)
     try:
         return acquire(db_path)
     except Exception as exc:
@@ -522,13 +527,14 @@ def _profile_db(params: dict | None = None, *, writer: bool = False):
         db, owns = _get_db(), False
     else:
         try:
+            from hermes_state import default_db_path_for
+            db_path = default_db_path_for(profile_home)
             if writer:
                 from hermes_state_registry import acquire
-                db = acquire(Path(profile_home) / "state.db")
+                db = acquire(db_path)
             else:
                 from hermes_cli.web_server_sessions import _open_session_db_at_path
-                _bootstrap_served_profile_store(Path(profile_home) / "state.db")
-                db = _open_session_db_at_path(Path(profile_home) / "state.db", read_only=True)
+                db = _open_session_db_at_path(db_path, read_only=True)
             owns = True
         except Exception as exc:
             logger.warning("TUI profile session store unavailable for %s: %s", profile, exc)
@@ -1968,7 +1974,7 @@ def _pet_is_cancelled(token: str) -> bool:
 
 
 def _spawn_trees_root():
-    root = get_hermes_home() / "spawn-trees"
+    root = get_hermes_home_path("spawn-trees", category="runtime")
     root.mkdir(parents=True, exist_ok=True)
     return root
 

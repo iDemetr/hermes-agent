@@ -210,10 +210,14 @@ def is_safe_callback_url(url: str, *, localhost_mode: Optional[bool] = None) -> 
 def audit(direction: str, peer: str, task_id: str, summary: str) -> None:
     """Append an audit record (direction: inbound | outbound | push). Never raises."""
     try:
-        from hermes_constants import get_hermes_home
+        from hermes_constants import get_hermes_home_path, mkdir_under_hermes_home
         rec = {"ts": time.time(), "direction": direction, "peer": peer, "task_id": task_id, "summary": (summary or "")[:500]}
-        get_hermes_home().mkdir(parents=True, exist_ok=True)
-        with (get_hermes_home() / "a2a_audit.jsonl").open("a", encoding="utf-8") as fh:
+        # ``platforms`` is a lazy category the migration never scaffolds, so the appended file's
+        # parent has to be created here — mkdir the FILE's parent, not the home: the old root
+        # spelling made the home itself the parent and the mkdir a no-op.
+        path = get_hermes_home_path("a2a_audit.jsonl", category="platforms")
+        mkdir_under_hermes_home(path.parent)
+        with path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
     except Exception:
         logger.debug("A2A: audit write failed", exc_info=True)

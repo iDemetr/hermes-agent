@@ -331,18 +331,14 @@ class SessionSessionsMixin:
     """Session rows: create/inherit, lifecycle flags, model_config, listing, deletion."""
 
     def _own_profile_name(self) -> Optional[str]:
-        """The profile owning THIS store, from ``db_path`` alone (``<root>/state.db`` → default,
-        ``<root>/profiles/<name>/state.db`` → name): a gateway serving a NON-launch profile opens that
-        profile's store. None outside the profile tree — NULL beats a fabricated owner."""
+        """The profile owning THIS store, from ``db_path`` alone
+        (``<root>/profiles/<name>/state/state.db`` → name, and the pre-relocation
+        ``<root>/profiles/<name>/state.db`` → name): a gateway serving a NON-launch profile opens
+        that profile's store. The data root holds shared infrastructure and owns no profile, and a
+        store outside the profile tree has no owner — NULL beats a fabricated owner."""
         try:
-            from hermes_constants import get_default_hermes_root
-            root = get_default_hermes_root().resolve()
-            parent = Path(self.db_path).resolve().parent
-            if parent == root:
-                return "default"
-            is_profile_dir = parent.parent == root / "profiles"
-            if is_profile_dir and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", parent.name):
-                return parent.name
+            from hermes_constants import profile_home_for_store, profile_name_for_home
+            return profile_name_for_home(profile_home_for_store(Path(self.db_path)))
         except Exception:
             logger.debug("own-profile derivation failed", exc_info=True)
         return None

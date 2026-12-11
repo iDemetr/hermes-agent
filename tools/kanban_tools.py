@@ -1078,10 +1078,9 @@ def _persisted_session_id(session_id: Optional[str]) -> Optional[str]:
     if not session_id:
         return None
     try:
-        from hermes_state import SessionDB
-        from hermes_constants import get_hermes_home
+        from hermes_state import SessionDB, _default_db_path
 
-        state = SessionDB(db_path=get_hermes_home() / "state.db", read_only=True)
+        state = SessionDB(db_path=_default_db_path(), read_only=True)
     except Exception:  # state.db may not exist for a CLI/dashboard invocation
         logger.debug("Could not open state.db to verify Kanban provenance", exc_info=True)
         return None

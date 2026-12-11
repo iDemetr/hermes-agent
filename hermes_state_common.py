@@ -8,12 +8,15 @@ import logging
 import os
 import sys
 import time
+from pathlib import Path
 from typing import Any
 
 from hermes_cli.timefmt import EPOCH_MAX, EPOCH_MIN
+from hermes_constants import get_hermes_db_lock_path
 from hermes_state_keys import CRON_PRINCIPAL_ID
-from hermes_state_pidns import persistent_record_pidns_checkable, pid_namespace_id
-from agent.skill_commands import AUTO_LOAD_SCAFFOLD_SQL_LIKE, SKILL_EXCERPT_JOINT, SKILL_SCAFFOLD_SQL_LIKE, describe_skill_invocation
+from agent.skill_commands import (
+    AUTO_LOAD_SCAFFOLD_SQL_LIKE, SKILL_EXCERPT_JOINT, SKILL_SCAFFOLD_SQL_LIKE, describe_skill_invocation,
+)
 from agent.context_compressor import (LEGACY_SUMMARY_PREFIX, SUMMARY_PREFIX, _MERGED_PRIOR_CONTEXT_HEADER,
     _MERGED_SUMMARY_DELIMITER, _SUMMARY_END_MARKER)
 
@@ -1418,12 +1421,17 @@ def fts_rebuild_admission(db_path, *, timeout_seconds=None):
     holds the authority, False when the bounded acquire timed out or the lock file could not be opened: the
     caller must NOT rebuild (fail closed; the stale breadcrumb guarantees a retry).  ``db_path`` None
     (in-memory) yields True.  In-process retries pass ``timeout_seconds=0`` so a live holder never stalls a
-    long-lived writer; the orphan break still applies."""
+    long-lived writer; the orphan break still applies.
+
+    The lock file is a DERIVED name and the contract's derived table decides where it goes: a
+    ``state.db`` lock is RELOCATABLE into ``state/`` because it guards work rather than the database image
+    and does not have to resolve against the database path -- unlike ``state.db-wal``, which is ADJACENT and
+    which :func:`get_hermes_db_lock_path` therefore leaves beside the database it belongs to."""
     if db_path is None:
         yield True
         return
     timeout = _FTS_REBUILD_LOCK_TIMEOUT_SECONDS if timeout_seconds is None else max(float(timeout_seconds), 0.0)
-    lock_path = f"{db_path}.fts_rebuild.lock"
+    lock_path = get_hermes_db_lock_path(Path(db_path), ".fts_rebuild.lock")
     try:
         handle = open(lock_path, "a+b")
     except OSError as exc:
