@@ -32,6 +32,7 @@ from hermes_constants import (
     get_hermes_home_path,
     mark_named_profile_deleted, named_profile_has_identity, named_profile_is_deleted,
     named_profile_is_live,
+    get_hermes_category_path,
 )
 
 logger = logging.getLogger(__name__)
@@ -951,7 +952,7 @@ def _count_skills(profile_dir: Path) -> int:
     """Count installed skills in a profile (cached by skills-dir signature + TTL). Walks
     synchronously when stale тАФ detail surfaces (``hermes profile info``, ``profiles.describe``)
     want the fresh number; polled lists go through :func:`_cached_skill_count`."""
-    skills_dir = profile_dir / "skills"
+    skills_dir = get_hermes_category_path("skills", home=profile_dir)
     if not skills_dir.is_dir():
         return 0
     key = str(skills_dir)
@@ -978,7 +979,7 @@ def _cached_skill_count(profile_dir: Path) -> int:
     or aged entry schedules one background :func:`_count_skills` per profile per recheck
     window (which itself re-walks only on signature change / TTL); the next poll picks the
     result up. ``0`` until the first refresh lands."""
-    key = str(profile_dir / "skills")
+    key = str(get_hermes_category_path("skills", home=profile_dir))
     now = time.time()
     with _SKILL_COUNT_LOCK:
         due = _SKILL_COUNT_NEXT_CHECK.get(key, 0.0) <= now
@@ -1429,14 +1430,14 @@ def _clone_plugins(source_dir: Path, profile_dir: Path) -> None:
     selection of the same plugin already put them."""
     source_plugins = source_dir / "plugins"
     if source_plugins.is_dir():
-        _copytree_keep_junctions(source_plugins, profile_dir / "plugins",
+        _copytree_keep_junctions(source_plugins, get_hermes_category_path("plugins", home=profile_dir),
                                  _clone_plugins_ignore(source_plugins), dirs_exist_ok=True)
 
 
 def cloned_plugin_names(profile_dir: Path) -> list[str]:
     """Plugins a clone now carries in ``plugins/``, for the CLI notice."""
     try:
-        return sorted(p.name for p in (profile_dir / "plugins").iterdir()
+        return sorted(p.name for p in (get_hermes_category_path("plugins", home=profile_dir)).iterdir()
                       if not p.name.startswith(".") and (p.is_dir() or p.is_symlink()))
     except OSError:
         return []
@@ -1463,7 +1464,7 @@ def _bootstrap_profile_dir(profile_dir: Path, source_dir: Optional[Path],
     _strip_multiplex_flag(profile_dir / "config.yaml")
     source_skills = source_dir / "skills"
     if source_skills.is_dir():
-        _copytree_keep_junctions(source_skills, profile_dir / "skills", _non_exportable_entries, dirs_exist_ok=True)
+        _copytree_keep_junctions(source_skills, get_hermes_category_path("skills", home=profile_dir), _non_exportable_entries, dirs_exist_ok=True)
     for relpath in _CLONE_SUBDIR_FILES:
         _clone_file(source_dir, profile_dir, relpath)
     _clone_plugins(source_dir, profile_dir)
