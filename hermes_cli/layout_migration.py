@@ -55,6 +55,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 import hermes_home_layout as layout
+import hermes_home_layout_deep as layout_deep
 import hermes_home_layout_safety as safety
 
 # Written once the payload has converged, so a later run can prove the work is
@@ -785,9 +786,9 @@ def adjacent_companions(home: Path, base: str, side: str = layout.PROFILE) -> tu
     for entry in home.iterdir():
         name = entry.name
         derived = layout.classify_derived(side, name)
-        if derived is not None and derived[0] is None and derived[1] == base:
-            names.add(name)
-        elif any(name == f"{base}{suffix}" for suffix in _SQLITE_SIDECAR_SUFFIXES):
+        if (
+            derived is not None and derived[0] is None and derived[1] == base
+        ) or any(name == f"{base}{suffix}" for suffix in _SQLITE_SIDECAR_SUFFIXES):
             names.add(name)
     return tuple(PayloadEntry(name, merge="destination-wins") for name in sorted(names))
 
@@ -1020,7 +1021,7 @@ def subcategory_relocations(
 
     :func:`category_relocations` moves a home-root entry into its category, which is the
     only place a placement row's first path segment points. An entry inside a
-    ``home_layout.Subcategory`` needs a second pass at a different level: it is already under
+    ``hermes_home_layout_deep.Subcategory`` needs a second pass at a different level: it is already under
     its category and has to move from there into the grouping, and the source is
     ``<home>/<parent>/<name>`` rather than ``<home>/<name>``. Without this, declaring
     ``cache/models`` would move the five names that used to sit at the home root and leave the
@@ -1049,7 +1050,7 @@ def subcategory_relocations(
     delete the tree -- on every CLI startup, silently.
     """
     groups: list[tuple[SubcategoryRelocation, ...]] = []
-    for subcategory in layout.subcategories(side):
+    for subcategory in layout_deep.subcategories(side):
         if category is not None and subcategory.parent != category:
             continue
         entries: list[SubcategoryRelocation] = []

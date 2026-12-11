@@ -37,10 +37,11 @@ import os
 import sqlite3
 import tempfile
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import hermes_home_layout as layout
+from hermes_constants import get_hermes_category_path
 
 # ---------------------------------------------------------------------------
 # Classes
@@ -655,9 +656,9 @@ def write_conflict_journal(home: Path, entries: list[str]) -> bool:
     """
     if not entries:
         return False
-    logs = home / "logs"
+    logs = get_hermes_category_path("logs", home=home)
     payload = {
-        "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "ts": datetime.now(UTC).isoformat(timespec="seconds"),
         "home": str(home),
         "conflicts": sorted(entries),
     }
