@@ -423,6 +423,12 @@ def terminal_code():
     except ValueError:return 'malformed'
 
 def receipt():
+    # Deliberately a spelling of its own, not the checkout's generated include (TD-11): this
+    # program is shipped TO another machine and runs there, so the only contract it may trust
+    # is the pinned DATA-root name on the remote's own tree. Reading the local build's contract
+    # here would make the probe follow this checkout instead of the install it observes, and
+    # would leave the three other paths around it (marker, status, ready) as literals anyway.
+    # The row is pinned (`hermes_home_layout.DATA_ROOT_ENTRIES['update_receipts']`).
     directory=data_root/'logs'/'update_receipts'
     try:paths=sorted(directory.glob('update_*.json'),key=lambda p:p.stat().st_mtime_ns,reverse=True)
     except OSError:return None

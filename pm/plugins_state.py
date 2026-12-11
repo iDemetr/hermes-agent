@@ -8,6 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Optional
 import logging
+from hermes_constants import get_hermes_category_path
 
 LOG = logging.getLogger(__name__)
 
@@ -145,7 +146,7 @@ def enabled_plugins_ordered(*, proposed_home=None, enabled=None, disabled=None,
         if provider and provider not in names:
             names.append(provider)
         if names:
-            out[home / "plugins"] = names
+            out[get_hermes_category_path("plugins", home=home)] = names
     return out
 
 
@@ -156,5 +157,5 @@ def _provider_from_config(home: Path, config: dict[str, Any], *, installing: Pat
     if not provider or not provider.strip():
         return None
     name = provider.strip()
-    return name if (_is_directory(home / "plugins" / name) or
-                    (installing is not None and (home / "plugins" / name).resolve() == installing.resolve())) else None
+    return name if (_is_directory(get_hermes_category_path("plugins", home=home) / name) or
+                    (installing is not None and (get_hermes_category_path("plugins", home=home) / name).resolve() == installing.resolve())) else None
