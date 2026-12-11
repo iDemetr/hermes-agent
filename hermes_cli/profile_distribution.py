@@ -327,7 +327,7 @@ def plan_install(source: str, workdir: Path, override_name: Optional[str] = None
     if canon == "default":
         raise DistributionError(
             "Cannot install a distribution as 'default' — that is the built-in "
-            "root profile (~/.hermes).  Pass --name <name> to install under a new profile."
+            "profile (<root>/profiles/default).  Pass --name <name> to install under a new profile."
         )
     manifest.name = canon
     manifest.source = provenance

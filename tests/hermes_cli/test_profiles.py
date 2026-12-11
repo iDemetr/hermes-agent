@@ -38,7 +38,7 @@ from hermes_cli.profiles import (
     rename_profile,
     export_profile,
     _get_default_hermes_home,
-    NO_BUNDLED_SKILLS_MARKER,
+    NO_BUNDLED_SKILLS_MARKER, no_bundled_skills_marker_path,
     backfill_profile_envs,
     profiles_to_serve,
 )
@@ -478,15 +478,27 @@ class TestNoSkillsOptOut:
     def test_no_skills_writes_marker_and_skips_seeding(self, profile_env):
         profile_dir = create_profile("orchestrator", no_alias=True, no_skills=True)
 
-        # Marker file is present
-        marker = profile_dir / NO_BUNDLED_SKILLS_MARKER
-        assert marker.is_file(), "expected .no-bundled-skills marker in profile root"
+        # Marker file is present, resolved through the layout contract (skills/ category).
+        marker = no_bundled_skills_marker_path(profile_dir)
+        assert marker == profile_dir / "skills" / NO_BUNDLED_SKILLS_MARKER
+        assert marker.is_file(), "expected .no-bundled-skills marker under profile skills/"
         assert "--no-skills" in marker.read_text(encoding="utf-8-sig")
 
-        # skills/ dir exists (profile bootstrapping still creates the dir) but
-        # contains nothing yet because create_profile itself doesn't seed.
+        # skills/ dir exists and holds the marker and nothing else: create_profile
+        # itself does not seed.
         assert (profile_dir / "skills").is_dir()
-        assert list((profile_dir / "skills").iterdir()) == []
+        assert list((profile_dir / "skills").iterdir()) == [marker]
+
+    def test_root_spelling_marker_still_honoured(self, tmp_path, monkeypatch):
+        """An unmigrated profile with the ROOT spelling must keep its opt-out."""
+        from hermes_cli.profiles import has_bundled_skills_opt_out
+
+        home = tmp_path / "profile"
+        home.mkdir()
+        (home / NO_BUNDLED_SKILLS_MARKER).write_text("opted out\n", encoding="utf-8")
+
+        assert no_bundled_skills_marker_path(home) == home / NO_BUNDLED_SKILLS_MARKER
+        assert has_bundled_skills_opt_out(home) is True
 
 
 
