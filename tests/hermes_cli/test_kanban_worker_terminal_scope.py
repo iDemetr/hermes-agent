@@ -80,7 +80,11 @@ def test_worker_for_another_profile_never_inherits_the_dispatchers_credentials(
 def test_launch_profiles_own_worker_keeps_its_credentials(tmp_path, monkeypatch):
     """Control: a worker for the LAUNCH profile is not acting for another tenant."""
     launch = tmp_path / "fakehome" / ".hermes"
-    (launch / "profiles").mkdir(parents=True)
+    default_home = launch / "profiles" / "default"
+    default_home.mkdir(parents=True)
+    # A LIVE default profile: a bare-root HERMES_HOME over a migrated install resolves to it
+    # (get_process_hermes_home redirect), so a default worker is not a routed foreign home.
+    (default_home / "config.yaml").write_text("model:\n  default: x\n", encoding="utf-8")
     monkeypatch.setenv("HOME", str(tmp_path / "fakehome"))
     monkeypatch.setenv("HERMES_HOME", str(launch))
     monkeypatch.setenv("OPENAI_API_KEY", "dispatcher-launch-key")

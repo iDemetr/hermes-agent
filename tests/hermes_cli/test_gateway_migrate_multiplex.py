@@ -26,13 +26,15 @@ _REAL_SERVICE_OP = gm._service_op
 def fleet(tmp_path, monkeypatch):
     """default + coder + ops; both secondaries run a 'live' standalone gateway with a systemd unit."""
     root = tmp_path / "hermes"
+    default_home = root / "profiles" / "default"
+    default_home.mkdir(parents=True)
     for sub in ("profiles/coder", "profiles/ops"):
         (root / sub).mkdir(parents=True)
-    (root / "config.yaml").write_text("model:\n  default: x\n", encoding="utf-8")
-    (root / ".env").write_text("TELEGRAM_BOT_TOKEN=111111:default-token\n", encoding="utf-8")
+    (default_home / "config.yaml").write_text("model:\n  default: x\n", encoding="utf-8")
+    (default_home / ".env").write_text("TELEGRAM_BOT_TOKEN=111111:default-token\n", encoding="utf-8")
     (root / "profiles/coder/.env").write_text("TELEGRAM_BOT_TOKEN=222222:coder-token\n", encoding="utf-8")
     (root / "profiles/ops/.env").write_text("DISCORD_BOT_TOKEN=ops-discord-333333\n", encoding="utf-8")
-    monkeypatch.setenv("HERMES_HOME", str(root))
+    monkeypatch.setenv("HERMES_HOME", str(default_home))
     monkeypatch.delenv("GATEWAY_MULTIPLEX_PROFILES", raising=False)
     for name in ("TELEGRAM_BOT_TOKEN", "DISCORD_BOT_TOKEN", "API_SERVER_KEY", "WEBHOOK_ENABLED"):
         monkeypatch.delenv(name, raising=False)
@@ -70,10 +72,11 @@ def fleet(tmp_path, monkeypatch):
         elif verb == "enable":
             state.enabled.add((name, kind, system))
         elif verb in ("start", "restart") and name == "default":
-            (root / "gateway.pid").write_text(json.dumps({"pid": os.getpid(), "hermes_home": str(root)}))
-            runtime_path = root / "gateway_state.json"
+            default_home = root / "profiles" / "default"
+            (default_home / "gateway.pid").write_text(json.dumps({"pid": os.getpid(), "hermes_home": str(default_home)}))
+            runtime_path = default_home / "gateway_state.json"
             runtime = json.loads(runtime_path.read_text()) if runtime_path.exists() else {}
-            runtime.update({"pid": os.getpid(), "hermes_home": str(root), "gateway_state": "running"})
+            runtime.update({"pid": os.getpid(), "hermes_home": str(default_home), "gateway_state": "running"})
             # Multiplex startup records ownership; standalone startup historically preserved the
             # old key, which is the stale-state half of #109473's rollback failure.
             if _config_flag(root):
@@ -110,8 +113,7 @@ def fleet(tmp_path, monkeypatch):
 
 
 def _fake_spawn(state, home: Path) -> bool:
-    root = state.root
-    (root / "gateway.pid").write_text(json.dumps({"pid": os.getpid(), "hermes_home": str(root)}))
+    (home / "gateway.pid").write_text(json.dumps({"pid": os.getpid(), "hermes_home": str(home)}))
     return True
 
 
@@ -140,7 +142,7 @@ _real_preflight = gm._preflight_apply
 
 def _config_flag(root: Path):
     import hermes_yaml as yaml
-    raw = yaml.safe_load((root / "config.yaml").read_text(encoding="utf-8")) or {}
+    raw = yaml.safe_load((root / "profiles" / "default" / "config.yaml").read_text(encoding="utf-8")) or {}
     return (raw.get("gateway") or {}).get("multiplex_profiles")
 
 
@@ -160,7 +162,7 @@ def test_dry_run_and_blocked_preflight_change_nothing(fleet, capsys):
     assert exc.value.code == 1
     assert fleet.ops == [] and fleet.services == {"coder": ("systemd", False), "ops": ("systemd", False)}
     assert fleet.pids == {"coder": 4101, "ops": 4102} and _config_flag(fleet.root) is None
-    assert not (fleet.root / gm.MANIFEST_NAME).exists()
+    assert not (fleet.root / "profiles" / "default" / gm.MANIFEST_NAME).exists()
     assert "nothing will be changed" in capsys.readouterr().out
 
 
@@ -217,7 +219,7 @@ def test_migration_removes_parked_footprint_without_waiting_for_it_to_serve(flee
         service_op(kind, system, verb, home, **kwargs)
         if _name(home) == "default" and verb in ("start", "restart"):
             from hermes_cli.profiles import profiles_to_serve
-            path = fleet.root / "gateway_state.json"
+            path = fleet.root / "profiles" / "default" / "gateway_state.json"
             runtime = json.loads(path.read_text())
             runtime["served_profiles"] = [name for name, _ in profiles_to_serve(True)]
             path.write_text(json.dumps(runtime))
@@ -230,7 +232,7 @@ def test_migration_removes_parked_footprint_without_waiting_for_it_to_serve(flee
     assert "coder" not in fleet.pids and "coder" not in fleet.services
     assert (home / "gateway.parked").exists()
     assert {p["profile"] for p in manifest["secondaries"]} == {"coder", "ops"}
-    gm._write_manifest(fleet.root, manifest)
+    gm._write_manifest(fleet.root / "profiles" / "default", manifest)
     assert not gm.build_migration_plan().interrupted
 
 
@@ -258,7 +260,7 @@ def test_apply_clears_the_manifest_on_success_and_the_compensator_restores(fleet
     plan = gm.build_migration_plan()
     ok, manifest = _apply_capturing_manifest(plan)
     assert ok is True
-    assert not (fleet.root / gm.MANIFEST_NAME).exists(), "a confirmed migration is not 'interrupted'"
+    assert not (fleet.root / "profiles" / "default" / gm.MANIFEST_NAME).exists(), "a confirmed migration is not 'interrupted'"
     assert {s["profile"] for s in manifest["secondaries"]} == {"coder", "ops"}
     assert all(s["service"] == {"kind": "systemd", "system": False} for s in manifest["secondaries"])
     assert _config_flag(fleet.root) is True
@@ -271,7 +273,7 @@ def test_apply_clears_the_manifest_on_success_and_the_compensator_restores(fleet
     again = gm.build_migration_plan()
     assert again.already_multiplexed and gm.apply_migration(again) is True
 
-    runtime_path = fleet.root / "gateway_state.json"
+    runtime_path = fleet.root / "profiles" / "default" / "gateway_state.json"
     runtime = json.loads(runtime_path.read_text(encoding="utf-8"))
     runtime["platforms"] = {
         "telegram": {"state": "connected"},
@@ -280,8 +282,8 @@ def test_apply_clears_the_manifest_on_success_and_the_compensator_restores(fleet
     }
     runtime_path.write_text(json.dumps(runtime), encoding="utf-8")
     fleet.ops.clear()
-    gm._write_manifest(fleet.root, manifest)  # the compensator only ever runs on a FAILED apply
-    assert gm.rollback_migration(fleet.root) is True
+    gm._write_manifest(fleet.root / "profiles" / "default", manifest)  # the compensator only ever runs on a FAILED apply
+    assert gm.rollback_migration(fleet.root / "profiles" / "default") is True
     assert _config_flag(fleet.root) is False
     # ONE gateway, not a fleet: the flipped host lock refuses N per-profile gateways, and the
     # compensator clears the served record first, so every secondary it used to start would lose
@@ -295,7 +297,7 @@ def test_apply_clears_the_manifest_on_success_and_the_compensator_restores(fleet
     assert runtime["platforms"] == {"telegram": {"state": "connected"}}
     from hermes_cli.gateway import named_profile_served_by_running_multiplexer
     assert named_profile_served_by_running_multiplexer("coder") is False
-    assert not (fleet.root / gm.MANIFEST_NAME).exists()
+    assert not (fleet.root / "profiles" / "default" / gm.MANIFEST_NAME).exists()
 
 
 def test_migration_preserves_root_system_service_user_for_default_install(fleet, monkeypatch):
@@ -318,7 +320,7 @@ def test_migration_preserves_root_system_service_user_for_default_install(fleet,
         if verb == "install":
             fleet.services[_name(home)] = (kind, system)
         if verb in ("start", "restart") and _name(home) == "default":
-            (fleet.root / "gateway_state.json").write_text(json.dumps({
+            (fleet.root / "profiles" / "default" / "gateway_state.json").write_text(json.dumps({
                 "served_profiles": ["default", "coder", "ops"]}))
 
     monkeypatch.setattr(gm, "_service_op", _service_op)
@@ -339,24 +341,24 @@ def test_rollback_that_cannot_bring_the_gateway_back_reports_failure_and_keeps_t
 
     def _silent_start(kind, system, verb, home, *, run_as_user=None):
         if verb in ("start", "restart") and _name(home) == "default":
-            (fleet.root / "gateway.pid").unlink(missing_ok=True)
+            (fleet.root / "profiles" / "default" / "gateway.pid").unlink(missing_ok=True)
             return  # the unit "starts" and produces nothing (ExecMainStatus=75, respawning)
         real_op(kind, system, verb, home, run_as_user=run_as_user)
 
     monkeypatch.setattr(gm, "_service_op", _silent_start)
     monkeypatch.setattr(gm, "_COMPENSATOR_WAIT_SECONDS", 0.5)
-    assert gm.rollback_migration(fleet.root) is False
+    assert gm.rollback_migration(fleet.root / "profiles" / "default") is False
     out = capsys.readouterr().out
     assert "no gateway confirmed serving this host" in out and "Compensation incomplete" in out
     assert _config_flag(fleet.root) is False
     assert [op for op in fleet.ops if op[0] != "default"] == [], "no secondary may be rebuilt"
-    assert (fleet.root / gm.MANIFEST_NAME).exists()
+    assert (fleet.root / "profiles" / "default" / gm.MANIFEST_NAME).exists()
 
 
 def test_rollback_never_respawns_a_detached_secondary(fleet, monkeypatch):
     """Detached gateways have no supervisor to loop, but they lose the same flock race and simply
     die — leaving the operator a process that vanished. The compensator spawns the default only."""
-    gm._write_manifest(fleet.root, {"version": 1, "flag_was": False, "default": {"service": None}, "secondaries": [
+    gm._write_manifest(fleet.root / "profiles" / "default", {"version": 1, "flag_was": False, "default": {"service": None}, "secondaries": [
         {"profile": n, "home": str(fleet.root / "profiles" / n), "pid": 4100, "service": None} for n in ("coder", "ops")]})
     fleet.services.clear()
     fleet.pids = {}
@@ -368,14 +370,14 @@ def test_rollback_never_respawns_a_detached_secondary(fleet, monkeypatch):
         return _fake_spawn(fleet, home)
 
     monkeypatch.setattr(gm, "_spawn_detached_gateway", _spawn)
-    assert gm.rollback_migration(fleet.root) is True
+    assert gm.rollback_migration(fleet.root / "profiles" / "default") is True
     assert spawned == ["default"]
 
 
 def test_malformed_manifest_is_refused_before_any_mutation(fleet, capsys):
-    (fleet.root / gm.MANIFEST_NAME).write_text(
+    (fleet.root / "profiles" / "default" / gm.MANIFEST_NAME).write_text(
         json.dumps({"version": 1, "flag_was": False, "default": [], "secondaries": [{"home": "x"}]}), encoding="utf-8")
-    assert gm.rollback_migration(fleet.root) is False
+    assert gm.rollback_migration(fleet.root / "profiles" / "default") is False
     assert _config_flag(fleet.root) is None and fleet.ops == []
     assert "fix or delete the manifest" in capsys.readouterr().out
 
@@ -414,12 +416,12 @@ def test_update_hook_migrates_when_unblocked_and_only_warns_when_blocked(fleet, 
     gm.maybe_auto_migrate_after_update()
     out = capsys.readouterr().out
     assert "Migrating per-profile gateways" in out and "serves 3 profiles" in out
-    assert _config_flag(fleet.root) is True and not (fleet.root / gm.MANIFEST_NAME).exists()
+    assert _config_flag(fleet.root) is True and not (fleet.root / "profiles" / "default" / gm.MANIFEST_NAME).exists()
 
     # Blocked fleet: warning block with the fix + one-liner; nothing changes.
     for f in ("gateway.pid", "gateway_state.json", gm.MANIFEST_NAME):
-        (fleet.root / f).unlink(missing_ok=True)
-    (fleet.root / "config.yaml").write_text("model:\n  default: x\n", encoding="utf-8")
+        (fleet.root / "profiles" / "default" / f).unlink(missing_ok=True)
+    (fleet.root / "profiles" / "default" / "config.yaml").write_text("model:\n  default: x\n", encoding="utf-8")
     fleet.services.update({"coder": ("systemd", False), "default": ("systemd", False)})
     fleet.pids.update({"coder": 4101}); fleet.ops.clear()
     (fleet.root / "profiles/coder/.env").write_text("TELEGRAM_BOT_TOKEN=111111:default-token\n", encoding="utf-8")
@@ -480,7 +482,7 @@ def test_update_hook_refuses_to_cross_service_user_or_home_boundary(
     assert expected in out and gm.MIGRATE_COMMAND in out and "'ops'" in out
     assert fleet.ops == [] and fleet.pids == {"coder": 4101, "ops": 4102}
     assert fleet.services == {"default": ("systemd", False), "coder": ("systemd", False), "ops": secondary_service}
-    assert _config_flag(fleet.root) is None and not (fleet.root / gm.MANIFEST_NAME).exists()
+    assert _config_flag(fleet.root) is None and not (fleet.root / "profiles" / "default" / gm.MANIFEST_NAME).exists()
 
     plan = gm.build_migration_plan()
     assert not plan.blocked and any(expected in n for n in plan.notices)
@@ -538,7 +540,7 @@ def test_auto_multiplex_migration_false_opts_out_of_the_update_hook_but_not_the_
     left alone by ``hermes update`` (no output, no ops, no flag flip), while the operator typing
     ``migrate --multiplex`` still migrates. Only the nested key counts."""
     assert gm.build_migration_plan().eligible_for_migration()  # would migrate but for the flag
-    (fleet.root / "config.yaml").write_text(
+    (fleet.root / "profiles" / "default" / "config.yaml").write_text(
         "model:\n  default: x\nauto_multiplex_migration: false\ngateway:\n  auto_multiplex_migration: false\n",
         encoding="utf-8")
 
@@ -547,26 +549,26 @@ def test_auto_multiplex_migration_false_opts_out_of_the_update_hook_but_not_the_
     assert fleet.ops == [] and _config_flag(fleet.root) is None
     assert fleet.services == {"coder": ("systemd", False), "ops": ("systemd", False)}
     assert fleet.pids == {"coder": 4101, "ops": 4102}
-    assert not (fleet.root / gm.MANIFEST_NAME).exists()
+    assert not (fleet.root / "profiles" / "default" / gm.MANIFEST_NAME).exists()
 
     # A top-level alias is NOT honoured; absent and an explicit true keep the automatic behaviour.
     from hermes_cli.gateway_migrate_guards import auto_migration_opted_out
-    (fleet.root / "config.yaml").write_text(
+    (fleet.root / "profiles" / "default" / "config.yaml").write_text(
         "model:\n  default: x\nauto_multiplex_migration: false\n", encoding="utf-8")
-    assert auto_migration_opted_out(fleet.root) is False
-    (fleet.root / "config.yaml").write_text("model:\n  default: x\n", encoding="utf-8")
-    assert auto_migration_opted_out(fleet.root) is False
-    (fleet.root / "config.yaml").write_text(
+    assert auto_migration_opted_out(fleet.root / "profiles" / "default") is False
+    (fleet.root / "profiles" / "default" / "config.yaml").write_text("model:\n  default: x\n", encoding="utf-8")
+    assert auto_migration_opted_out(fleet.root / "profiles" / "default") is False
+    (fleet.root / "profiles" / "default" / "config.yaml").write_text(
         "model:\n  default: x\ngateway:\n  auto_multiplex_migration: true\n", encoding="utf-8")
-    assert auto_migration_opted_out(fleet.root) is False
+    assert auto_migration_opted_out(fleet.root / "profiles" / "default") is False
 
     # The opt-out governs the AUTOMATIC path only: an explicit --multiplex is an explicit request.
-    (fleet.root / "config.yaml").write_text(
+    (fleet.root / "profiles" / "default" / "config.yaml").write_text(
         "model:\n  default: x\ngateway:\n  auto_multiplex_migration: false\n", encoding="utf-8")
     with pytest.raises(SystemExit) as exc:
         gm.cmd_migrate(SimpleNamespace(multiplex=True, dry_run=False, yes=True))
     assert exc.value.code == 0
-    assert _config_flag(fleet.root) is True and not (fleet.root / gm.MANIFEST_NAME).exists()
+    assert _config_flag(fleet.root) is True and not (fleet.root / "profiles" / "default" / gm.MANIFEST_NAME).exists()
 
 
 def test_explicit_migrate_with_no_standalone_secondaries_still_flips_flag_and_restarts_default(fleet, capsys, monkeypatch):
@@ -576,9 +578,10 @@ def test_explicit_migrate_with_no_standalone_secondaries_still_flips_flag_and_re
 
     def _detached(home):  # no service manager anywhere -> detached start writes the served record
         fleet.services["default-detached"] = True
-        (fleet.root / "gateway.pid").write_text(json.dumps({"pid": os.getpid(), "hermes_home": str(fleet.root)}))
-        (fleet.root / "gateway_state.json").write_text(json.dumps({
-            "pid": os.getpid(), "hermes_home": str(fleet.root), "gateway_state": "running",
+        default_home = fleet.root / "profiles" / "default"
+        (default_home / "gateway.pid").write_text(json.dumps({"pid": os.getpid(), "hermes_home": str(default_home)}))
+        (default_home / "gateway_state.json").write_text(json.dumps({
+            "pid": os.getpid(), "hermes_home": str(default_home), "gateway_state": "running",
             "served_profiles": ["default", "coder", "ops"]}))
         return True
     monkeypatch.setattr(gm, "_spawn_detached_gateway", _detached)
@@ -594,14 +597,14 @@ def test_explicit_migrate_with_no_standalone_secondaries_still_flips_flag_and_re
     manifest = seen["m"]
     assert fleet.services.pop("default-detached") is True
     assert _config_flag(fleet.root) is True
-    assert not (fleet.root / gm.MANIFEST_NAME).exists()
+    assert not (fleet.root / "profiles" / "default" / gm.MANIFEST_NAME).exists()
     assert manifest["secondaries"] == [] and manifest["flag_was"] is False
     assert ("default", "install") not in fleet.ops
     out = capsys.readouterr().out
     assert "serves 3 profiles" in out
     # That same manifest is what the compensator would have used: flag restored, nothing to reinstall.
-    gm._write_manifest(fleet.root, manifest)
-    assert gm.rollback_migration(fleet.root) is True and _config_flag(fleet.root) is False
+    gm._write_manifest(fleet.root / "profiles" / "default", manifest)
+    assert gm.rollback_migration(fleet.root / "profiles" / "default") is True and _config_flag(fleet.root) is False
 
 
 def test_failed_default_bringup_compensates_to_one_detached_gateway(fleet, monkeypatch, capsys):
@@ -625,7 +628,7 @@ def test_failed_default_bringup_compensates_to_one_detached_gateway(fleet, monke
     # Compensation is a single gateway; the removed secondaries are named, not rebuilt.
     assert "coder, ops" in out and "NOT reinstalled" in out
     assert "coder" not in fleet.services and "ops" not in fleet.services
-    assert not (fleet.root / gm.MANIFEST_NAME).exists()
+    assert not (fleet.root / "profiles" / "default" / gm.MANIFEST_NAME).exists()
     # One gateway, no fleet left: a re-run is a clean convergence, never a refusal or a rollback.
     after = gm.build_migration_plan()
     assert not after.blocked and after.standalone_secondaries == []
@@ -672,14 +675,14 @@ def test_every_installed_unit_of_a_secondary_is_removed_and_recorded(fleet, caps
     coder_rec = next(r for r in manifest["secondaries"] if r["profile"] == "coder")
     assert [(s["kind"], s["system"]) for s in coder_rec["services"]] == [("systemd", False), ("systemd", True)]
     capsys.readouterr()
-    assert gm.rollback_migration(fleet.root) is True
+    assert gm.rollback_migration(fleet.root / "profiles" / "default") is True
     assert [op for op in fleet.ops if op[0] == "coder" and op[1] in ("install", "start")] == [], \
         "the compensator restores one gateway, not a two-unit per-profile fleet"
 
     # The unattended hook does not resolve an ambiguous two-unit topology on its own.
     for f in (gm.MANIFEST_NAME, "gateway.pid", "gateway_state.json"):
-        (fleet.root / f).unlink(missing_ok=True)
-    (fleet.root / "config.yaml").write_text("model:\n  default: x\n", encoding="utf-8")
+        (fleet.root / "profiles" / "default" / f).unlink(missing_ok=True)
+    (fleet.root / "profiles" / "default" / "config.yaml").write_text("model:\n  default: x\n", encoding="utf-8")
     fleet.services.update({"default": ("systemd", False), "coder": [("systemd", False), ("systemd", True)]})
     fleet.pids.update({"coder": 4101, "ops": 4102}); fleet.ops.clear()
     gm.maybe_auto_migrate_after_update()
@@ -719,22 +722,23 @@ def test_opt_out_reads_effective_config_managed_false_wins_and_string_false_is_f
     from hermes_cli.gateway_migrate_guards import auto_migration_opted_out
     from hermes_cli import managed_scope
     assert DEFAULT_CONFIG["gateway"]["auto_multiplex_migration"] is True
-    assert auto_migration_opted_out(fleet.root) is False  # absent -> DEFAULT_CONFIG value
+    default_home = fleet.root / "profiles" / "default"
+    assert auto_migration_opted_out(default_home) is False  # absent -> DEFAULT_CONFIG value
 
-    (fleet.root / "config.yaml").write_text(
+    (fleet.root / "profiles" / "default" / "config.yaml").write_text(
         "model:\n  default: x\ngateway:\n  auto_multiplex_migration: 'false'\n", encoding="utf-8")
-    assert auto_migration_opted_out(fleet.root) is True
+    assert auto_migration_opted_out(default_home) is True
 
-    (fleet.root / "config.yaml").write_text(
+    (fleet.root / "profiles" / "default" / "config.yaml").write_text(
         "model:\n  default: x\ngateway:\n  auto_multiplex_migration: true\n", encoding="utf-8")
-    assert auto_migration_opted_out(fleet.root) is False
+    assert auto_migration_opted_out(default_home) is False
     managed = tmp_path / "managed"; managed.mkdir()
     (managed / "config.yaml").write_text("gateway:\n  auto_multiplex_migration: false\n", encoding="utf-8")
     monkeypatch.setenv("HERMES_MANAGED_DIR", str(managed))
     managed_scope.invalidate_managed_cache()
     with gm._home_env(fleet.root):
         assert cfg.load_config()["gateway"]["auto_multiplex_migration"] is False
-    assert auto_migration_opted_out(fleet.root) is True
+    assert auto_migration_opted_out(default_home) is True
     gm.maybe_auto_migrate_after_update()
     assert fleet.ops == [] and _config_flag(fleet.root) is None
 
@@ -761,7 +765,7 @@ def test_interruption_after_the_default_unit_exists_is_still_interrupted_not_alr
         with pytest.raises(KeyboardInterrupt):
             gm.apply_migration(gm.build_migration_plan(), served_wait=0.1)
     assert _config_flag(fleet.root) is True and fleet.services == {"default": ("systemd", False)}
-    assert (fleet.root / gm.MANIFEST_NAME).exists()
+    assert (fleet.root / "profiles" / "default" / gm.MANIFEST_NAME).exists()
 
     plan = gm.build_migration_plan()
     assert plan.interrupted and not plan.already_multiplexed
@@ -797,7 +801,7 @@ def test_failure_anywhere_in_the_destructive_phase_restores_the_removed_secondar
     # Whatever the destructive phase had already removed stays removed: the compensator restores
     # ONE gateway and never re-installs or re-starts a per-profile one.
     assert [op for op in fleet.ops if op[0] != "default" and op[1] in ("install", "start")] == []
-    assert not (fleet.root / gm.MANIFEST_NAME).exists()
+    assert not (fleet.root / "profiles" / "default" / gm.MANIFEST_NAME).exists()
     # Secondaries the phase had not reached yet are untouched, so a corrected re-run is a normal
     # migration; the ones it had already removed are simply served by the restored host gateway.
     after = gm.build_migration_plan()
@@ -817,7 +821,7 @@ def test_known_bringup_refusal_is_rejected_before_any_secondary_is_touched(fleet
     assert gm.apply_migration(gm.build_migration_plan(), served_wait=0.1) is False
     out = capsys.readouterr().out
     assert "before changing anything" in out and "--run-as-user root" in out
-    assert fleet.ops == [] and _config_flag(fleet.root) is None and not (fleet.root / gm.MANIFEST_NAME).exists()
+    assert fleet.ops == [] and _config_flag(fleet.root) is None and not (fleet.root / "profiles" / "default" / gm.MANIFEST_NAME).exists()
 
 
 def test_unknown_default_system_principal_blocks_the_update_hook(fleet, tmp_path, monkeypatch, capsys):
@@ -868,7 +872,7 @@ def test_migrate_leaves_exactly_one_host_unit_serving_every_profile_and_is_idemp
     assert exc.value.code == 0
     assert fleet.services == {"default": ("systemd", False)}
     assert fleet.pids == {}
-    served = json.loads((fleet.root / "gateway_state.json").read_text(encoding="utf-8"))["served_profiles"]
+    served = json.loads((fleet.root / "profiles" / "default" / "gateway_state.json").read_text(encoding="utf-8"))["served_profiles"]
     assert sorted(served) == ["coder", "default", "ops"]
     capsys.readouterr()
 
@@ -887,7 +891,7 @@ def test_half_migrated_host_converges_on_a_re_run(fleet, capsys):
     reinstalled by hand. Reading the FLAG as "already multiplexed" made the re-run a no-op on
     exactly the host that still had two gateways.
     """
-    (fleet.root / "config.yaml").write_text(
+    (fleet.root / "profiles" / "default" / "config.yaml").write_text(
         "model:\n  default: x\ngateway:\n  multiplex_profiles: true\n", encoding="utf-8")
     fleet.services = {"default": ("systemd", False), "coder": ("systemd", False)}
     fleet.pids = {"coder": 4101}

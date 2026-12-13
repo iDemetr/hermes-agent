@@ -38,8 +38,8 @@ def _parse_env(path: Path) -> dict[str, str]:
 
 @pytest.fixture
 def profile_env(tmp_path, monkeypatch):
-    home = tmp_path / ".hermes"
-    home.mkdir()
+    home = tmp_path / ".hermes" / "profiles" / "default"
+    home.mkdir(parents=True)
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setenv("HERMES_HOME", str(home))
     return home
@@ -74,9 +74,10 @@ def test_legacy_env_becomes_validated_toml_selected_from_env(profile_env):
 
 def test_update_migrates_every_profile_home_separately(profile_env):
     """Multiplex: each profile keeps its own TOML; a profile without legacy vars is untouched."""
+    root = profile_env.parent.parent
     (profile_env / ".env").write_text("OPENAI_API_KEY=x\n", encoding="utf-8")
-    work = profile_env / "profiles" / "work"
-    idle = profile_env / "profiles" / "idle"
+    work = root / "profiles" / "work"
+    idle = root / "profiles" / "idle"
     for p in (work, idle):
         p.mkdir(parents=True)
     (work / ".env").write_text(LEGACY_ENV.format(home=work), encoding="utf-8")

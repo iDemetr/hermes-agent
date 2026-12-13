@@ -117,14 +117,15 @@ class TestGetHermesHome:
 
     @pytest.mark.platforms("windows")
     def test_windows_fallback_uses_localappdata(self, tmp_path, monkeypatch):
-        """When HERMES_HOME is unset on Windows, use %LOCALAPPDATA%\\hermes."""
+        """When HERMES_HOME is unset on Windows, use %LOCALAPPDATA%\\hermes\\profiles\\default
+        (the default profile lives alongside named profiles; the bare root is infra only)."""
         local_appdata = tmp_path / "LocalAppData"
         monkeypatch.delenv("HERMES_HOME", raising=False)
         monkeypatch.setenv("LOCALAPPDATA", str(local_appdata))
         monkeypatch.setattr(Path, "home", lambda: tmp_path / "Home")
         monkeypatch.setattr(hermes_constants, "_profile_fallback_warned", False)
 
-        assert get_hermes_home() == local_appdata / "hermes"
+        assert get_hermes_home() == local_appdata / "hermes" / "profiles" / "default"
 
 
 class TestGetProcessHermesHome:
@@ -159,6 +160,127 @@ class TestGetProcessHermesHome:
                 assert get_process_hermes_home() == process_home
             finally:
                 reset_hermes_home_override(token)
+
+    def test_bare_root_of_migrated_install_resolves_to_default_profile(self, tmp_path, monkeypatch):
+        """A pinned HERMES_HOME at a bare root is the PRE-refactor spelling; when that root is a
+        migrated one (clean, with a live profiles/default) the process runs the DEFAULT profile."""
+        root = tmp_path / "hermes"
+        default_home = root / "profiles" / "default"
+        default_home.mkdir(parents=True)
+        (default_home / "config.yaml").write_text("model:\n  provider: none\n", encoding="utf-8")
+        (default_home / "SOUL.md").write_text("# default\n", encoding="utf-8")
+        monkeypatch.setenv("HERMES_HOME", str(root))
+
+        assert get_process_hermes_home() == default_home
+
+    def test_bare_root_without_default_returns_verbatim(self, tmp_path, monkeypatch):
+        """An unmigrated root (no profiles/default) keeps the legacy single-home behavior."""
+        root = tmp_path / "hermes"
+        root.mkdir(parents=True)
+        (root / "config.yaml").write_text("model:\n  provider: none\n", encoding="utf-8")
+        monkeypatch.setenv("HERMES_HOME", str(root))
+
+        assert get_process_hermes_home() == root
+
+    def test_bare_root_with_own_identity_returns_verbatim(self, tmp_path, monkeypatch):
+        """A root carrying its own profile identity is a real home in its own right (a custom
+        monolith, or a pre-migration install), never silently redirected to profiles/default."""
+        root = tmp_path / "hermes"
+        root.mkdir(parents=True)
+        (root / "config.yaml").write_text("model:\n  provider: none\n", encoding="utf-8")
+        (root / "SOUL.md").write_text("# monolith\n", encoding="utf-8")
+        default_home = root / "profiles" / "default"
+        default_home.mkdir(parents=True)
+        (default_home / "config.yaml").write_text("model:\n  provider: none\n", encoding="utf-8")
+        monkeypatch.setenv("HERMES_HOME", str(root))
+
+        assert get_process_hermes_home() == root
+
+    def test_named_profile_home_returns_verbatim(self, tmp_path, monkeypatch):
+        root = tmp_path / "hermes"
+        named = root / "profiles" / "coder"
+        named.mkdir(parents=True)
+        monkeypatch.setenv("HERMES_HOME", str(named))
+
+        assert get_process_hermes_home() == named
+
+    def test_migrated_root_with_identity_still_redirects(self, tmp_path, monkeypatch):
+        """A migrated root whose identity files were re-created by pre-patch writers
+        (updater booting an unpatched tree) still resolves to profiles/default: the
+        migration marker proves the root files are orphans, not a monolith."""
+        root = tmp_path / "hermes"
+        root.mkdir(parents=True)
+        (root / "MIGRATED_TO_PROFILES_DEFAULT.md").write_text("# moved\n", encoding="utf-8")
+        (root / "config.yaml").write_text("model:\n  provider: none\n", encoding="utf-8")
+        (root / "SOUL.md").write_text("# orphan\n", encoding="utf-8")
+        default_home = root / "profiles" / "default"
+        default_home.mkdir(parents=True)
+        (default_home / "config.yaml").write_text("model:\n  provider: none\n", encoding="utf-8")
+        monkeypatch.setenv("HERMES_HOME", str(root))
+
+        assert get_process_hermes_home() == default_home
+
+    def test_override_bare_migrated_root_redirects_to_default(self, tmp_path, monkeypatch):
+        """An explicit override carrying the bare-root spelling names no profile
+        anymore: on a migrated install it resolves to profiles/default, so a
+        launcher/env bridge that never learned the new layout cannot seed a
+        skeleton at the root (gateway plugin discovery hit this via
+        load_config -> ensure_hermes_home)."""
+        root = tmp_path / "hermes"
+        root.mkdir(parents=True)
+        (root / "MIGRATED_TO_PROFILES_DEFAULT.md").write_text("# moved\n", encoding="utf-8")
+        default_home = root / "profiles" / "default"
+        default_home.mkdir(parents=True)
+        (default_home / "config.yaml").write_text("model:\n  provider: none\n", encoding="utf-8")
+        monkeypatch.setenv("HERMES_HOME", str(tmp_path / "unrelated"))
+
+        token = set_hermes_home_override(str(root))
+        try:
+            assert get_hermes_home() == default_home
+        finally:
+            reset_hermes_home_override(token)
+
+    def test_override_bare_root_case_variants_redirect(self, tmp_path, monkeypatch):
+        """Same as above with a differently-cased spelling (observed live as a
+        lowercase HERMES_HOME): the redirect keys off filesystem probes, not
+        string equality."""
+        root = tmp_path / "hermes"
+        root.mkdir(parents=True)
+        (root / "MIGRATED_TO_PROFILES_DEFAULT.md").write_text("# moved\n", encoding="utf-8")
+        default_home = root / "profiles" / "default"
+        default_home.mkdir(parents=True)
+        (default_home / "config.yaml").write_text("model:\n  provider: none\n", encoding="utf-8")
+        monkeypatch.setenv("HERMES_HOME", str(tmp_path / "unrelated"))
+
+        token = set_hermes_home_override(str(root).lower())
+        try:
+            assert get_hermes_home() == default_home
+        finally:
+            reset_hermes_home_override(token)
+
+    def test_override_unmigrated_root_returns_verbatim(self, tmp_path, monkeypatch):
+        """Without a live profiles/default the override keeps legacy semantics."""
+        root = tmp_path / "hermes"
+        root.mkdir(parents=True)
+        monkeypatch.setenv("HERMES_HOME", str(tmp_path / "unrelated"))
+
+        token = set_hermes_home_override(str(root))
+        try:
+            assert get_hermes_home() == root
+        finally:
+            reset_hermes_home_override(token)
+
+    def test_migrated_marker_without_live_default_returns_verbatim(self, tmp_path, monkeypatch):
+        """A marker alone is not enough: without a live profiles/default there is
+        nothing to redirect to (fail closed)."""
+        root = tmp_path / "hermes"
+        root.mkdir(parents=True)
+        (root / "MIGRATED_TO_PROFILES_DEFAULT.md").write_text("# moved\n", encoding="utf-8")
+        (root / "config.yaml").write_text("model:\n  provider: none\n", encoding="utf-8")
+        monkeypatch.setenv("HERMES_HOME", str(root))
+
+        assert get_process_hermes_home() == root
+
 
 
 
