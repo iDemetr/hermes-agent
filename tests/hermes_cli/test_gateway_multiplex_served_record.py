@@ -22,13 +22,15 @@ import pytest
 @pytest.fixture
 def served_root(tmp_path, monkeypatch):
     root = tmp_path / "hermes"
+    default_home = root / "profiles" / "default"
+    default_home.mkdir(parents=True)
     for name in ("coder", "other"):
         (root / "profiles" / name).mkdir(parents=True)
         (root / "profiles" / name / "config.yaml").write_text("{}\n")  # identity marker
-    (root / "config.yaml").write_text("model: {default: x}\n")  # NO multiplex flag: env-only opt-in
-    (root / "gateway.pid").write_text(json.dumps({"pid": os.getpid(), "hermes_home": str(root)}))
-    (root / "gateway_state.json").write_text(json.dumps(
-        {"pid": os.getpid(), "hermes_home": str(root), "gateway_state": "running",
+    (default_home / "config.yaml").write_text("model: {default: x}\n")  # NO multiplex flag: env-only opt-in
+    (default_home / "gateway.pid").write_text(json.dumps({"pid": os.getpid(), "hermes_home": str(default_home)}))
+    (default_home / "gateway_state.json").write_text(json.dumps(
+        {"pid": os.getpid(), "hermes_home": str(default_home), "gateway_state": "running",
          "served_profiles": ["default", "coder"]}))
     monkeypatch.setenv("HERMES_HOME", str(root / "profiles" / "coder"))
     monkeypatch.delenv("GATEWAY_MULTIPLEX_PROFILES", raising=False)
@@ -52,16 +54,16 @@ def test_probe_trusts_live_record_over_cli_side_config(served_root):
     assert named_profile_served_by_running_multiplexer("coder") is True
     assert named_profile_served_by_running_multiplexer("other") is False
     # Config says multiplex on, but the running gateway did not pick up 'other': the record wins.
-    (served_root / "config.yaml").write_text("gateway: {multiplex_profiles: true}\n")
+    (served_root / "profiles" / "default" / "config.yaml").write_text("gateway: {multiplex_profiles: true}\n")
     assert named_profile_served_by_running_multiplexer("other") is False
 
 
 def test_probe_falls_back_to_config_only_without_recorded_key(served_root):
     from hermes_cli.gateway import named_profile_served_by_running_multiplexer
-    (served_root / "gateway_state.json").write_text(json.dumps(
-        {"pid": os.getpid(), "hermes_home": str(served_root), "gateway_state": "running"}))
+    (served_root / "profiles" / "default" / "gateway_state.json").write_text(json.dumps(
+        {"pid": os.getpid(), "hermes_home": str(served_root / "profiles" / "default"), "gateway_state": "running"}))
     assert named_profile_served_by_running_multiplexer("coder") is False
-    (served_root / "config.yaml").write_text("gateway: {multiplex_profiles: true}\n")
+    (served_root / "profiles" / "default" / "config.yaml").write_text("gateway: {multiplex_profiles: true}\n")
     assert named_profile_served_by_running_multiplexer("coder") is True
 
 
@@ -72,7 +74,7 @@ def test_probe_survives_a_missing_default_pid_file(served_root):
     that was in fact serving the profile."""
     from hermes_cli.gateway import named_profile_served_by_running_multiplexer
     from hermes_cli.gateway_multiplex_served import live_default_gateway_pid
-    (served_root / "gateway.pid").unlink()
+    (served_root / "profiles" / "default" / "gateway.pid").unlink()
     assert live_default_gateway_pid() == os.getpid()
     assert named_profile_served_by_running_multiplexer("coder") is True
 
@@ -141,12 +143,13 @@ def test_recycled_pid_does_not_lend_a_stale_record_its_served_profiles(served_ro
     child = subprocess.Popen(["sleep", "60"])
     try:
         stale_start = (status._get_process_start_time(child.pid) or 10**9) - 4242
+        default_home = served_root / "profiles" / "default"
         for name in ("gateway.pid", "gateway_state.json"):
-            (served_root / name).write_text(json.dumps({
-                "pid": child.pid, "hermes_home": str(served_root), "gateway_state": "running",
+            (default_home / name).write_text(json.dumps({
+                "pid": child.pid, "hermes_home": str(default_home), "gateway_state": "running",
                 "start_time": stale_start, "served_profiles": ["default", "coder"]}))
         assert live_default_gateway_pid() is None
-        assert recorded_served_profiles(served_root) is None
+        assert recorded_served_profiles(default_home) is None
         assert named_profile_served_by_running_multiplexer("coder") is False
     finally:
         child.kill()
@@ -221,8 +224,9 @@ def test_dashboard_liveness_ladder_reports_served_profile_running(served_root):
     profile has no gateway.pid/gateway_state.json, so without the multiplexer rung the dashboard said
     "stopped" while `hermes -p X status` said running. Alpha's `<X>:<platform>` entries project as its own."""
     from gateway.status import profile_platforms_from_multiplexer, resolve_gateway_liveness
-    (served_root / "gateway_state.json").write_text(json.dumps({
-        "pid": os.getpid(), "hermes_home": str(served_root), "gateway_state": "running",
+    default_home = served_root / "profiles" / "default"
+    (default_home / "gateway_state.json").write_text(json.dumps({
+        "pid": os.getpid(), "hermes_home": str(default_home), "gateway_state": "running",
         "served_profiles": ["default", "coder"],
         "platforms": {"api_server": {"state": "connected"}, "coder:telegram": {"state": "connected"}}}))
     coder = served_root / "profiles" / "coder"
@@ -249,7 +253,7 @@ def test_dashboard_lifecycle_verbs_target_the_multiplexer(served_root, monkeypat
     # home (the multiplexer's) — a bare `gateway restart` here would inherit coder's home and exit 78.
     restart = _gateway_subcommand("coder", "restart")
     assert restart[-2:] == ["gateway", "restart"] and "coder" not in restart
-    assert _profile_action_environment(restart)["HERMES_HOME"] == str(served_root)
+    assert _profile_action_environment(restart)["HERMES_HOME"] == str(served_root / "profiles" / "default")
     assert multiplexed_profile_refusal("coder", "stop") is None  # parks via `hermes -p coder gateway stop`
     assert multiplexed_profile_refusal("coder", "start")
     assert _gateway_subcommand("coder", "stop") == ["-p", "coder", "gateway", "stop"]
@@ -279,12 +283,13 @@ def test_the_multiplexer_restart_names_the_root_even_under_a_sticky_active_profi
     """From a dashboard whose own home is the DEFAULT one, restarting a served profile must still address
     the multiplexer. A bare `gateway restart` child re-reads the sticky active_profile (the root home is
     not trusted as-is, #22502) and restarts that profile instead, which the multiplexer serves: the
-    action log says restarted and the multiplexer never was."""
+    action log says restarted and the multiplexer never was. Under the profiles/default layout the
+    default profile's home — and the child's — is ``<root>/profiles/default``."""
     from pathlib import Path
 
     from hermes_cli.main import _apply_profile_override
     from hermes_cli.web_server_gateway import _gateway_subcommand, _profile_action_environment
-    monkeypatch.setenv("HERMES_HOME", str(served_root))  # the dashboard runs as the default profile
+    monkeypatch.setenv("HERMES_HOME", str(served_root / "profiles" / "default"))  # dashboard runs as the default profile
     (served_root / "active_profile").write_text("coder")
     monkeypatch.setattr(Path, "home", lambda: served_root.parent)
     restart = _gateway_subcommand("coder", "restart")
@@ -296,7 +301,7 @@ def test_the_multiplexer_restart_names_the_root_even_under_a_sticky_active_profi
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr("sys.argv", ["hermes", *restart])
     _apply_profile_override()  # what the spawned child does first
-    assert os.environ["HERMES_HOME"] == str(served_root)
+    assert os.environ["HERMES_HOME"] == str(served_root / "profiles" / "default")
 
 
 def test_the_topology_lists_a_served_profile_under_the_multiplexer_not_as_its_own_gateway(served_root, monkeypatch):

@@ -76,6 +76,11 @@ def test_desktop_ticker_calls_tick_then_stops():
     once the stop_event is set. Desktop has no live adapters, so it ticks with
     no adapters/loop."""
     from hermes_cli.web_server import _start_desktop_cron_ticker
+    from hermes_constants import get_default_profile_home
+
+    # The default profile home must exist: the ticker skips homes that are not
+    # on disk (ticking one would recreate a deleted profile's workspace).
+    get_default_profile_home().mkdir(parents=True, exist_ok=True)
 
     calls = []
     stop = threading.Event()
