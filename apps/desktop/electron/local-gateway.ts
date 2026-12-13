@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import crypto from 'node:crypto'
 
+import { profileHomeInRoot } from './profile-home'
 import { profileCollectionRoute, profileRouteSuffix } from './profile-routes'
 import { hiddenWindowsChildOptions, windowsShellCommand } from './windows-child-options'
 
@@ -438,7 +439,7 @@ export function routedGatewayEndpoint(endpoint: GatewayEndpoint, urlOrProfile: s
   // The root home is the endpoint's own profile_id (Python resolved it); the raw launch HERMES_HOME
   // may be a symlink, and a ticket for an unresolved sibling home fails 'Noncanonical' (B2-17).
   const root = path.basename(path.dirname(endpoint.profile_id)) === 'profiles' ? path.dirname(path.dirname(endpoint.profile_id)) : endpoint.profile_id
-  const home = profile === 'default' ? root : path.join(root, 'profiles', profile)
+  const home = profileHomeInRoot(root, profile)
 
   return { ...endpoint, profile_id: home, control_home: endpoint.control_home || endpoint.profile_id }
 }

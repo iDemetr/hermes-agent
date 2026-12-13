@@ -335,7 +335,8 @@ class PairingStore:
         profile_home = None
         if profile:
             root = get_default_hermes_root()
-            profile_home = root if profile == "default" else root / "profiles" / profile
+            # Every profile (default included) lives under profiles/.
+            profile_home = root / "profiles" / profile
         self._dir = get_hermes_dir("platforms/pairing", "pairing", home=profile_home) if profile else _default_pairing_dir()
         self._dir.mkdir(parents=True, exist_ok=True)
         # Merge the alternate old/new layout so upgrades cannot split approvals.

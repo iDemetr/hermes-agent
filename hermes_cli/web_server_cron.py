@@ -348,8 +348,8 @@ def _gateway_fire_endpoint(profile: str, home: Path) -> str:
 
     listener_profile, listener_home = profile, home
     if multiplex and profile != "default":
-        from hermes_constants import get_default_hermes_root
-        listener_profile, listener_home = "default", get_default_hermes_root()
+        from hermes_constants import get_default_profile_home
+        listener_profile, listener_home = "default", get_default_profile_home()
         _log.info(
             "cron fire: multiplex gateway — resolving api_server port for %s "
             "from the default profile's listener (%s)", profile, listener_home,

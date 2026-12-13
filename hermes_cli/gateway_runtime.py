@@ -160,14 +160,20 @@ def control_home_for(home: Path, endpoint: GatewayEndpoint | None) -> Path:
 
 
 def _starting_multiplexer_root(home: Path) -> Path | None:
-    """The root whose reservation is pending AND whose boot policy would serve *home*, else None.
+    """The default gateway's home whose reservation is pending AND whose boot policy would serve
+    *home*, else None.
     A ``gateway.standalone: true`` secondary is never served by it, so a reserved (or ready) root
     must not make its client wait out the deadline instead of starting the profile's own owner.
     One uncached config parse plus a lock probe: call it once per ensure iteration."""
     from hermes_cli.gateway_runtime_discovery import missing_owner_state
-    from hermes_cli.gateway_runtime_multiplex import implied_host_root
-    root = implied_host_root(home)
-    return root if root is not None and missing_owner_state(root) == "starting" else None
+    from hermes_cli.gateway_runtime_multiplex import default_gateway_home_for
+    gateway_home = default_gateway_home_for(home)
+    if gateway_home is None:
+        return None
+    from hermes_cli.gateway_multiplex_mode import host_serves_named_profile
+    if host_serves_named_profile(gateway_home, home) is False:
+        return None
+    return gateway_home if missing_owner_state(gateway_home) == "starting" else None
 
 
 def _standalone_multiplexer_reason(root: Path) -> str | None:
@@ -211,8 +217,8 @@ def _served_by_multiplexer(home: Path, *, timeout: float) -> GatewayDiscovery | 
     answers for it, and its ``identify`` lists the home under ``served_profiles``. Only the
     multiplexer's live descriptor proves service; a held ``gateway.lock`` alone does not."""
     from hermes_cli.gateway_runtime_discovery import DiscoveryError, query_identify
-    from hermes_cli.gateway_runtime_multiplex import multiplexer_root_for
-    root = multiplexer_root_for(home)
+    from hermes_cli.gateway_runtime_multiplex import default_gateway_home_for
+    root = default_gateway_home_for(home)
     if root is None:
         return None
     try:

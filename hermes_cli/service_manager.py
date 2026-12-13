@@ -237,14 +237,15 @@ def _profile_dir_for_gateway_service(name: str) -> Path:
     """Resolve ``gateway-<profile>`` to its persistent profile directory.
 
     s6 lifecycle commands may run from any active profile (``gateway stop --all``), so never write
-    the caller's HERMES_HOME blindly: derive the shared profile root and map the suffix to the root
-    default profile or ``<root>/profiles/<profile>``.
+    the caller's HERMES_HOME blindly: derive the shared profile root and map the suffix to
+    ``<root>/profiles/default`` or ``<root>/profiles/<profile>``.
     """
     profile = _profile_from_service(name)
     validate_profile_name(profile)
     hermes_home = Path(os.environ.get("HERMES_HOME", "/opt/data"))
     root = hermes_home.parent.parent if hermes_home.parent.name == "profiles" else hermes_home
-    return root if profile == "default" else root / "profiles" / profile
+    # The default profile is a real directory under profiles/ like every other profile.
+    return root / "profiles" / profile
 
 
 def _write_gateway_desired_state(name: str, desired_state: str) -> None:
@@ -464,10 +465,10 @@ class S6ServiceManager:
         # confirmation + scoped-lock cleanup, see gateway/run.py) so s6 always wins; the sentinel
         # above prevents the run→start→run recursion. s6 guarantees one supervised instance per
         # slot, so there is no legitimate sibling for ``--replace`` to clobber.
-        if profile == "default":
-            gateway_cmd = "hermes gateway run --replace"
-        else:
-            gateway_cmd = f"hermes -p {shlex.quote(profile)} gateway run --replace"
+        # Every profile slot (default included) names its profile explicitly: the
+        # bare root no longer hosts a profile, so a bare ``gateway run`` would land
+        # in the wrong home.
+        gateway_cmd = f"hermes -p {shlex.quote(profile)} gateway run --replace"
         # Skip the drop when already non-root (setgroups() lacks CAP_SETGID → s6 boot-loop).
         lines.append(f'[ "$(id -u)" = 0 ] || exec {gateway_cmd}')
         lines.append(f"exec s6-setuidgid hermes {gateway_cmd}")
