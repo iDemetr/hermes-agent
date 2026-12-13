@@ -1016,7 +1016,8 @@ def _route_named_profile_dashboard(
     # dropping HERMES_HOME: in the Docker layout the root is /opt/data, and an
     # unset HERMES_HOME would fall back to $HOME/.hermes = /opt/data/.hermes — an
     # empty auto-seeded home with only the default profile and no install stamp.
-    # get_default_hermes_root() strips a trailing profiles/<name> for both layouts.
+    # get_default_hermes_root() is the machine root (the child re-resolves
+    # `-p default` to <root>/profiles/default via resolve_profile_env).
     try:
         from hermes_constants import get_default_hermes_root
         env["HERMES_HOME"] = str(get_default_hermes_root())

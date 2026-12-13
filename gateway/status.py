@@ -278,19 +278,14 @@ _PROFILE_LABEL_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 
 def _profile_label_for_home(home: Path | str) -> Optional[str]:
-    """Best-effort label: ``<root>/profiles/<name>`` -> name, root home -> "default", else None."""
+    """Best-effort label: ``<root>/profiles/<name>`` -> name (default included), else None
+    (the bare root no longer hosts a profile)."""
     try:
         canonical = _canonical_hermes_home(home)
     except Exception:
         return None
     if canonical.parent.name == "profiles" and _PROFILE_LABEL_RE.match(canonical.name):
         return canonical.name
-    import hermes_constants
-    default_homes = (hermes_constants.get_default_hermes_root, _get_platform_default_hermes_home)
-    for default_home in default_homes:
-        with contextlib.suppress(Exception):
-            if _same_hermes_home(canonical, default_home()):
-                return "default"
     return None
 
 
@@ -448,7 +443,7 @@ def _start_times_agree(current: Any, *recorded: Any) -> bool:
 
 
 # Same-host start-time readings can drift by ~1 s between the claim-time and a later liveness read
-# (macOS ``kern.boottime`` adjustment, #117505). Both fingerprint scales are ×100 (Linux /proc ticks,
+# (macOS ``kern.boottime`` adjustment, #117505). Both fingerprint scales are ├Ч100 (Linux /proc ticks,
 # psutil centiseconds), so 200 means 2 s on either platform — a recycled PID is essentially never
 # that close to the original's start time.
 START_TIME_DRIFT_TOLERANCE = 200
@@ -556,11 +551,11 @@ def _gateway_command_subcommand(command: str | None) -> str | None:
     if not tokens:
         return None
     basenames = [t.rsplit("/", 1)[-1] for t in tokens]
-    # ``python -c <src> … -m hermes_cli.main gateway run``: the trailing argv belongs to the program
+    # ``python -c <src> тАж -m hermes_cli.main gateway run``: the trailing argv belongs to the program
     # the inline source will spawn later, not to this process (#107002). Case-preserving tokens:
     # the operand-taking ``-X``/``-W``/``-Q`` must not be conflated with ``-q``/``-b``.
     if command_line_runs_inline_source(cased_tokens):
-        # …unless the source is a Hermes bootstrap running the entry point in THIS process (store
+        # тАжunless the source is a Hermes bootstrap running the entry point in THIS process (store
         # launcher, launcher script, venv_sync re-entry): then its argv is this process's (#124318).
         cased_tokens = inline_bootstrap_argv(cased_tokens)
         if cased_tokens is None:
@@ -613,10 +608,10 @@ def gateway_spawn_intent_subcommand(command: str | None) -> str | None:
     """Gateway lifecycle subcommand a command line would EVENTUALLY launch, or None.
 
     The identity matcher (``_gateway_command_subcommand``) deliberately refuses ``python -c <src>
-    …``: the trailing argv is the inline program's data, not that process's own identity (#107002).
+    тАж``: the trailing argv is the inline program's data, not that process's own identity (#107002).
     Callers that inspect a command line as SPAWN INTENT — "if I launch this, does a gateway runtime
     eventually appear?" — need the opposite answer, because
-    ``gateway._spawn_gateway_restart_watcher`` hides a real ``… -m hermes_cli.main gateway run``
+    ``gateway._spawn_gateway_restart_watcher`` hides a real ``тАж -m hermes_cli.main gateway run``
     behind exactly that wrapper. ``tests/_fixtures/live_system_guard.py`` is the canonical caller.
 
     Still no substring matching: the wrapper is peeled token-wise and each remaining suffix is
@@ -670,7 +665,8 @@ def _record_looks_like_gateway(record: dict[str, Any]) -> bool:
 
 
 def _profile_name_for_home(profile_home: Path) -> Optional[str]:
-    """Profile id for ``<root>/profiles/<name>``; None for the root/default home (bare gateway)."""
+    """Profile id for ``<root>/profiles/<name>`` (default included); None for the bare
+    root or any other path (neither hosts a profile)."""
     return profile_home.name if profile_home.parent.name == "profiles" else None
 
 
@@ -717,7 +713,8 @@ def _command_line_belongs_to_profile(command: str, profile_home: Path) -> bool:
     """True when a gateway command line belongs to ``profile_home`` (mirrors
     ``hermes_cli.gateway._matches_current_profile``): a stale state file can record a PID recycled
     onto ANOTHER profile's live gateway. Named profiles carry ``-p``/``--profile <name>`` or
-    ``HERMES_HOME=`` on argv; the default gateway runs bare. Separators normalized."""
+    ``HERMES_HOME=`` on argv; the default gateway runs with ``-p default`` (or a pinned
+    ``HERMES_HOME``). Separators normalized."""
     command_lc = command.lower().replace("\\", "/")
     profile_name = _profile_name_for_home(profile_home)
     home_lc = str(profile_home).lower().replace("\\", "/").rstrip("/")
@@ -725,13 +722,23 @@ def _command_line_belongs_to_profile(command: str, profile_home: Path) -> bool:
         if profile_flag_value(command) == profile_name.lower():
             return True
         return command_line_names_hermes_home(command_lc, home_lc)
-    # Default profile: accept unless argv names ANOTHER profile (any spelling the CLI pre-parser
-    # accepts, ``--profile=ops`` included -- a substring test let that gateway pass as the default's)
-    # or a conflicting explicit HERMES_HOME= (its absence is not disqualifying -- HERMES_HOME usually
-    # arrives via the env). ``--profile default`` names this profile: a hand-written launchd plist
-    # mirrors the named-profile service shape, and rejecting it reported a live default gateway
-    # as stopped (#100817).
-    if profile_flag_value(command) not in (None, "default"):
+    # Default profile: ``-p default`` pins it; without a flag the (env-provided) HERMES_HOME decides,
+    # and only a conflicting explicit HERMES_HOME= disqualifies (``--profile=ops`` included, #100817).
+    if profile_name == "default":
+        flag = profile_flag_value(command_lc)
+        if flag is not None:
+            return flag == "default"
+        assignments = hermes_home_assignments(command_lc)
+        root_lc = (str(profile_home.parent.parent).lower().replace("\\", "/").rstrip("/")
+                   if profile_home.name == "default" else "")
+        return (not assignments
+                or home_lc in assignments
+                or bool(root_lc) and root_lc in assignments)
+    # Legacy bare-root home (no longer a profile): accept unless argv names another profile
+    # (any spelling the CLI pre-parser accepts, ``--profile=ops`` included — a substring test let
+    # that gateway pass as the default's) or a conflicting explicit HERMES_HOME= (its absence is
+    # not disqualifying — HERMES_HOME usually arrives via the env).
+    if profile_flag_value(command_lc) is not None:
         return False
     return not hermes_home_assignments(command_lc) or command_line_names_hermes_home(command_lc, home_lc)
 
@@ -1275,8 +1282,8 @@ class GatewayLiveness:
 
 
 def profile_name_for_home(profile_home: Path) -> Optional[str]:
-    """Profile id of any Hermes home: ``<root>/profiles/<name>`` → ``<name>``, the default root →
-    ``"default"``, anything else → None. Multiplex-only makes ``default`` an ordinary served
+    """Profile id of any Hermes home: ``<root>/profiles/<name>`` тЖТ ``<name>``, the default root тЖТ
+    ``"default"``, anything else тЖТ None. Multiplex-only makes ``default`` an ordinary served
     profile, so reporting surfaces need a name for it too."""
     home = Path(profile_home)
     named = _profile_name_for_home(home)
@@ -1307,7 +1314,7 @@ def multiplexer_liveness_for_profile(profile_dir: Path) -> Optional[tuple[int, d
     from gateway.host_topology import host_gateway_topology
     from hermes_cli.gateway import named_profile_served_by_running_multiplexer
     from hermes_cli.gateway_multiplex_served import live_default_gateway_pid
-    from hermes_constants import get_default_hermes_root
+    from hermes_constants import get_default_hermes_root, get_default_profile_home
     # The roster is matched by NAME, and the multiplexer only serves ``<default root>/profiles/<name>``:
     # a profile directory copied to another root (sandbox, restore-from-backup) keeps the name but is
     # not the home being served, so it must not borrow the multiplexer's PID.
@@ -1327,7 +1334,7 @@ def multiplexer_liveness_for_profile(profile_dir: Path) -> Optional[tuple[int, d
         return None
     if pid is None:
         return None
-    return pid, read_runtime_status(launch_home / "gateway_state.json") or {}
+    return pid, read_runtime_status(get_default_profile_home() / "gateway_state.json") or {}
 
 
 def shared_listener_mirror_platforms(runtime: Optional[dict[str, Any]], profile: str) -> dict[str, Any]:
@@ -1369,7 +1376,7 @@ def profile_platforms_from_multiplexer(runtime: Optional[dict[str, Any]], profil
     if profile == "default":
         # The flat keys ARE the default's own adapters (a multiplex host's primary map is always
         # ``default``, whoever launched it; a standalone gateway writes only flat keys). Dropping
-        # them projected ``{}`` for the one profile the record never prefixes → "Restart needed"
+        # them projected ``{}`` for the one profile the record never prefixes тЖТ "Restart needed"
         # forever on /api/status and the Messaging card (#123088, #123869).
         own.update({key: value for key, value in plats.items()
                     if isinstance(key, str) and ":" not in key and isinstance(value, dict)})
@@ -1609,7 +1616,7 @@ def _acquire_scoped_lock_at(
     return True, None
 
 
-# ── --replace takeover marker ─────────────────────────────────────────
+# тФАтФА --replace takeover marker тФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФАтФА
 # SIGTERM exits the gateway with code 1 so Restart=on-failure revives it after unexpected
 # kills -- which would also revive a --replace target (flap loop against the replacer). The
 # replacer therefore writes a short-lived marker naming the target PID + start_time BEFORE

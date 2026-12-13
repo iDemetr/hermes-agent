@@ -147,7 +147,7 @@ def _warn_profile_fallback_once() -> None:
         # configured) and root-logger propagation would double-emit.
         msg = (
             f"[HERMES_HOME fallback] HERMES_HOME is unset but active "
-            f"profile is {active!r}. Falling back to {fallback_home}, which "
+            f"profile is {active!r}. Falling back to {fallback_home / 'profiles' / 'default'}, which "
             f"is the DEFAULT profile — not {active!r}. Any data this "
             f"process writes will land in the wrong profile. The "
             f"subprocess spawner should pass HERMES_HOME explicitly "
@@ -162,7 +162,11 @@ def get_hermes_home() -> Path:
     """Hermes home: context-local override → ``HERMES_HOME`` env var → platform default."""
     override = get_hermes_home_override()
     if override:
-        return _expand_hermes_home(override)
+        # The migrated-root rule applies to explicit overrides too: a bare-root
+        # spelling names no profile anymore, so an override carrying one (e.g. a
+        # launcher/env bridge that never learned profiles/default) must resolve
+        # to the default profile home, never seed a skeleton at the root.
+        return _redirect_migrated_root(_expand_hermes_home(override))
     if not os.environ.get("HERMES_HOME", "").strip():
         _warn_profile_fallback_once()
     return get_process_hermes_home()
@@ -214,9 +218,70 @@ def get_process_hermes_home() -> Path:
     request is scoped to another profile (e.g. embedded ``/chat`` under ``--open-profile``). Follows
     ``HERMES_HOME`` live on purpose: routed-profile DECISIONS compare against
     :func:`get_routing_process_hermes_home` instead (#119242).
+
+    A pinned ``HERMES_HOME`` pointing at a BARE root (immediate parent not ``profiles``) is the
+    PRE-refactor default-profile spelling (services, scheduled tasks and shells pinned
+    ``HERMES_HOME=<root>``). When that root hosts a live ``profiles/default``, the process is
+    running the DEFAULT profile -- resolve it to ``<root>/profiles/default`` so profile data
+    (config.yaml, SOUL.md, sessions, cron, logs) never re-puddles into the root, resurrecting
+    the pre-move monolith. The root must either be clean of its own profile identity, or carry
+    the migration marker (``.migrated-from-root.json`` / ``MIGRATED_TO_PROFILES_DEFAULT.md``,
+    written by ``scripts/migrate_default_profile.py``): without the marker, root identity files
+    mean a genuine pre-migration monolith (Docker ``/opt/data``, custom ``HERMES_HOME``) that must
+    keep resolving verbatim. Named-profile pins and roots without a live default are returned
+    verbatim.
+
+    The unset fallback is the ``default`` profile's home (``<root>/profiles/default``):
+    the root itself only holds shared infrastructure, never profile data.
     """
     val = os.environ.get("HERMES_HOME", "").strip()
-    return _expand_hermes_home(val) if val else _get_platform_default_hermes_home()
+    if not val:
+        return _get_platform_default_hermes_home() / "profiles" / "default"
+    return _redirect_migrated_root(_expand_hermes_home(val))
+
+
+def default_profile_home_for_root(root: str | Path) -> Path:
+    """The home the install's DEFAULT gateway publishes its runtime identity under.
+
+    A gateway launched on a bare root runs as that root's default profile
+    (:func:`get_process_hermes_home`), so its control pipe, its lock and its runtime record live
+    under ``<root>/profiles/default`` — NOT at the root. A root without a live default profile (a
+    pre-move monolith, Docker's ``/opt/data``) keeps its own home. Same rule as the writer, so the
+    side that looks for that gateway cannot drift from the side that publishes it.
+    """
+    return _redirect_migrated_root(Path(root))
+
+
+def _redirect_migrated_root(env_home: Path) -> Path:
+    """Resolve a bare-root home spelling to ``<root>/profiles/default`` on migrated installs.
+
+    Shared by the env-var path and the explicit-override path of :func:`get_hermes_home`:
+    both spellings name the default profile, and neither may seed profile data at the root.
+    """
+    if env_home.parent.name == "profiles":
+        return env_home
+    default_home = env_home / "profiles" / "default"
+    if named_profile_is_live(default_home) and (
+            not named_profile_has_identity(env_home) or _root_is_migrated(env_home)):
+        return default_home
+    return env_home
+
+
+# Migration markers written by ``scripts/migrate_default_profile.py``: the pointer file
+# at the root plus the machine-readable marker inside ``profiles/default/``. A root
+# carrying either went through the default-profile move one-way. Root identity files
+# beside them are orphans from pre-patch writers (updater booting an unpatched tree),
+# not a monolith to preserve — see ``get_process_hermes_home``.
+_MIGRATED_ROOT_POINTER = "MIGRATED_TO_PROFILES_DEFAULT.md"
+_MIGRATED_PROFILE_MARKER = ".migrated-from-root.json"
+
+
+def _root_is_migrated(root: str | Path) -> bool:
+    """True when *root* went through the default-profile move (marker file present)."""
+    home = Path(root)
+    if (home / _MIGRATED_ROOT_POINTER).is_file():
+        return True
+    return (home / "profiles" / "default" / _MIGRATED_PROFILE_MARKER).is_file()
 
 
 # Host-pinned identity of the profile this process serves as its own (None: follow HERMES_HOME).
@@ -281,6 +346,16 @@ def get_default_hermes_root(*, home: str | Path | None = None) -> Path:
     return result
 
 
+def get_default_profile_home() -> Path:
+    """Home dir of the built-in ``default`` profile: ``<root>/profiles/default``.
+
+    The default profile lives alongside the named profiles under ``profiles/``; the
+    root itself (``get_default_hermes_root()``) only holds shared infrastructure
+    (``profiles/``, ``active_profile``, ``kanban.db``, ``shared/``, managed runtimes).
+    """
+    return get_default_hermes_root() / "profiles" / "default"
+
+
 # Tombstone lives beside the profile dir (not inside) so a stale mkdir or rmtree cannot erase it.
 _DELETED_PROFILES_DIR = ".deleted"
 # Files marking a real Hermes home; arbitrary dirs with a ``profiles`` segment lack them.
@@ -328,16 +403,16 @@ def named_profile_home(path: str | Path) -> Path | None:
 def profile_name_for_home(path: str | Path | None) -> str | None:
     """Return the canonical profile id owning *path*, or ``None`` when it is not a profile home.
 
-    The default home is the Hermes root itself, so its basename is an installation detail (``.hermes``
-    on POSIX and commonly ``hermes`` on Windows), not the profile id ``default``.
+    The default profile lives at ``<root>/profiles/default`` (id ``default``); the root
+    itself only holds shared infrastructure and owns no profile id.
     """
     if path is None or not str(path).strip():
         return None
     current = Path(path).expanduser()
     try:
-        default_root = get_default_hermes_root()
+        default_profile = get_default_profile_home()
         for candidate in (current, current.resolve(strict=False)):
-            if candidate == default_root or candidate == default_root.resolve(strict=False):
+            if candidate == default_profile or candidate == default_profile.resolve(strict=False):
                 return "default"
             named = named_profile_home(candidate)
             if named is not None:
@@ -416,9 +491,14 @@ def clear_named_profile_deleted(profile_home: str | Path) -> None:
 
 
 def assert_named_profile_home_live(path: str | Path) -> None:
-    """Refuse missing or tombstoned named profile homes."""
+    """Refuse missing or tombstoned named profile homes.
+
+    The ``default`` profile is exempt: it is bootstrapped on first use (never created
+    explicitly) and can never be deleted, so no tombstone for it may exist.
+    """
     home = named_profile_home(path)
-    if home is not None and (named_profile_is_deleted(home) or not home.exists()):
+    if home is not None and home.name != "default" \
+            and (named_profile_is_deleted(home) or not home.exists()):
         raise FileNotFoundError(
             f"Named profile home does not exist: {home}. "
             "Create the profile explicitly before using it."

@@ -7,6 +7,8 @@ import path from 'node:path'
 import type { HermesSkin, SkinColors } from '@hermes/shared/skin'
 import { parse } from 'yaml'
 
+import { profileHomeInRoot } from './profile-home'
+
 const PROFILE_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/
 const SKIN_FILE_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/
 const MAX_CONFIG_BYTES = 1_000_000
@@ -112,11 +114,12 @@ export function localSkinProfileKey(profile: null | string | undefined): string 
   return name && name !== 'default' && PROFILE_NAME_RE.test(name) ? name : 'default'
 }
 
-/** The profile home mirrors `hermes --profile <name>`: `<root>/profiles/<name>`. */
+/** The profile home mirrors `hermes --profile <name>`: `<root>/profiles/<name>`; the default
+ *  profile lives at `<root>/profiles/default` once the default-profile move ran. */
 export function localSkinHome(hermesHome: string, profile: null | string): string {
   const name = localSkinProfileKey(profile)
 
-  return name === 'default' ? hermesHome : path.join(hermesHome, 'profiles', name)
+  return profileHomeInRoot(hermesHome, name)
 }
 
 function skinFromFile(filePath: string, configuredName: string): HermesSkin | null {

@@ -926,9 +926,9 @@ def find_windows_gateway_services(
 
 def _gateway_run_args_for_profile(profile: str) -> list[str]:
     from hermes_cli._launchers import runtime_command
-    args = []
-    if profile != "default":
-        args.extend(["--profile", profile])
+    # Every profile (default included) is named explicitly: the bare root no longer
+    # hosts a profile, so a bare relaunch would resolve to the wrong home.
+    args = ["--profile", profile]
     args.extend(["gateway", "run", "--replace"])
     return runtime_command(PROJECT_ROOT, args)
 
@@ -2214,14 +2214,20 @@ def _profile_name_from_home(home: Path, default: Path) -> str | None:
 
 
 def _native_service_homes() -> set[Path]:
-    """This process's native default home plus, when root under sudo, the invoking user's (see
-    ``_profile_suffix`` for why sudo matters)."""
+    """This process's native default homes (root AND ``<root>/profiles/default``) plus, when
+    root under sudo, the invoking user's (see ``_profile_suffix`` for why sudo matters).
+
+    Both spellings own the bare service name so pre-move installs keep
+    ``hermes-gateway`` / ``ai.hermes.gateway`` after the default profile moves under
+    ``profiles/``."""
     from hermes_constants import _get_platform_default_hermes_home, sudo_invoker_default_home
 
-    homes = {_get_platform_default_hermes_home().resolve()}
+    native_root = _get_platform_default_hermes_home()
+    homes = {native_root.resolve(), (native_root / "profiles" / "default").resolve()}
     sudo_home = sudo_invoker_default_home()
     if sudo_home is not None:
         homes.add(sudo_home.resolve())
+        homes.add((sudo_home / "profiles" / "default").resolve())
     return homes
 
 
@@ -2278,31 +2284,42 @@ def _profile_suffix() -> str:
     temp-home harness resolve to the default profile's ``hermes-gateway`` unit and uninstall the
     production gateway. Service names are host-wide identities; a home with no installed bare unit and
     no native default keeps its own suffix.
+
+    The one exception is the default profile itself (``<root>/profiles/default`` on any root): its id
+    is ``default`` wherever it lives, so it keeps the bare name and a move under ``profiles/`` never
+    renames existing installs' units/tasks. A *plain* temp dir still hashes (its profile id is not
+    ``default``); only a ``profiles/default``-shaped HERMES_HOME claims the bare name, which is exactly
+    what such a spelling means.
     """
     import hashlib
-    from hermes_constants import get_default_hermes_root
+    from hermes_constants import get_default_hermes_root, profile_name_for_home
     home = get_hermes_home().resolve()
     if _home_owns_bare_service_name(home):
+        return ""
+    if profile_name_for_home(home) == "default":
         return ""
     name = _profile_name_from_home(home, get_default_hermes_root().resolve())
     return name or hashlib.sha256(str(home).encode()).hexdigest()[:8]
 
 
 def _current_profile_name() -> str:
-    """Profile id relative to the profile ROOT: ``default`` for the root itself (Docker's ``/opt/data``
-    included), ``<name>`` for ``<root>/profiles/<name>``, else the service hash. s6 slots and the
-    multiplexer ask which PROFILE this is; ``_profile_suffix()`` answers which HOST SERVICE this is."""
+    """Profile id relative to the profile ROOT: ``default`` for ``<root>/profiles/default``
+    (Docker's ``/opt/data`` included), ``<name>`` for ``<root>/profiles/<name>``, else the
+    service hash. s6 slots and the multiplexer ask which PROFILE this is; ``_profile_suffix()``
+    answers which HOST SERVICE this is."""
     from hermes_constants import profile_name_for_home
     return profile_name_for_home(get_hermes_home()) or _profile_suffix()
 
 
 def _profile_arg(hermes_home: str | None = None, default_root: str | Path | None = None) -> str:
-    """``--profile <name>`` for ``<root>/profiles/<name>``, else "". *hermes_home*/*default_root* let a
-    sudo/root process generate a unit for another user (the defaults would refer to root)."""
+    """``--profile <name>`` for ``<root>/profiles/<name>`` (default included), else "".
+    *hermes_home*/*default_root* let a sudo/root process generate a unit for another user
+    (the defaults would refer to root)."""
     from hermes_constants import get_default_hermes_root
     home = Path(hermes_home or str(get_hermes_home())).resolve()
     default = Path(default_root).resolve() if default_root else get_default_hermes_root().resolve()
     if home == default:
+        # Legacy bare-root home (pre-move installs): no flag to add.
         return ""
     name = _profile_name_from_home(home, default)
     return f"--profile {name}" if name else ""
@@ -4131,8 +4148,8 @@ def named_profile_served_by_running_multiplexer(profile_name: str | None = None)
             return True
 
     try:
-        from hermes_constants import get_default_hermes_root
-        default_root = get_default_hermes_root()
+        from hermes_constants import get_default_profile_home
+        default_home = get_default_profile_home()
     except Exception:
         return False
 
@@ -4144,14 +4161,14 @@ def named_profile_served_by_running_multiplexer(profile_name: str | None = None)
         # The live gateway's own record wins: the CLI process cannot see an env-only opt-in on the
         # default profile (`hermes -p X` loads X's .env) and a config edit after start is not live yet.
         # Only a record without the key (pre-multiplex writer) falls through to config derivation.
-        recorded = recorded_served_profiles(default_root)
+        recorded = recorded_served_profiles(default_home)
         if recorded is not None:
             return normalize_profile_name(suffix) in {normalize_profile_name(p) for p in recorded}
 
         # No record (older gateway): only an EXPLICIT opt-in counts. The unset default is settled by
         # the gateway at boot (it may have stayed standalone); a CLI process must not guess it on.
         from hermes_cli.gateway_multiplex_mode import explicit_multiplex_flag
-        return explicit_multiplex_flag(default_root) is True  # a multiplexer serves every named profile
+        return explicit_multiplex_flag(default_home) is True  # a multiplexer serves every named profile
     except Exception:
         logger.debug("Multiplexer-serving probe failed", exc_info=True)
         return False
