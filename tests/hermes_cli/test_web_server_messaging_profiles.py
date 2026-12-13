@@ -20,6 +20,7 @@ _VALID_BODY_BOT_TOKEN = "987654321:ZYXWVUTSRQPONMLKJIHGFEDCBA_4321"
 def isolated_profiles(tmp_path, monkeypatch, _isolate_hermes_home):
     """Isolated default home + one named profile, each with its own .env."""
     from hermes_constants import get_hermes_home
+    import hermes_constants
     from hermes_cli import profiles
 
     default_home = get_hermes_home()
@@ -36,6 +37,8 @@ def isolated_profiles(tmp_path, monkeypatch, _isolate_hermes_home):
 
     monkeypatch.setattr(profiles, "_get_default_hermes_home", lambda: default_home)
     monkeypatch.setattr(profiles, "_get_profiles_root", lambda: profiles_root)
+    # Multiplex/port guards resolve the default home through hermes_constants.
+    monkeypatch.setattr(hermes_constants, "get_default_profile_home", lambda: default_home)
     return {"default": default_home, "worker_alpha": worker_home}
 
 

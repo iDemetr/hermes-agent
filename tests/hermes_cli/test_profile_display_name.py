@@ -27,10 +27,14 @@ from hermes_cli.profiles import (
 
 @pytest.fixture()
 def profile_env(tmp_path, monkeypatch):
-    """Isolated environment: Path.home() and HERMES_HOME under tmp_path."""
+    """Isolated environment: Path.home() and HERMES_HOME under tmp_path, with a live
+    ``default`` profile created at ``<root>/profiles/default`` (post-refactor layout)."""
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     default_home = tmp_path / ".hermes"
     default_home.mkdir(exist_ok=True)
+    default_profile = default_home / "profiles" / "default"
+    default_profile.mkdir(parents=True, exist_ok=True)
+    (default_profile / "SOUL.md").write_text("# default agent\n", encoding="utf-8")
     monkeypatch.setenv("HERMES_HOME", str(default_home))
     return default_home
 
@@ -47,9 +51,10 @@ class TestMetaAndValidation:
         assert read_profile_meta(profile_env)["display_name"] == ""
 
     def test_bot_title_read_from_hermes_bots_ui_meta(self, profile_env):
-        (profile_env / "profile.yaml").write_text(
+        default_dir = profile_env / "profiles" / "default"
+        (default_dir / "profile.yaml").write_text(
             "ui_meta:\n  hermes-bots:\n    title: JordyV\n", encoding="utf-8")
-        assert read_profile_meta(profile_env)["bot_title"] == "JordyV"
+        assert read_profile_meta(default_dir)["bot_title"] == "JordyV"
         # The web/Desktop roster carries it through the same dict the chips read.
         from hermes_cli.web_routers.profiles import _profile_to_dict
         assert _profile_to_dict(list_profiles()[0])["bot_title"] == "JordyV"
@@ -94,9 +99,10 @@ class TestFormatProfileLabel:
 
 class TestRenameDefault:
     def test_sets_display_name_only(self, profile_env, capsys):
-        assert rename_profile("default", "Harumesu") == profile_env
+        assert rename_profile("default", "Harumesu") == profile_env / "profiles" / "default"
         assert profile_env.is_dir()  # directory untouched
-        assert read_profile_meta(profile_env)["display_name"] == "Harumesu"
+        assert read_profile_meta(profile_env / "profiles" / "default")["display_name"] == "Harumesu"
+        assert "canonical id remains 'default'" in capsys.readouterr().out
 
     def test_reflected_in_list_profiles(self, profile_env):
         rename_profile("default", "Harumesu")
@@ -110,7 +116,7 @@ class TestRenameDefault:
         with pytest.raises(ValueError):
             rename_profile("default", "   ")
         # Failed rename must not clear the existing display name.
-        assert read_profile_meta(profile_env)["display_name"] == "Harumesu"
+        assert read_profile_meta(profile_env / "profiles" / "default")["display_name"] == "Harumesu"
 
     def test_rename_to_default_still_reserved(self, profile_env):
         create_profile("worker", no_alias=True)
@@ -134,9 +140,9 @@ class TestRenameDefault:
 class TestResolutionUnaffected:
     def test_display_name_is_not_a_resolvable_id(self, profile_env):
         rename_profile("default", "Harumesu")
-        assert get_profile_dir("default") == profile_env
+        assert get_profile_dir("default") == profile_env / "profiles" / "default"
         assert profile_exists("default") is True
         assert profile_exists("harumesu") is False
-        assert resolve_profile_env("default") == str(profile_env)
+        assert resolve_profile_env("default") == str(profile_env / "profiles" / "default")
         with pytest.raises(FileNotFoundError):
             resolve_profile_env("harumesu")

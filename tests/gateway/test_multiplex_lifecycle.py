@@ -78,7 +78,7 @@ class TestNamedProfileMultiplexerGuard:
         gw._guard_named_profile_under_multiplexer(force=False)
 
     def _fake_running_default_gateway(self, monkeypatch, tmp_path):
-        """Make the guard believe a live default gateway exists at tmp_path."""
+        """Make the guard believe a live default gateway exists at tmp_path/profiles/default."""
         from hermes_cli import gateway as gw
         from gateway import status
 
@@ -88,16 +88,18 @@ class TestNamedProfileMultiplexerGuard:
         )
         import json
         import os
+        default_home = tmp_path / "profiles" / "default"
+        default_home.mkdir(parents=True, exist_ok=True)
         # Liveness is a verified identity (live PID + gateway command line + home), so this pytest
         # process stands in for the gateway by wearing a gateway command line.
-        (tmp_path / "gateway.pid").write_text(str(os.getpid()), encoding="utf-8")
-        (tmp_path / "gateway_state.json").write_text(json.dumps(
-            {"pid": os.getpid(), "hermes_home": str(tmp_path), "gateway_state": "running"}))
+        (default_home / "gateway.pid").write_text(str(os.getpid()), encoding="utf-8")
+        (default_home / "gateway_state.json").write_text(json.dumps(
+            {"pid": os.getpid(), "hermes_home": str(default_home), "gateway_state": "running"}))
         monkeypatch.setattr(status, "_read_process_cmdline", lambda pid: "hermes gateway run")
 
     def test_unset_allowlist_preserves_historical_guard(self, monkeypatch, tmp_path):
         self._fake_running_default_gateway(monkeypatch, tmp_path)
-        (tmp_path / "config.yaml").write_text(
+        (tmp_path / "profiles" / "default" / "config.yaml").write_text(
             "gateway:\n  multiplex_profiles: true\n",
             encoding="utf-8",
         )
@@ -112,14 +114,15 @@ class TestNamedProfileMultiplexerGuard:
         """The live gateway's own ``served_profiles`` record is authoritative: a named profile
         it does not list may run standalone even though the default config multiplexes."""
         self._fake_running_default_gateway(monkeypatch, tmp_path)
-        (tmp_path / "config.yaml").write_text(
+        default_home = tmp_path / "profiles" / "default"
+        (default_home / "config.yaml").write_text(
             "gateway:\n  multiplex_profiles: true\n",
             encoding="utf-8",
         )
         import json
         import os
-        (tmp_path / "gateway_state.json").write_text(json.dumps({
-            "pid": os.getpid(), "hermes_home": str(tmp_path), "gateway_state": "running",
+        (default_home / "gateway_state.json").write_text(json.dumps({
+            "pid": os.getpid(), "hermes_home": str(default_home), "gateway_state": "running",
             "served_profiles": ["default", "worker"]}))
 
         from hermes_cli import gateway as gw
@@ -129,7 +132,7 @@ class TestNamedProfileMultiplexerGuard:
 
     def test_non_multiplexing_default_gateway_lets_named_profile_run(self, monkeypatch, tmp_path):
         self._fake_running_default_gateway(monkeypatch, tmp_path)
-        (tmp_path / "config.yaml").write_text(
+        (tmp_path / "profiles" / "default" / "config.yaml").write_text(
             "gateway:\n  multiplex_profiles: false\n",
             encoding="utf-8",
         )
@@ -140,7 +143,7 @@ class TestNamedProfileMultiplexerGuard:
 
     def test_named_profile_served_probe_matches_the_start_guard(self, monkeypatch, tmp_path):
         self._fake_running_default_gateway(monkeypatch, tmp_path)
-        (tmp_path / "config.yaml").write_text(
+        (tmp_path / "profiles" / "default" / "config.yaml").write_text(
             "gateway:\n  multiplex_profiles: true\n",
             encoding="utf-8",
         )
