@@ -146,7 +146,67 @@ class SessionRewindMixin:
             warm = [m for m in warm_history if not _is_ephemeral_scaffolding(m)]
             warm_user = _user_indices(warm)
             if len(warm_user) != len(durable_user):
-                raise RuntimeError(_HISTORY_CHANGED)
+                # Ghost-message reconciliation: a user turn that died before turn-start
+                # persistence exists only in warm memory, so append that tail when durable is a
+                # content prefix of warm; any other divergence fails closed.
+                from agent.context_compressor import _DB_PERSISTED_MARKER as _GHOST_DB_MARKER
+                ghost_start: Optional[int] = None
+                if len(durable) <= len(warm) and len(durable_user) < len(warm_user):
+                    prefix_ok = True
+                    for _i in range(len(durable)):
+                        if _comparison_content(durable[_i]) != _comparison_content(warm[_i]):
+                            prefix_ok = False
+                            break
+                    if prefix_ok:
+                        ghost_start = len(durable)
+                if ghost_start is None:
+                    raise RuntimeError(_HISTORY_CHANGED)
+                try:
+                    for _m in warm[ghost_start:]:
+                        if not isinstance(_m, dict) or _m.get("role") != "user":
+                            raise RuntimeError("ghost tail must be user turns to reconcile")
+                        _text = _m.get("content")
+                        # _durable_content handles list/str content, but ghost tail is user text
+                        if isinstance(_text, list):
+                            # flatten list content for persistence check
+                            from agent.message_content import flatten_message_text
+                            _text = flatten_message_text(_text)
+                        if not isinstance(_text, str) or not _text.strip():
+                            raise RuntimeError("ghost tail user turn has no persisted text")
+                        # Append via SessionDB, preserving display metadata when present
+                        _rid = self.append_message(
+                            session_id,
+                            "user",
+                            content=_text,
+                            display_kind=_m.get("display_kind"),
+                            display_metadata=_m.get("display_metadata"),
+                            api_content=_m.get("api_content"),
+                            timestamp=_m.get("timestamp"),
+                        )
+                        if not isinstance(_rid, int):
+                            raise RuntimeError("ghost tail append returned no row identity")
+                        _m["_row_id"] = _rid
+                        _m["_db_persisted"] = True
+                        _m[_GHOST_DB_MARKER] = True
+                except RuntimeError:
+                    raise
+                except Exception as _ghost_exc:
+                    raise RuntimeError(f"ghost tail reconciliation failed: {type(_ghost_exc).__name__}: {_ghost_exc}") from None
+                # Re-read durable + re-validate after ghost rows exist
+                durable = self.get_messages_as_conversation(session_id, include_row_ids=True)
+                durable_user = _user_indices(durable)
+                if len(warm_user) != len(durable_user):
+                    raise RuntimeError(_HISTORY_CHANGED)
+                # Re-derive target / prefix after reconciliation
+                if user_ordinal >= len(durable_user):
+                    raise RewindTargetUnavailableError("target user message is no longer in session history")
+                target_index = durable_user[user_ordinal]
+                target = durable[target_index]
+                durable_prefix, live_view = history_before_user_originated_turn(durable, target_index)
+                scaffold, _ = split_user_originated_turn(target)
+                if require_composite and scaffold is None:
+                    raise RewindTargetUnavailableError("target user message is not a compaction carrier")
+                prefix = durable_prefix
             prefix, warm_live_view = history_before_user_originated_turn(warm, warm_user[user_ordinal])
             if _comparison_content(live_view) != _comparison_content(warm_live_view):
                 raise RuntimeError(_HISTORY_CHANGED)
