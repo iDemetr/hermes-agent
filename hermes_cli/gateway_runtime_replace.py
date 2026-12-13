@@ -44,8 +44,8 @@ def _identify(home: Path, timeout: float) -> tuple[Path, dict] | None:
     """``(control_home, identify payload)`` of the process answering for *home*: its own socket, or
     the default multiplexer's for a served named profile (the same order discovery uses)."""
     from hermes_cli.gateway_runtime_discovery import query_identify
-    from hermes_cli.gateway_runtime_multiplex import multiplexer_root_for
-    for control in (home, multiplexer_root_for(home)):
+    from hermes_cli.gateway_runtime_multiplex import default_gateway_home_for
+    for control in (home, default_gateway_home_for(home)):
         if control is None:
             continue
         try:
