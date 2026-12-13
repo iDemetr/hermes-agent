@@ -587,10 +587,13 @@ def _is_windows() -> bool:
 
 
 def _is_default_hermes_home(hermes_home: Path) -> bool:
-    """Return True when ``hermes_home`` points at the default (non-profile) root."""
+    """Return True when ``hermes_home`` is the install scope: the bare root (pre-move
+    installs) or the default profile home (``<root>/profiles/default``)."""
     try:
-        from hermes_constants import get_default_hermes_root
-        return hermes_home.resolve() == get_default_hermes_root().resolve()
+        from hermes_constants import get_default_hermes_root, get_default_profile_home
+        resolved = hermes_home.resolve()
+        return resolved == get_default_hermes_root().resolve() \
+            or resolved == get_default_profile_home().resolve()
     except Exception:
         return False
 
