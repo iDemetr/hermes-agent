@@ -371,6 +371,44 @@ def get_skill_create_dir() -> Optional[Path]:
     return resolved
 
 
+def get_bundled_dest() -> Optional[Path]:
+    """Configured ``skills.bundled_dest`` (need not exist yet), or None when unset;
+    expanded (~, ${VAR}) and anchored at HERMES_HOME like ``skills.create_dir``.
+    When set, ``sync_skills`` writes bundled skills into this root instead of the
+    profile-local skills dir."""
+    raw = _skills_cfg_get("bundled_dest")
+    entry = str(raw).strip() if raw and isinstance(raw, (str, os.PathLike)) else ""
+    if not entry:
+        return None
+    p = _home_relative(_expand_path(entry))
+    try:
+        return p.resolve()
+    except OSError:
+        return p
+
+
+def bundled_dest_validation() -> Optional[str]:
+    """Error text when ``skills.bundled_dest`` would not be scanned, else None.
+
+    Unset -> None. Set but outside ``get_external_skills_dirs()`` -> a message naming
+    the resolved dest and the allowed roots: sync writes bundled skills there while the
+    profile only reads ``skills.external_dirs``, so the skills would be invisible.
+    Inside -> None. ``get_external_skills_dirs()`` already drops missing dirs, so the
+    answer follows exactly what it returns."""
+    dest = get_bundled_dest()
+    if dest is None:
+        return None
+    roots = get_external_skills_dirs()
+    if dest in roots:
+        return None
+    roots_txt = ", ".join(str(root) for root in roots) if roots else "(none)"
+    return (
+        f"skills.bundled_dest resolves to {dest}, which is not one of "
+        f"skills.external_dirs ({roots_txt}): sync would write bundled skills "
+        f"there, but the profile scans only external_dirs and will never see them."
+    )
+
+
 def display_skill_create_dir() -> str:
     """User-facing path where new skills are created (``~/`` shorthand when
     possible); tool schema descriptions and prompts follow ``skills.create_dir``."""

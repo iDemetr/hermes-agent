@@ -264,6 +264,205 @@ class TestExternalDirsIndexing:
         assert "ascii-art" in result["copied"]
         assert result["shadowed_by_external"] == []
 
+    def test_category_fully_provided_by_external_gets_no_local_folder_or_description(self, tmp_path):
+        """The original bug: an external dir supplying EVERY skill of a category, with no
+        local copy in that category, still left an empty local category folder carrying a
+        DESCRIPTION.md — the garbage this seeding rule exists to prevent. After sync the
+        local tree must hold neither the folder nor the DESCRIPTION.md.
+
+        Non-vacuous by construction: the control run below re-syncs the very same fixture
+        with only the external index emptied, and then the category (skill + DESCRIPTION.md)
+        DOES appear locally — so the fixture can produce the folder, and only the external
+        deferral suppresses it.
+        """
+        bundled = self._setup_bundled(tmp_path)
+        (bundled / "devops" / "DESCRIPTION.md").write_text("Devops desc")
+        (bundled / "creative" / "DESCRIPTION.md").write_text("Creative desc")
+        skills_dir = tmp_path / "user_skills"
+        manifest_file = skills_dir / ".bundled_manifest"
+        ext_dir = self._setup_external(tmp_path)
+
+        # Fixture sanity: devops ships exactly one skill and the external dir carries it.
+        assert {p.name for p in (bundled / "devops").iterdir() if p.is_dir()} == {"clair-qa"}
+        assert (bundled / "devops" / "DESCRIPTION.md").exists()
+        assert (ext_dir / "devops" / "clair-qa" / "SKILL.md").exists()
+        assert not skills_dir.exists()
+
+        with self._patches(bundled, skills_dir, manifest_file):
+            with patch("agent.skill_utils.get_external_skills_dirs", return_value=[ext_dir]):
+                result = sync_skills(quiet=True)
+
+        assert "clair-qa" in result["shadowed_by_external"]
+        assert not (skills_dir / "devops").exists(), (
+            "local category folder created for a category external_dirs fully provides"
+        )
+        assert not (skills_dir / "devops" / "DESCRIPTION.md").exists()
+        # The category that DID receive a skill is seeded — proves seeding runs here at all.
+        assert (skills_dir / "creative" / "ascii-art" / "SKILL.md").exists()
+        assert (skills_dir / "creative" / "DESCRIPTION.md").exists()
+
+        # Control: same fixture, external index empty -> the devops folder and its
+        # DESCRIPTION.md are seeded locally, so the assertion above is not vacuous.
+        with self._patches(bundled, skills_dir, manifest_file):
+            with patch("agent.skill_utils.get_external_skills_dirs", return_value=[]):
+                sync_skills(quiet=True)
+
+        assert (skills_dir / "devops" / "clair-qa" / "SKILL.md").exists()
+        assert (skills_dir / "devops" / "DESCRIPTION.md").exists()
+
+
+class TestBundledDestKey:
+    """``skills.bundled_dest``: one shared root that receives the built-in skills instead of
+    the profile-local dir. Empty key (the default) must keep every old behaviour."""
+
+    def _setup_bundled(self, tmp_path):
+        """Create a fake bundled skills directory with category DESCRIPTION.md files."""
+        bundled = tmp_path / "bundled_skills"
+        (bundled / "devops" / "clair-qa").mkdir(parents=True)
+        (bundled / "devops" / "clair-qa" / "SKILL.md").write_text("# bundled clair")
+        (bundled / "devops" / "DESCRIPTION.md").write_text("Devops desc")
+        (bundled / "creative" / "ascii-art").mkdir(parents=True)
+        (bundled / "creative" / "ascii-art" / "SKILL.md").write_text("# bundled ascii")
+        return bundled
+
+    def _patches(self, bundled, skills_dir, manifest_file, bundled_dest=None):
+        from contextlib import ExitStack
+        stack = ExitStack()
+        stack.enter_context(patch("tools.skills_sync._get_bundled_dir", return_value=bundled))
+        stack.enter_context(patch("tools.skills_sync._get_optional_dir", return_value=bundled.parent / "optional-skills"))
+        stack.enter_context(patch("tools.skills_sync.SKILLS_DIR", skills_dir))
+        stack.enter_context(patch("tools.skills_sync.MANIFEST_FILE", manifest_file))
+        if bundled_dest is not None:
+            stack.enter_context(patch("tools.skills_sync._bundled_dest", return_value=bundled_dest))
+        return stack
+
+    def test_compute_relative_dest_roots_at_bundled_dest(self, tmp_path):
+        """With the key set the destination lives under the shared root, never under the
+        profile-local skills dir; with the empty key it stays where it always was."""
+        from tools.skills_sync import _compute_relative_dest
+
+        bundled = self._setup_bundled(tmp_path)
+        skills_dir = tmp_path / "user_skills"
+        dest_root = tmp_path / "shared"
+        src = bundled / "devops" / "clair-qa"
+
+        with patch("tools.skills_sync.SKILLS_DIR", skills_dir), \
+                patch("tools.skills_sync._bundled_dest", return_value=dest_root):
+            dest = _compute_relative_dest(src, bundled)
+
+        assert dest == dest_root / "devops" / "clair-qa"
+        assert dest_root in dest.parents
+        assert not dest.is_relative_to(skills_dir)
+
+        with patch("tools.skills_sync.SKILLS_DIR", skills_dir), \
+                patch("tools.skills_sync._bundled_dest", return_value=None):
+            local = _compute_relative_dest(src, bundled)
+
+        assert local == skills_dir / "devops" / "clair-qa"
+
+    def test_rmtree_writable_allows_shared_root_and_still_refuses_foreign_paths(self, tmp_path):
+        """A target under ``bundled_dest`` must delete without raising: the ValueError the
+        scope guard throws there is NOT an OSError, so every ``except OSError`` around rmtree
+        in the sync/op call sites let it escape (the blocker this rule pins). A foreign path
+        must still be refused — loudly, as ValueError."""
+        from tools.skills_sync import _rmtree_writable
+
+        skills_dir = tmp_path / "user_skills"
+        dest_root = tmp_path / "shared"
+        target = dest_root / "devops" / "clair-qa"
+        target.mkdir(parents=True)
+        (target / "SKILL.md").write_text("# bundled clair")
+        foreign = tmp_path / "elsewhere" / "precious"
+        foreign.mkdir(parents=True)
+        (foreign / "keep.txt").write_text("user data")
+
+        with patch("tools.skills_sync.SKILLS_DIR", skills_dir), \
+                patch("tools.skills_sync._bundled_dest", return_value=dest_root):
+            _rmtree_writable(target)  # must not raise
+            with pytest.raises(ValueError, match="refusing to rmtree") as excinfo:
+                _rmtree_writable(foreign)
+
+        assert not target.exists()
+        assert not isinstance(excinfo.value, OSError), (
+            "a ValueError the call sites' `except OSError` would swallow changes the failure class"
+        )
+        assert (foreign / "keep.txt").exists()
+
+    def test_remove_pristine_bundled_skills_refuses_under_bundled_dest(self, tmp_path):
+        """With the key set the copies belong to every profile, so removal must refuse with
+        ``ok: False`` and touch nothing — for a real run AND a dry run. The unset-key preview
+        in the middle of the test proves the very same copies would be removed otherwise."""
+        from tools.skills_sync_bundled_ops import remove_pristine_bundled_skills
+
+        bundled = self._setup_bundled(tmp_path)
+        skills_dir = tmp_path / "user_skills"
+        manifest_file = skills_dir / ".bundled_manifest"
+        dest_root = tmp_path / "shared"
+
+        # Seed pristine local copies + manifest with the key unset.
+        with self._patches(bundled, skills_dir, manifest_file):
+            sync_skills(quiet=True)
+            manifest_before = dict(_read_manifest())
+        assert "clair-qa" in manifest_before
+        assert (skills_dir / "devops" / "clair-qa" / "SKILL.md").exists()
+
+        # Control: key unset -> the copies are removable (dry run lists them).
+        with self._patches(bundled, skills_dir, manifest_file):
+            preview = remove_pristine_bundled_skills(dry_run=True)
+        assert preview["ok"] is True
+        assert "clair-qa" in preview["removed"]
+
+        # Key set -> refusal, both modes, nothing deleted, manifest untouched.
+        with self._patches(bundled, skills_dir, manifest_file, bundled_dest=dest_root):
+            for dry in (False, True):
+                result = remove_pristine_bundled_skills(dry_run=dry)
+                assert result["ok"] is False, result["message"]
+                assert result["removed"] == []
+                assert "bundled_dest is set" in result["message"]
+                assert (skills_dir / "devops" / "clair-qa" / "SKILL.md").exists()
+                assert (skills_dir / "creative" / "ascii-art" / "SKILL.md").exists()
+            assert _read_manifest() == manifest_before
+
+    def test_cleanup_local_tree_is_one_time_and_spares_non_categories(self, tmp_path):
+        """One-time cleanup under the key: a dead local folder named after an installed
+        category (no SKILL.md at any depth, DESCRIPTION.md only) is removed, while
+        ``learned``/``imported`` — dead by the same content test but not categories of the
+        installed tree — survive. Once ``.bundled_dest_cleanup.json`` names the target, a
+        later pass does nothing at all."""
+        from tools.skills_sync import _cleanup_local_tree
+
+        bundled = self._setup_bundled(tmp_path)
+        skills_dir = tmp_path / "user_skills"
+        manifest_file = skills_dir / ".bundled_manifest"
+        dest_root = tmp_path / "shared"
+
+        (skills_dir / "devops").mkdir(parents=True)
+        (skills_dir / "devops" / "DESCRIPTION.md").write_text("stale local desc")
+        for name in ("learned", "imported"):
+            (skills_dir / name).mkdir(parents=True)
+            (skills_dir / name / "DESCRIPTION.md").write_text("user data")
+
+        bundled_skills = _discover_bundled_skills(bundled)
+
+        with self._patches(bundled, skills_dir, manifest_file, bundled_dest=dest_root):
+            _cleanup_local_tree(bundled, bundled_skills, quiet=True)
+
+            assert not (skills_dir / "devops").exists(), "dead category folder not cleaned"
+            assert (skills_dir / "learned").exists(), "learned/ was swept away with it"
+            assert (skills_dir / "imported").exists(), "imported/ was swept away with it"
+            marker = skills_dir / ".bundled_dest_cleanup.json"
+            assert marker.exists()
+            assert json.loads(marker.read_text(encoding="utf-8"))["target"] == str(dest_root)
+
+            # Re-run with the marker in place: nothing is touched.
+            (skills_dir / "devops").mkdir()
+            (skills_dir / "devops" / "DESCRIPTION.md").write_text("stale again")
+            _cleanup_local_tree(bundled, bundled_skills, quiet=True)
+
+            assert (skills_dir / "devops").exists(), "cleanup re-ran despite the marker"
+            assert (skills_dir / "learned").exists()
+            assert (skills_dir / "imported").exists()
+
 
 class TestRenamedBundledSkillRecovery:
     """Upstream renames/recategorizations must not strand the user's copy.
