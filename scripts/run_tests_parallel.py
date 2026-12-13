@@ -4,7 +4,7 @@
 The minimum-viable replacement for pytest-xdist + a subprocess-isolation
 plugin. Discovers test files under ``tests/`` (excluding integration/e2e
 unless explicitly requested), then runs one ``python -m pytest <file>``
-subprocess per file, with bounded parallelism (default: ``os.cpu_count()``).
+subprocess per file, with bounded parallelism (default: ``min(os.cpu_count(), 4)``).
 
 Why per-file rather than per-test?
     Per-test spawn overhead (~250ms × 17k tests = 70min CPU minimum)
@@ -34,7 +34,7 @@ Usage:
     pytest failure. Tokens after ``--`` are never validated.
 
 Environment:
-    HERMES_TEST_WORKERS  Override worker count (default: os.cpu_count())
+    HERMES_TEST_WORKERS  Override worker count (default: min(cpu_count, 4))
     HERMES_TEST_PATHS    Override discovery roots (colon-sep; on Windows
                          ';' also works and drive letters are handled;
                          default: 'tests')
@@ -47,6 +47,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import json
+import math
 import os
 import re
 import shutil
@@ -152,6 +153,35 @@ _DEFAULT_FILE_TIMEOUT_SECONDS = 300.0
 # a row on the same runner, which is exactly the definition of a flake).
 # Set to 0 to disable (env: HERMES_TEST_FILE_RETRIES).
 _DEFAULT_FILE_RETRIES = 1
+
+# Worker cap for the DEFAULT ``-j``. Uncapped ``os.cpu_count()`` means a
+# 12-thread laptop starts 12 pytest subprocesses at once, and per-file
+# isolation spawns a further interpreter per test inside each — enough to
+# hold every core at 100% and pin the fans for the length of the run.
+# CI sizes this itself (docker.yml sets HERMES_TEST_WORKERS=$(nproc)) and
+# runs on disposable runners, so a default cap only binds interactive local
+# runs. An explicit -j/--jobs still overrides it.
+_DEFAULT_MAX_WORKERS = 4
+
+# A whole-directory run is not a local verification step: on a laptop it
+# saturates every core for tens of minutes and its result cannot be acted on
+# file-by-file anyway. The suite's own shape makes the narrow run derivable —
+# test placement mirrors the source tree, so the tests for a change are found
+# by mapping changed paths to their tests/ root. Refuse the wide run by
+# default and hand back that derivation; a caller that really needs it opts in
+# with --allow-big-suite or HERMES_TEST_ALLOW_BIG_SUITE=1. CI is exempt — that
+# lane is exactly where the big run belongs.
+_MAX_FILES_WITHOUT_OPT_IN = 50
+
+# Wall-clock budget for ONE invocation, in summed (serial) test seconds: file count
+# is a poor cost proxy (50 slow files cost more than 500 fast ones), so the durations
+# cache sets the bound. --allow-big-suite does not waive it; CI is exempt.
+_DEFAULT_TIME_BUDGET_SECONDS = 1800.0
+
+# Fallback per-file estimate when the durations cache has no entry — the same
+# P50-ish default _compute_lpt_slices uses, so the budget degrades to a
+# count-based approximation instead of vanishing on a cold cache.
+_DEFAULT_FILE_ESTIMATE_SECONDS = 2.0
 
 # Duration cache: maps relative file paths to last-observed subprocess
 # wall-clock seconds. Used by ``--slice`` to distribute files across
@@ -927,6 +957,21 @@ def _load_durations(repo_root: Path) -> dict[str, float]:
         return {}
 
 
+def _estimated_seconds(
+    files: List[Path], durations: dict[str, float], repo_root: Path
+) -> float:
+    """Summed serial seconds this file set is expected to take.
+
+    Uses the same per-file cache and the same unknown-file default as
+    ``_compute_lpt_slices``, so "how long would this take" answers the same
+    way whether the caller is slicing for CI or budgeting a local run.
+    """
+    return sum(
+        durations.get(_format_file(f, repo_root), _DEFAULT_FILE_ESTIMATE_SECONDS)
+        for f in files
+    )
+
+
 def _save_durations(
     file_times: list[tuple[Path, float]],
     repo_root: Path,
@@ -1160,8 +1205,14 @@ def main() -> int:
         "-j",
         "--jobs",
         type=int,
-        default=int(os.environ.get("HERMES_TEST_WORKERS") or (os.cpu_count() or 4)),
-        help="Parallel worker count (default: $HERMES_TEST_WORKERS or cpu_count)",
+        default=int(
+            os.environ.get("HERMES_TEST_WORKERS")
+            or min(os.cpu_count() or 4, _DEFAULT_MAX_WORKERS)
+        ),
+        help=(
+            "Parallel worker count (default: $HERMES_TEST_WORKERS, else "
+            f"min(cpu_count, {_DEFAULT_MAX_WORKERS}))"
+        ),
     )
     parser.add_argument(
         "--paths",
@@ -1258,6 +1309,35 @@ def main() -> int:
         ),
     )
     parser.add_argument(
+        "--time-budget",
+        type=float,
+        default=float(
+            os.environ.get("HERMES_TEST_TIME_BUDGET", _DEFAULT_TIME_BUDGET_SECONDS)
+        ),
+        help=(
+            "Ceiling on this run's summed serial test seconds, estimated from "
+            "test_durations.json (unknown files count as "
+            f"{_DEFAULT_FILE_ESTIMATE_SECONDS:g}s). A run over the budget is "
+            "refused for interactive callers and is NOT waivable by "
+            "--allow-big-suite; use --slice to split the work into bounded "
+            "shares. Exempt on CI. "
+            f"Default: {_DEFAULT_TIME_BUDGET_SECONDS:.0f}s "
+            f"({_DEFAULT_TIME_BUDGET_SECONDS / 60:.0f} min), env: "
+            "HERMES_TEST_TIME_BUDGET."
+        ),
+    )
+    parser.add_argument(
+        "--allow-big-suite",
+        action="store_true",
+        help=(
+            f"Permit a run over more than {_MAX_FILES_WITHOUT_OPT_IN} "
+            "discovered files. Without it (or "
+            "HERMES_TEST_ALLOW_BIG_SUITE=1) such a run is refused before "
+            "any worker starts; CI is exempt."
+        ),
+    )
+
+    parser.add_argument(
         "paths_positional",
         nargs="*",
         metavar="PATH",
@@ -1286,7 +1366,11 @@ def main() -> int:
     OUR_FLAGS = {
         "-h", "--help", "-j", "--jobs", "--paths", "--include-integration",
         "--file-timeout", "--file-retries", "--slice", "--generate-slices", "--files",
-        "--files-from", "--fail-on-skip",
+
+        "--files-from", "--fail-on-skip", "--allow-big-suite", "--time-budget",
+
+        "--files-from", "--fail-on-skip", "--allow-big-suite", "--time-budget",
+
     }
     # pytest short flags that consume the NEXT token as their value.
     PYTEST_VALUE_FLAGS = {"-k", "-m", "-p", "-o", "-c", "-r", "-W"}
@@ -1442,6 +1526,92 @@ def main() -> int:
         # Recount after slicing.
         test_counts = {f: test_counts[f] for f in files if f in test_counts}
         approx_total_tests = sum(test_counts.values())
+
+    # Big-run gate, evaluated AFTER slicing so a CI matrix job that was
+    # handed 1/8 of the suite is judged on what it will actually run.
+    where = ", ".join(
+        str(r.relative_to(repo_root)) if r.is_relative_to(repo_root) else str(r)
+        for r in roots
+    ) or "the requested paths"
+    on_ci = bool(os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"))
+
+    # The cost floor comes first and is NOT waivable by --allow-big-suite:
+    # it is a statement about the machine, not about taste in test scope.
+    est_seconds = _estimated_seconds(files, _load_durations(repo_root), repo_root)
+    if est_seconds > args.time_budget and not on_ci:
+        # N has to satisfy BOTH limits, so the share count we print is one the
+        # caller can actually run without tripping the file-count gate below.
+        per_slice = max(
+            2,
+            math.ceil(est_seconds / args.time_budget),
+            math.ceil(len(files) / _MAX_FILES_WITHOUT_OPT_IN),
+        )
+        print(
+            f"refused: {len(files)} test files under {where}, estimated at "
+            f"{est_seconds:.0f}s of test time against a "
+            f"{args.time_budget:.0f}s budget.\n"
+            f"\n"
+            f"DO NOT RUN A WHOLE-PACKAGE BASELINE HERE. This is an explicit "
+            f"instruction, not a suggestion and not a runner failure: this "
+            f"machine is in active use, and a run this size takes it away from "
+            f"its owner for the best part of an hour to produce a diff nobody "
+            f"reads file-by-file. Do not retry it with a wider budget, and do "
+            f"not work around the refusal by invoking pytest directly.\n"
+            f"\n"
+            f"Run the tests that belong to YOUR change. Test placement mirrors "
+            f"the source tree — a test for <pkg>/foo.py lives under "
+            f"tests/<pkg>/ — so the set follows from your diff:\n"
+            f"\n"
+            f"    git diff --name-only HEAD          # what you touched\n"
+            f"    scripts/run_tests.sh tests/<pkg>/  # the matching test root\n"
+            f"\n"
+            f"If your change really does span the package, cover it in bounded "
+            f"shares instead — each is interruptible and each stays inside the "
+            f"budget. About {per_slice:.0f} of them:\n"
+            f"\n"
+            f"    scripts/run_tests.sh {where} --slice 1/{per_slice:.0f}\n"
+            f"\n"
+            f"A baseline is not needed to verify a fix: run the failing tests, "
+            f"fix them, re-run those. If you conclude a wide run is genuinely "
+            f"required, say so in your final report instead of running it.\n"
+            f"\n"
+            f"The budget is {args.time_budget:.0f}s "
+            f"({args.time_budget / 60:.0f} min); a maintainer can change it with "
+            f"--time-budget / HERMES_TEST_TIME_BUDGET. The full policy is in "
+            f"AGENTS.md (Testing) — re-read it if your context predates this "
+            f"run.",
+            file=sys.stderr,
+        )
+        return 2
+
+    # Slicing is the caller deliberately narrowing the run, so the file-count
+    # limit has nothing left to say — the budget above is the floor that keeps
+    # the machine usable, and a share is bounded by construction.
+    if (
+        len(files) > _MAX_FILES_WITHOUT_OPT_IN
+        and slice_index is None
+        and not (
+            args.allow_big_suite
+            or os.environ.get("HERMES_TEST_ALLOW_BIG_SUITE")
+            or on_ci
+        )
+    ):
+        print(
+            f"refused: {len(files)} test files (~{approx_total_tests} tests) "
+            f"selected under {where} — over the "
+            f"{_MAX_FILES_WITHOUT_OPT_IN}-file interactive limit.\n"
+            f"\n"
+            f"This is a scope policy, not a runner failure. Narrow the paths to "
+            f"what you changed (placement mirrors the source tree: <pkg>/foo.py "
+            f"→ tests/<pkg>/), or use -k '<pattern>' to filter within the files "
+            f"you name. To run the set deliberately anyway, pass "
+            f"--allow-big-suite (or HERMES_TEST_ALLOW_BIG_SUITE=1).\n"
+            f"\n"
+            f"The same policy is written down in AGENTS.md (Testing) — re-read "
+            f"it if your context predates this run.",
+            file=sys.stderr,
+        )
+        return 2
 
     if roots:
         roots_str = [str(r.relative_to(repo_root)) if r.is_relative_to(repo_root) else str(r) for r in roots]
