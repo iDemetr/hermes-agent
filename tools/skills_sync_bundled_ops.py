@@ -228,7 +228,17 @@ def remove_pristine_bundled_skills(dry_run: bool = False) -> dict:
     """Delete bundled skills that are manifest-tracked, still in the bundled source AND
     byte-identical to the origin hash; everything else lands in ``skipped``. Removed skills lose
     their manifest entry so a later opt-in re-seed treats them as new.
+    Refuses to run when ``skills.bundled_dest`` is set: the copies live in a shared root.
     Returns ``{ok, removed, skipped: [{name, reason}], dry_run, message}``."""
+    ss = _ss()
+    shared_root = ss._bundled_dest()
+    if shared_root is not None:
+        return {"ok": False, "removed": [], "skipped": [], "dry_run": dry_run,
+                "message": f"Refusing to remove bundled skills: skills.bundled_dest is set to "
+                           f"{shared_root}, so the copies live in the shared root and are used "
+                           f"by every profile — removing them from this profile would affect "
+                           f"all other profiles. Unset skills.bundled_dest first (or delete "
+                           f"the copies manually) if this is really wanted."}
     ss, manifest, bundled_dir, bundled_by_name = _bundled_state()
     removed: list[str] = []
     skipped: list[dict] = []

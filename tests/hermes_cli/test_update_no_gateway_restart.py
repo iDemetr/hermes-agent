@@ -2,8 +2,9 @@
 import argparse
 import json
 import shutil
+from types import SimpleNamespace
 
-from hermes_cli import update_completion
+from hermes_cli import update_cmd, update_completion
 from hermes_cli.subcommands.update import build_update_parser
 from tests.hermes_cli.test_update_completion_process import transition
 
@@ -29,3 +30,41 @@ def test_restart_deferral_crosses_real_completion_process(transition):
     assert {"prepare", "build", "maintenance", "deferred", "emergency_resume"} <= set(events)
     assert "restart" not in events and "verify" not in events
     assert marker.read_text() == "pending"
+
+
+def test_pause_is_skipped_when_restart_deferred(monkeypatch):
+    calls = []
+
+    class FakeMain:
+        @staticmethod
+        def _pause_windows_gateways_for_update():
+            calls.append("windows")
+            return {"resume_needed": True}
+
+    monkeypatch.setattr(update_cmd, "_m", lambda: FakeMain)
+    monkeypatch.setattr(update_cmd._posix_pause, "arm_pause",
+                        lambda **kwargs: calls.append("posix"))
+
+    result = update_cmd._pause_gateways_for_update(SimpleNamespace(no_gateway_restart=True))
+
+    assert result is None
+    assert calls == []
+
+
+def test_pause_runs_when_restart_allowed(monkeypatch):
+    calls = []
+
+    class FakeMain:
+        @staticmethod
+        def _pause_windows_gateways_for_update():
+            calls.append("windows")
+            return {"resume_needed": True}
+
+    monkeypatch.setattr(update_cmd, "_m", lambda: FakeMain)
+    monkeypatch.setattr(update_cmd._posix_pause, "arm_pause",
+                        lambda **kwargs: calls.append("posix"))
+
+    result = update_cmd._pause_gateways_for_update(SimpleNamespace(no_gateway_restart=False))
+
+    assert result == {"resume_needed": True}
+    assert calls == ["windows"]
