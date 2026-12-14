@@ -1224,6 +1224,7 @@ def _seed_file_if_missing(path: Path, text: str, mode: Optional[int] = None) -> 
     if path.exists():
         return
     with contextlib.suppress(OSError):
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         if mode is not None:
             os.chmod(str(path), mode)
@@ -1652,6 +1653,7 @@ def backfill_profile_envs(quiet: bool = False) -> list[str]:
         if env_path.exists():
             continue
         try:
+            env_path.parent.mkdir(parents=True, exist_ok=True)
             if default_env.is_file():
                 shutil.copy2(default_env, env_path)
             else:
