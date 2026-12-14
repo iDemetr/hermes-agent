@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 
-from hermes_constants import get_default_hermes_root
+from hermes_constants import get_data_root_path, get_default_hermes_root
 
 # The fixture below serves channel records over loopback; the reader's real HTTP path is the subject.
 pytestmark = pytest.mark.real_release_channels
