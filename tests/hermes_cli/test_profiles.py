@@ -43,6 +43,7 @@ from hermes_cli.profiles import (
     profiles_to_serve,
 )
 from hermes_cli.config import DEFAULT_CONFIG
+from hermes_constants import get_hermes_home_path
 
 
 # ---------------------------------------------------------------------------
@@ -146,7 +147,7 @@ class TestCreateProfile:
         to the shell environment / root install."""
         import stat
         profile_dir = create_profile("coder", no_alias=True)
-        env_path = profile_dir / ".env"
+        env_path = get_hermes_home_path(".env", category="state", home=profile_dir)
         assert env_path.exists()
         content = env_path.read_text(encoding="utf-8-sig")
         # Placeholder only — no credentials leak in from anywhere.
@@ -516,29 +517,35 @@ class TestBackfillProfileEnvs:
     def test_copies_default_env_into_envless_profiles(self, profile_env):
         import stat
         tmp_path = profile_env
-        (tmp_path / ".hermes" / "profiles" / "default" / ".env").write_text("OPENROUTER_API_KEY=root-key\n", encoding="utf-8")
+        default_env = get_hermes_home_path(
+            ".env", category="state", home=tmp_path / ".hermes" / "profiles" / "default")
+        default_env.parent.mkdir(parents=True, exist_ok=True)
+        default_env.write_text("OPENROUTER_API_KEY=root-key\n", encoding="utf-8")
         p1 = create_profile("old1", no_alias=True)
         p2 = create_profile("old2", no_alias=True)
         # Simulate pre-#44792 profiles: no .env
-        (p1 / ".env").unlink()
-        (p2 / ".env").unlink()
+        env1 = get_hermes_home_path(".env", category="state", home=p1)
+        env2 = get_hermes_home_path(".env", category="state", home=p2)
+        env1.unlink()
+        env2.unlink()
 
         backfilled = backfill_profile_envs(quiet=True)
 
         assert sorted(backfilled) == ["old1", "old2"]
-        for p in (p1, p2):
-            assert (p / ".env").read_text(encoding="utf-8-sig") == "OPENROUTER_API_KEY=root-key\n"
-            assert stat.S_IMODE((p / ".env").stat().st_mode) == 0o600
+        for env_path in (env1, env2):
+            assert env_path.read_text(encoding="utf-8-sig") == "OPENROUTER_API_KEY=root-key\n"
+            assert stat.S_IMODE(env_path.stat().st_mode) == 0o600
 
 
     def test_placeholder_when_default_has_no_env(self, profile_env):
         p = create_profile("noroot", no_alias=True)
-        (p / ".env").unlink()
+        env_path = get_hermes_home_path(".env", category="state", home=p)
+        env_path.unlink()
 
         backfilled = backfill_profile_envs(quiet=True)
 
         assert backfilled == ["noroot"]
-        content = (p / ".env").read_text(encoding="utf-8-sig")
+        content = env_path.read_text(encoding="utf-8-sig")
         assert all(
             line.startswith("#") or not line.strip()
             for line in content.splitlines()
