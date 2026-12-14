@@ -13,7 +13,7 @@ from cron import scheduler_authority
 
 
 def test_corrupt_legacy_record_is_isolated_and_due_job_still_fires(tmp_path, monkeypatch):
-    home = tmp_path / "home"
+    home = tmp_path / "profile"
     (home / "scripts").mkdir(parents=True)
     pending = home / "cron" / "bot_chat_pending"
     pending.mkdir(parents=True)
@@ -39,6 +39,7 @@ def test_corrupt_legacy_record_is_isolated_and_due_job_still_fires(tmp_path, mon
     J.save_jobs(stored)
 
     assert S.tick(verbose=False) == 1
-    assert J.get_job(job["id"])["last_status"] == "ok"
+    stored_job = J.get_job(job["id"])
+    assert stored_job["last_status"] == "ok", stored_job
     record = json.loads(corrupt.read_text(encoding="utf-8"))
     assert record["status"] == "ambiguous" and record["error"]
