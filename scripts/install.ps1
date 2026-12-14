@@ -25,9 +25,19 @@
 param(
     [string]$Branch = "main",
     [string]$Commit = "",
-    [string]$Channel = $(if ($env:HERMES_INSTALL_CHANNEL) { $env:HERMES_INSTALL_CHANNEL } else { "" }),
+    # The DATA root: config, .env, logs. $env:HERMES_HOME, else the platform
+    # default. Never the install root.
     [string]$HermesHome = $(if ($env:HERMES_HOME) { $env:HERMES_HOME } else { "$env:LOCALAPPDATA\hermes" }),
-    [string]$InstallDir = $(if ($env:HERMES_HOME) { "$env:HERMES_HOME\hermes-agent" } else { "$env:LOCALAPPDATA\hermes\hermes-agent" }),
+    # The checkout: <install root>\hermes-agent, NOT under HERMES_HOME (data). Unset
+    # HERMES_INSTALL_DIR keeps the single-tree default (%LOCALAPPDATA%\hermes); accept
+    # the checkout-shaped HERMES_INSTALL_DIR spelling install.sh uses.
+    [string]$InstallDir = $(
+        if ($env:HERMES_INSTALL_DIR) {
+            if ((Split-Path -Leaf $env:HERMES_INSTALL_DIR.TrimEnd('\', '/')) -eq 'hermes-agent') { $env:HERMES_INSTALL_DIR }
+            else { "$env:HERMES_INSTALL_DIR\hermes-agent" }
+        } elseif ($env:HERMES_HOME) { "$env:HERMES_HOME\hermes-agent" }
+        else { "$env:LOCALAPPDATA\hermes\hermes-agent" }
+    ),
     [switch]$Manifest,
     [string]$Stage,
     [switch]$ProtocolVersion,
@@ -331,10 +341,19 @@ function Initialize-ResolvedPaths {
             if ($env:HERMES_HOME) { $env:HERMES_HOME } else { "$env:LOCALAPPDATA\hermes" }
         )
     }
+    # INSTALL root is machine payload: $env:HERMES_INSTALL_DIR when set, else the data root
+    # (single-tree). Checkout is <install root>\hermes-agent; same checkout-shaped tolerance.
+    $installRoot = ConvertTo-LongPath $(
+        if ($env:HERMES_INSTALL_DIR) {
+            if ((Split-Path -Leaf $env:HERMES_INSTALL_DIR.TrimEnd('\', '/')) -eq 'hermes-agent') {
+                Split-Path -Parent $env:HERMES_INSTALL_DIR.TrimEnd('\', '/')
+            } else { $env:HERMES_INSTALL_DIR }
+        } else { $resolvedHome }
+    )
     $resolvedDir = if ($script:BoundParams.ContainsKey('InstallDir')) {
         ConvertTo-LongPath $InstallDir
     } else {
-        Join-Path $resolvedHome 'hermes-agent'
+        Join-Path $installRoot 'hermes-agent'
     }
     # A HermesHome equal to or inside InstallDir puts the pm tool store
     # (<home>\tools) inside the checkout: the repository stage's
@@ -361,6 +380,9 @@ function Initialize-ResolvedPaths {
     # (-File, scriptblock, dot-source).
     Set-Variable -Scope 1 -Name HermesHome -Value $resolvedHome
     Set-Variable -Scope 1 -Name InstallDir -Value $resolvedDir
+    # $InstallRoot is $InstallDir's parent: launcher shims and pm tool store are machine
+    # payload, never under a re-homed HERMES_HOME. Bound at scope 1 alongside the params.
+    Set-Variable -Scope 1 -Name InstallRoot -Value (Split-Path -Parent $resolvedDir)
     $env:HERMES_HOME = $resolvedHome
 
     # Captured here, where the values are final. The report goes to STDOUT as
@@ -375,13 +397,18 @@ function Initialize-ResolvedPaths {
         temp              = $env:TEMP
         hermes_home       = $resolvedHome
         install_dir       = $resolvedDir
+        install_root      = (Split-Path -Parent $resolvedDir)
     }
 }
 
 # Resolve the pm store root (same resolution as pm's store_root()):
-# $env:HERMES_RUNTIME_DIR wins, else <HermesHome>\tools.
+# $env:HERMES_RUNTIME_DIR wins, else <install root>\tools -- pm resolves that as
+# get_install_root_dir()/tools (pm/paths.py), so it follows the INSTALL root,
+# never a re-homed HERMES_HOME.
 function Get-PmStoreRoot {
     if ($env:HERMES_RUNTIME_DIR) { return $env:HERMES_RUNTIME_DIR }
+    # Covers a dot-sourced host that calls this before Initialize-ResolvedPaths.
+    if ($InstallRoot) { return (Join-Path $InstallRoot "tools") }
     return (Join-Path $HermesHome "tools")
 }
 
@@ -1321,10 +1348,10 @@ function Invoke-SourceCompletion([bool]$Desktop) {
 }
 
 function Publish-UserCommand {
-    # Stage the user-facing commands into $HermesHome\bin and put that folder on
-    # the User PATH. Updates repair this entry through expose_cli(), which edits
-    # the User PATH only for the home that new consoles use.
-    $binDir = Join-Path $HermesHome "bin"
+    # PATH exposure stays installer-owned on Windows (expose_cli answers
+    # "windows-installer-owned"). The launcher dir is machine payload on the
+    # INSTALL root (<install root>\bin), not <HERMES_HOME>\bin.
+    $binDir = Join-Path $InstallRoot "bin"
     $bootPy = Get-BootstrapPython
     Push-Location $InstallDir
     try {

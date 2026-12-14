@@ -40,7 +40,17 @@ if (-not $artifact) { throw "no uv artifact for $target" }
 $pyPin = $lock.packages.python
 $pyVersion = if ($pyPin) { ($pyPin.version -split '\+')[0] -replace '^(\d+\.\d+).*', '$1' } else { '3.11' }
 
-$store = if ($env:HERMES_RUNTIME_DIR) { $env:HERMES_RUNTIME_DIR } else { Join-Path $HOME '.hermes/tools' }
+# The pm store slot is machine payload on the INSTALL root (get_install_root_dir()/tools):
+# follows HERMES_INSTALL_DIR (accepting checkout-shaped spelling), never ~/.hermes.
+$installRoot = if ($env:HERMES_INSTALL_DIR) {
+    $declared = $env:HERMES_INSTALL_DIR.TrimEnd('\', '/')
+    if ((Split-Path -Leaf $declared) -eq 'hermes-agent') { Split-Path -Parent $declared } else { $declared }
+} elseif ($env:LOCALAPPDATA) {
+    "$env:LOCALAPPDATA\hermes"
+} else {
+    Join-Path $HOME '.hermes'
+}
+$store = if ($env:HERMES_RUNTIME_DIR) { $env:HERMES_RUNTIME_DIR } else { Join-Path $installRoot 'tools' }
 $entry = Join-Path $store "uv-$($uvPin.version)-$target"
 $uv = Join-Path $entry 'uv.exe'
 

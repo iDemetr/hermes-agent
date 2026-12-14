@@ -89,13 +89,23 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-case "$CHANNEL" in
-    ""|stable|main) ;;
-    *) printf -- '--channel must be stable or main, not %s\n' "$CHANNEL" >&2; exit 2 ;;
-esac
-
-INSTALL_DIR="${INSTALL_DIR:-$HERMES_HOME/hermes-agent}"
+# INSTALL root is machine payload (launchers, tool store); HERMES_HOME is the DATA root,
+# or a profile. install.sh spells HERMES_INSTALL_DIR as the checkout itself, so accept
+# both shapes like get_install_root_dir(); with neither set both are $HOME/.hermes.
+INSTALL_ROOT=""
+if [ -n "$INSTALL_DIR" ]; then
+    case "$(basename "$INSTALL_DIR")" in
+        hermes-agent) INSTALL_ROOT="$(dirname "$INSTALL_DIR")" ;;
+        *) INSTALL_ROOT="$INSTALL_DIR" ;;
+    esac
+else
+    INSTALL_ROOT="$HERMES_HOME"
+fi
+INSTALL_DIR="${INSTALL_DIR:-$INSTALL_ROOT/hermes-agent}"
 export HERMES_HOME
+# Published so pm (get_install_root_dir) and the desktop's resolveInstallRoot agree on
+# where the payload lives; unset, it expands to the data root they resolved on their own.
+export HERMES_INSTALL_DIR="$INSTALL_ROOT"
 
 INSTALL_LOG="$HERMES_HOME/logs/install.log"
 
@@ -371,7 +381,10 @@ ensure_uv() {
     if ! uv_bootstrap_pin "$_target"; then
         fail "no pinned uv artifact for $_target; Hermes does not support this host" unsupported_platform
     fi
-    local _store="${HERMES_RUNTIME_DIR:-$HERMES_HOME/tools}"
+    # pm resolves the same slot as get_install_root_dir()/tools, so it follows
+    # the INSTALL root -- a re-homed HERMES_HOME must not drag the tool store
+    # into user data.
+    local _store="${HERMES_RUNTIME_DIR:-$INSTALL_ROOT/tools}"
     local _entry="$_store/uv-$UV_PIN_VERSION-$_target"
     UV_CMD="$_entry/uv"
     if [ ! -x "$UV_CMD" ]; then
