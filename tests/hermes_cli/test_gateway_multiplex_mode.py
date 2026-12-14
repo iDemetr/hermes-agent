@@ -18,6 +18,7 @@ import pytest
 
 import hermes_constants
 from gateway.config import GatewayConfig, load_gateway_config
+from gateway.run import _profile_runtime_scope
 from hermes_cli import gateway_migrate as gm
 from hermes_cli import gateway_multiplex_mode as mode
 from datetime import UTC
@@ -33,8 +34,11 @@ def fleet(tmp_path, monkeypatch):
         (root / sub).mkdir(parents=True)
     (default_home / "config.yaml").write_text("model:\n  default: x\n", encoding="utf-8")
     (default_home / ".env").write_text("TELEGRAM_BOT_TOKEN=111111:default-token\n", encoding="utf-8")
-    (root / "profiles/coder/.env").write_text("TELEGRAM_BOT_TOKEN=222222:coder-token\n", encoding="utf-8")
-    (root / "profiles/ops/.env").write_text("DISCORD_BOT_TOKEN=ops-discord-333333\n", encoding="utf-8")
+    # `config.yaml` is identity here: a token-only `.env` is credentials, not a profile.
+    for name, token in (("coder", "TELEGRAM_BOT_TOKEN=222222:coder-token\n"),
+                        ("ops", "DISCORD_BOT_TOKEN=ops-discord-333333\n")):
+        (root / "profiles" / name / "config.yaml").write_text("model:\n  default: x\n", encoding="utf-8")
+        (root / "profiles" / name / ".env").write_text(token, encoding="utf-8")
     monkeypatch.setenv("HERMES_HOME", str(default_home))
     monkeypatch.delenv("GATEWAY_MULTIPLEX_PROFILES", raising=False)
     for name in ("TELEGRAM_BOT_TOKEN", "DISCORD_BOT_TOKEN", "API_SERVER_KEY", "WEBHOOK_ENABLED"):
@@ -107,8 +111,6 @@ def test_standalone_named_profile_leaves_nothing_to_multiplex(fleet):
 
 @pytest.mark.parametrize("flag", ["", "  multiplex_profiles: true\n", "  multiplex_profiles: false\n"])
 def test_standalone_launcher_never_multiplexes_other_profiles(fleet, flag):
-    from gateway.run import _profile_runtime_scope
-
     root, _services, _pids = fleet
     solo = root / "profiles/coder"
     (solo / "config.yaml").write_text("gateway:\n  standalone: true\n" + flag)
