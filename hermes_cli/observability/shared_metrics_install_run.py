@@ -119,6 +119,7 @@ def consented_day(home: Path) -> bool:
     if not send.send:
         return True
     from .shared_metrics import SharedMetricsStore
+    from hermes_constants import get_hermes_home_path
 
     root = get_hermes_home_path("telemetry", category="state", home=home) / "shared_metrics"
     try:

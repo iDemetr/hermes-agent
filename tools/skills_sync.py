@@ -458,7 +458,7 @@ def _cleanup_local_tree(bundled_dir: Path, bundled_skills: List[Tuple[str, Path]
         local_copy = local_root / skill_src.relative_to(bundled_dir)
         if not local_copy.is_dir():
             continue
-        if _dir_hash(local_copy) != _dir_hash(skill_src):
+        if dir_hash(local_copy) != dir_hash(skill_src):
             say(f"  ⚠ {skill_name}: local copy at {local_copy} differs from the bundled source — "
                 f"kept; it is scanned first and takes priority over {bundled_dest}.")
             continue
@@ -570,7 +570,7 @@ def sync_skills(quiet: bool = False) -> dict:
                 st.suppressed.append(skill_name)
                 continue
             dest = _compute_relative_dest(skill_src, bundled_dir)
-            bundled_hash = _dir_hash(skill_src)
+            bundled_hash = dir_hash(skill_src)
             # Recoveries run BEFORE classification so a missing dest isn't misread as user-deleted.
             _recover_orphan_backup(dest)
             if not dest.exists() and skill_name in st.manifest and _recover_renamed_skill(st, skill_name, dest):
@@ -591,7 +591,7 @@ def sync_skills(quiet: bool = False) -> dict:
         present = set()
         if removed:  # curator archive is flat: directory name == skill name
             archive = _skills_dir() / ".archive"
-            present = {_read_skill_name(md, md.parent.name) for md in _iter_active_skill_mds()} | (
+            present = {read_skill_name(md, md.parent.name) for md in _iter_active_skill_mds()} | (
                 {p.name for p in archive.iterdir() if p.is_dir()} if archive.is_dir() else set())
         cleaned = [name for name in removed if name not in present]
         for name in cleaned:
