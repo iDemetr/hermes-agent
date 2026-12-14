@@ -266,6 +266,8 @@ def _unstamped_store(project_root: Path) -> Path:
     with the home. The checkout's own launchers exec the owner's interpreter, so a borrowing
     launch resolves the same one (#123238).
     """
+    from hermes_constants import get_default_hermes_root
+
     return (owning_home_root(project_root) or get_default_hermes_root()) / "tools"
 
 
