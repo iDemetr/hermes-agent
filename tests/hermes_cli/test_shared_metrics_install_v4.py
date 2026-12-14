@@ -245,10 +245,11 @@ def test_version_age_unknown_without_a_commit_date(monkeypatch):
     assert install.version_age_bucket() == "unknown"
 
 
-def _write_update_cache(home, root, *, behind, head, ts):
+def _write_update_cache(root, *, behind, head, ts):
     from hermes_cli.update_channel import install_id
+    from hermes_constants import get_data_root_path
 
-    path = home / "source-checks" / f"{install_id(root)}.json"
+    path = get_data_root_path("source-checks", category="cache") / f"{install_id(root)}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"ts": ts, "identity": {"head": head}, "status": {"behind": behind}}))
 
@@ -258,19 +259,19 @@ def test_behind_comes_only_from_a_fresh_cached_check_of_this_revision(tmp_path, 
     root.mkdir()
     monkeypatch.setattr(install, "_project_root", lambda: root)
     monkeypatch.setattr(install, "_version_info", lambda: _version())
-    home = tmp_path / "home"
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "data" / "profiles" / "default"))
     now = time.time()
 
-    assert install.behind_bucket(home=home, now=now) == "unknown"
-    _write_update_cache(home, root, behind=4, head="a" * 40, ts=now - 3600)
-    assert install.behind_bucket(home=home, now=now) == "3_to_5"
-    _write_update_cache(home, root, behind=0, head="a" * 40, ts=now - 60)
-    assert install.behind_bucket(home=home, now=now) == "0"
+    assert install.behind_bucket(now=now) == "unknown"
+    _write_update_cache(root, behind=4, head="a" * 40, ts=now - 3600)
+    assert install.behind_bucket(now=now) == "3_to_5"
+    _write_update_cache(root, behind=0, head="a" * 40, ts=now - 60)
+    assert install.behind_bucket(now=now) == "0"
     # Checked before the install moved to another revision: that count is about a different commit.
-    _write_update_cache(home, root, behind=4, head="b" * 40, ts=now - 60)
-    assert install.behind_bucket(home=home, now=now) == "unknown"
-    _write_update_cache(home, root, behind=4, head="a" * 40, ts=now - 8 * 86_400)
-    assert install.behind_bucket(home=home, now=now) == "unknown"
+    _write_update_cache(root, behind=4, head="b" * 40, ts=now - 60)
+    assert install.behind_bucket(now=now) == "unknown"
+    _write_update_cache(root, behind=4, head="a" * 40, ts=now - 8 * 86_400)
+    assert install.behind_bucket(now=now) == "unknown"
 
 
 def test_behind_never_touches_the_network(tmp_path, monkeypatch):
@@ -282,8 +283,9 @@ def test_behind_never_touches_the_network(tmp_path, monkeypatch):
     monkeypatch.setattr(socket, "create_connection", _no_network)
     monkeypatch.setattr(socket.socket, "connect", _no_network)
     monkeypatch.setattr(install, "_project_root", lambda: tmp_path)
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "data" / "profiles" / "default"))
 
-    assert install.behind_bucket(home=tmp_path) == "unknown"
+    assert install.behind_bucket() == "unknown"
 
 
 @pytest.mark.parametrize(("branch", "channel"), [("main", "main"), ("master", "main"), ("feat/x", "dev"), (None, "unknown")])
