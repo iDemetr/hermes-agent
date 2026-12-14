@@ -421,7 +421,7 @@ def _seed_category_descriptions(bundled_dir: Path, only_dirs: Optional[set[Path]
             logger.debug("Could not copy %s: %s", desc_md, e)
 
 
-def _cleanup_local_tree(bundled_dir: Path, bundled_skills: List[Tuple[str, Path]], quiet: bool) -> None:
+def _cleanup_local_tree(bundled_dir: Path, bundled_skills: list[tuple[str, Path]], quiet: bool) -> None:
     """One-time cleanup of the PROFILE-LOCAL skills tree once ``skills.bundled_dest`` owns
     bundled writes; runs only when the key is set and the marker
     ``<local>/.bundled_dest_cleanup.json`` is missing or names another target.
@@ -659,10 +659,10 @@ if __name__ == "__main__":
 
 # ---- BEGIN PLUGIN-COMPAT (revert-scheduled; see COMPAT_MANIFEST.md) ----
 # External plugins' pre-decomposition imports; internal code must not use these (CI checks).
-from pathlib import PurePosixPath  # noqa: F401,E402
-from datetime import datetime  # noqa: F401,E402
-import json  # noqa: F401,E402
-from datetime import timezone  # noqa: F401,E402
+from pathlib import PurePosixPath
+from datetime import datetime
+import json
+from datetime import timezone
 
 def is_bundled_skills_opt_out() -> bool:
     """Return True if the active profile carries the opt-out marker."""
