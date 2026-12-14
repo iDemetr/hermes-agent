@@ -14,6 +14,7 @@ from hermes_constants import (
     get_default_hermes_root,
     get_hermes_dir,
     get_hermes_home,
+    get_install_root_dir,
     get_process_hermes_home,
     is_container,
     node_tool_runnable,
@@ -98,8 +99,46 @@ class TestGetDefaultHermesRoot:
             assert hermes_constants.hermes_root_for_environment(environ) == root, environ
 
 
+class TestGetInstallRootDir:
+    """Tests for get_install_root_dir() — the install side of the APP_DATA/USER_DATA split."""
 
+    def test_split_install_keeps_payload_on_the_install_side(self, tmp_path, monkeypatch):
+        """A re-homed HERMES_HOME must not silently become the machine root: the
+        payload follows HERMES_INSTALL_DIR while profile data stays on HERMES_HOME."""
+        data_root = tmp_path / "userdata" / "current"
+        install_root = tmp_path / "appdata" / "hermes"
+        profile = data_root / "profiles" / "default"
+        profile.mkdir(parents=True)
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        monkeypatch.setenv("HERMES_HOME", str(profile))
+        monkeypatch.setenv("HERMES_INSTALL_DIR", str(install_root))
 
+        assert get_install_root_dir() == install_root
+        assert get_default_hermes_root() == data_root
+
+    def test_unset_install_dir_keeps_the_single_tree_layout(self, tmp_path, monkeypatch):
+        """Without HERMES_INSTALL_DIR the install root IS the data root, so a
+        Docker/custom-root install never splits and behaves exactly as before."""
+        custom_root = tmp_path / "opt" / "data"
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        monkeypatch.delenv("HERMES_INSTALL_DIR", raising=False)
+        monkeypatch.setenv("HERMES_HOME", str(custom_root))
+
+        assert get_install_root_dir() == get_default_hermes_root() == custom_root
+
+    def test_checkout_spelling_resolves_to_its_parent(self, tmp_path, monkeypatch):
+        """scripts/install.sh has long spelled HERMES_INSTALL_DIR as the checkout
+        itself; that must resolve to the parent, never to the in-checkout ``bin``
+        that an update's autostash sweeps."""
+        install_root = tmp_path / "appdata" / "hermes"
+        checkout = install_root / "hermes-agent"
+        (checkout / "hermes_cli").mkdir(parents=True)
+        (checkout / "hermes_constants.py").write_text("", encoding="utf-8")
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        monkeypatch.setenv("HERMES_HOME", str(tmp_path / "userdata"))
+        monkeypatch.setenv("HERMES_INSTALL_DIR", str(checkout))
+
+        assert get_install_root_dir() == install_root
 
 
 class TestGetHermesHome:
