@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from typing import Any, Literal
 from unittest.mock import patch
 
-from hermes_constants import get_hermes_home
+from hermes_constants import get_hermes_home, get_hermes_category_path
 
 
 class _DoctorLoadError(RuntimeError):
@@ -41,7 +41,7 @@ def _doctor_runtime(plugin_path: Path):
         # copytree) removes it instead of stranding a hermes-plugin-doctor-* directory.
         home = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="hermes-plugin-doctor-")))
         bundled = home / "bundled-plugins"
-        plugins_root = home / "plugins"
+        plugins_root = get_hermes_category_path("plugins", home=home)
         bundled.mkdir(parents=True)
         plugins_root.mkdir(parents=True)
         copied = plugins_root / plugin_path.name
@@ -246,7 +246,7 @@ def resolve_plugin_path(target: str | os.PathLike[str] | None = None) -> Path:
 
     candidates: list[Path] = []
     if _is_plugin_id(raw):
-        candidates.append(get_hermes_home() / "plugins" / raw)
+        candidates.append(get_hermes_category_path("plugins") / raw)
         try:
             from hermes_cli.plugins import get_bundled_plugins_dir
             bundled = get_bundled_plugins_dir()

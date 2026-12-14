@@ -81,8 +81,9 @@ def _load_catalog_config() -> dict[str, Any]:
 
 def _cache_path() -> Path:
     """Disk cache path; imported lazily so tests can monkeypatch home."""
-    from hermes_constants import get_hermes_home
-    return get_hermes_home() / "cache" / "model_catalog.json"
+    from hermes_constants import get_hermes_cache_path
+
+    return get_hermes_cache_path("model_catalog.json")
 
 
 def _fetch_manifest(url: str, timeout: float) -> dict[str, Any] | None:

@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 from hermes_dir_acl import make_user_dir
+from hermes_constants import get_hermes_category_path
 
 
 class HomeInitializationError(RuntimeError):
@@ -64,7 +65,7 @@ def initialize_home(home: Path, subdirs: tuple[str, ...], ensured: set[str]) -> 
         for subdir in required:
             _ensure_directory(home / subdir, create=not managed, secure=not managed, home=home)
         if managed:
-            _ensure_directory(home / "logs" / "curator", create=True, secure=False, home=home)
+            _ensure_directory(get_hermes_category_path("logs", home=home) / "curator", create=True, secure=False, home=home)
         try:
             _ensure_default_soul_md(home)
         except OSError as exc:

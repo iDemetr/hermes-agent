@@ -71,8 +71,11 @@ def read_active_work(home: Optional[Path] = None) -> Optional[list]:
     """``active_work`` as the gateway last published it, or None (old gateway / not draining / unreadable)."""
     try:
         from gateway.status import read_runtime_status
+        from hermes_constants import get_hermes_home_path
 
-        record = read_runtime_status(home / "gateway_state.json" if home else None) or {}
+        record = read_runtime_status(
+            get_hermes_home_path("gateway_state.json", category="state", home=home) if home else None
+        ) or {}
         work = record.get("active_work")
         return list(work) if isinstance(work, list) else None
     except Exception:

@@ -1216,11 +1216,14 @@ def _refresh_windows_gateway_launchers() -> None:
 
 
 def _refresh_bootstrap_cache_scripts(branch: str = "main") -> None:
-    """Overwrite ``$HERMES_HOME/bootstrap-cache/install-<ref>.{ps1,sh}`` for *branch* from the fresh checkout.
+    """Overwrite ``<install root>/bootstrap-cache/install-<ref>.{ps1,sh}`` for *branch* from the fresh checkout.
 
     Old ``hermes-setup.exe`` builds NEVER re-download a cached branch-ref script, so a stale one runs
     months-old code forever. Guards mirror ``install_script.rs``: only the sanitized *branch* key is rewritten;
     commit-SHA pins (7-40 hex) are immutable and skipped. Best-effort: never fails the update.
+
+    The cache is machine payload under ``get_install_root_dir()``, never the profile-scoped
+    ``get_hermes_home()``; the Rust and TypeScript owners must resolve the same path.
 
     Installer binaries built before the #67193 cache-refresh fix (June 2026 and earlier) NEVER re-download a
     cached branch-ref script — ``install-main.ps1`` cached at install time is reused forever, executing
@@ -1234,8 +1237,9 @@ def _refresh_bootstrap_cache_scripts(branch: str = "main") -> None:
     The .ps1 copy gets a UTF-8 BOM to match the installer's cache format (#67193 encoding fix).
     """
     from hermes_cli.update_cmd import _m
+    from hermes_constants import get_install_root_dir
     with _best_effort('Could not refresh bootstrap-cache scripts after update: %s'):
-        cache_dir = Path(_m().get_hermes_home()) / "bootstrap-cache"
+        cache_dir = Path(get_install_root_dir()) / "bootstrap-cache"
         if not cache_dir.is_dir():
             return
         safe_ref = re.sub(r"[^A-Za-z0-9._-]", "_", str(branch or "main"))  # install_script.rs::sanitize_ref()

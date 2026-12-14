@@ -13,6 +13,7 @@ import logging
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
+from hermes_constants import get_hermes_category_path
 
 logger = logging.getLogger(__name__)
 
@@ -284,7 +285,7 @@ def _installed_user_plugins(disabled: set) -> list[str]:
     _c = _cfg()
     found: list[str] = []
     try:
-        user_plugins_dir = _c.get_hermes_home() / "plugins"
+        user_plugins_dir = get_hermes_category_path("plugins")
         if user_plugins_dir.is_dir():
             for child in sorted(user_plugins_dir.iterdir()):
                 if not child.is_dir():
@@ -337,7 +338,7 @@ def _migrate_to_23(results: dict[str, Any], quiet: bool) -> None:
     DEFAULT_CONFIG = _c.DEFAULT_CONFIG
 
     try:
-        curator_dir = _c.get_hermes_home() / "logs" / "curator"
+        curator_dir = get_hermes_category_path("logs") / "curator"
         curator_dir.mkdir(parents=True, exist_ok=True)
     except Exception as e:
         results["warnings"].append(f"Could not create {curator_dir}: {e}")

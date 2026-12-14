@@ -12,13 +12,13 @@ import re
 import sys
 from pathlib import Path
 
-from hermes_constants import display_hermes_home, get_hermes_home
+from hermes_constants import display_hermes_home, get_hermes_home, get_hermes_category_path
 
 _HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
 def _skins_dir() -> Path:
-    return get_hermes_home() / "skins"
+    return get_hermes_category_path("skins")
 
 
 def _active_skin() -> str:
