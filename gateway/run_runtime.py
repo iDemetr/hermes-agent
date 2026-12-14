@@ -19,6 +19,18 @@ import uuid
 logger = logging.getLogger(__name__)
 
 
+def _db_belongs_to_home(db_path: Path, home: Path) -> bool:
+    """Is *db_path* this profile's own store, under the home that owns it?
+
+    The layout moved the store into ``state/``, so test containment, not direct parenthood."""
+    try:
+        resolved = db_path.resolve()
+        owner = home.resolve()
+    except OSError:
+        return False
+    return resolved == owner or resolved.is_relative_to(owner)
+
+
 def reserved_profile_homes(runner):
     """``(name, home)`` pairs this process reserved: launch home first, then served secondaries."""
     from hermes_constants import get_hermes_home
@@ -43,7 +55,7 @@ async def _build_profile_authority(runner, name, home, *, register):
     # the handle every later scoped read of that profile uses (one writer per state.db).
     with _profile_runtime_scope(home, hydrate_secrets=False):
         db = getattr(runner._session_db, '_db', runner._session_db)
-        if db is None or (await asyncio.to_thread(Path(db.db_path).resolve)).parent != home:
+        if db is None or not _db_belongs_to_home(Path(db.db_path), home):
             raise RuntimeError(f'session authority database does not belong to the reserved profile {home}')
         registry.add(home, None, name=name)
         try:

@@ -16,6 +16,17 @@ import threading
 from hermes_dir_acl import make_user_dir
 
 
+def _lock_path(home: Path) -> Path:
+    from hermes_constants import get_gateway_lock_path
+    return get_gateway_lock_path(home)
+
+
+def _pid_path(home: Path) -> Path:
+    """The contract's runtime PID file for *home*, asked by name like the lock."""
+    from hermes_constants import get_hermes_home_path
+    return get_hermes_home_path("gateway.pid", category="runtime", home=home)
+
+
 class OwnershipConflict(RuntimeError):
     pass
 
@@ -160,7 +171,11 @@ class ProfileOwnership:
                     if home in self._handles:
                         continue
                     make_user_dir(home, mode=0o700, parents=True, exist_ok=True)
-                    path = home / 'gateway.lock'
+                    path = _lock_path(home)
+                    # The contract may place the lock in the home's ``runtime/`` category, which
+                    # does not exist until the first spawn writes there; without this the first
+                    # reservation dies with FileNotFoundError instead of creating its lock.
+                    make_user_dir(path.parent, mode=0o700, parents=True, exist_ok=True)
                     fd = _open_lock(path)
                     handle = os.fdopen(fd, 'r+', encoding='utf-8')  # windows-footgun: ok — write-only
                     try:
@@ -222,7 +237,7 @@ def maintenance_holder(home: Path, purpose: str) -> dict | None:
     reservation (see :meth:`ProfileOwnership.reserve`), else None. Advisory only: it names the
     holder for a refusal or a short wait, it never grants the lock."""
     from gateway.status import _live_pid_from_record, _read_gateway_lock_record
-    record = _read_gateway_lock_record(canonical_home(home) / 'gateway.lock')
+    record = _read_gateway_lock_record(_lock_path(canonical_home(home)))
     if not record or record.get('purpose') != purpose or _live_pid_from_record(record) is None:
         return None
     return record
@@ -234,7 +249,7 @@ def lock_record_unpublished(home: Path) -> bool:
     so a contender that loses the flock in that window cannot tell maintenance from a gateway; it
     must retry (bounded) instead of reporting a runtime owner. Advisory only, never grants the lock."""
     from gateway.status import _live_pid_from_record, _read_gateway_lock_record
-    record = _read_gateway_lock_record(canonical_home(home) / 'gateway.lock')
+    record = _read_gateway_lock_record(_lock_path(canonical_home(home)))
     return not record or _live_pid_from_record(record) is None
 
 
@@ -243,11 +258,11 @@ def live_runtime_owner(home: Path) -> int | None:
     maintenance), else None. A purpose-marked maintenance holder is never an owner."""
     from gateway.status import _live_pid_from_record, _read_gateway_lock_record, get_running_pid
     home = canonical_home(home)
-    record = _read_gateway_lock_record(home / 'gateway.lock')
+    record = _read_gateway_lock_record(_lock_path(home))
     live = _live_pid_from_record(record) if record else None
     if live is not None and record.get('purpose'):
         return None  # the flock holder is maintenance, so no gateway can hold it too
-    return get_running_pid(home / 'gateway.pid', cleanup_stale=False) or live
+    return get_running_pid(_pid_path(home), cleanup_stale=False, expected_home=home) or live
 
 
 @contextmanager

@@ -85,6 +85,11 @@ def test_identity_is_one_frozen_value_that_every_reader_agrees_on(mux):
         transport_profile="default", runtime_profile="ops", authorization_home=mux.home,
         runtime_home=mux.home / "profiles" / "ops")
     assert identity.namespace == "agent:ops" and identity.store_path == mux.home / "profiles" / "ops" / "state.db"
+    # A migrated home resolves through the state.db ladder, not the root spelling.
+    migrated_state = mux.home / "profiles" / "ops" / "state"
+    migrated_state.mkdir(parents=True, exist_ok=True)
+    (migrated_state / "state.db").write_bytes(b"migrated")
+    assert identity.store_path == mux.home / "profiles" / "ops" / "state" / "state.db"
     assert identity.adapter() is mux.primary
     with pytest.raises(dataclasses.FrozenInstanceError):
         identity.runtime_profile = "default"

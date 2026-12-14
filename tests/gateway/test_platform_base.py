@@ -733,6 +733,32 @@ class TestMediaDeliveryDefaultMode:
         assert [rel for rel in denied if BasePlatformAdapter.validate_media_delivery_path(str(hermes_dir / rel))] == []
         assert [rel for rel in allowed if not BasePlatformAdapter.validate_media_delivery_path(str(hermes_dir / rel))] == []
 
+    def test_denylist_covers_state_relative_credential_spellings_for_both_consumers(self, tmp_path, monkeypatch):
+        from gateway.media_fetch import remote_path_is_denied
+
+        self._patch_roots(monkeypatch)
+
+        fake_home = tmp_path / "home"
+        hermes_dir = fake_home / ".hermes"
+        hermes_dir.mkdir(parents=True)
+        monkeypatch.setenv("HOME", str(fake_home))
+        monkeypatch.setenv("USERPROFILE", str(fake_home))  # expanduser reads USERPROFILE on Windows
+        monkeypatch.setattr("gateway.platforms.base._HERMES_HOME", hermes_dir)
+        monkeypatch.setattr("gateway.platforms.base._HERMES_ROOT", hermes_dir)
+
+        denied = ["state/.env", "state/auth.json", "state/state.db", "state/state.db-wal",
+                  "state/state.db-shm", "state/state.db-journal"]
+        allowed = ["state/gateway.heartbeat", "state/notes.md"]
+        for rel in denied + allowed:
+            path = hermes_dir / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"SECRET=1\n")
+
+        assert [rel for rel in denied if BasePlatformAdapter.validate_media_delivery_path(str(hermes_dir / rel))] == []
+        assert [rel for rel in allowed if not BasePlatformAdapter.validate_media_delivery_path(str(hermes_dir / rel))] == []
+        assert [rel for rel in denied if not remote_path_is_denied(f"/home/agent/.hermes/{rel}", "/home/agent")] == []
+        assert [rel for rel in allowed if remote_path_is_denied(f"/home/agent/.hermes/{rel}", "/home/agent")] == []
+
     def test_denylist_covers_every_profile_home_not_just_the_launch_home(self, tmp_path, monkeypatch):
         """Multiplex: one process serves every ``<root>/profiles/*``. The credential denylist must
         cover each profile's ``.env`` / ``auth.json`` / ``state.db`` / transcripts whether the emitting

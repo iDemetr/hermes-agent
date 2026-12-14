@@ -51,7 +51,6 @@ def session_owned_by_profile(config: Any, profile: Optional[str], session_id: An
     fail closed. Shared by the Kanban notifier and the background-process wake path.
     """
     import contextlib
-    from pathlib import Path
     if not session_id or not profile:
         return False
     profile = str(profile)
@@ -60,8 +59,8 @@ def session_owned_by_profile(config: Any, profile: Optional[str], session_id: An
         home = dict(_multiplex_profile_homes(config)).get(profile)
         if home is None:
             return False
-        from hermes_state import SessionDB
-        db = SessionDB(Path(home) / "state.db", read_only=True)
+        from hermes_state import SessionDB, default_db_path_for
+        db = SessionDB(default_db_path_for(home), read_only=True)
     except Exception as exc:
         logger.debug("wake: session ownership check unavailable for %s/%s: %s", profile, session_id, exc)
         return False

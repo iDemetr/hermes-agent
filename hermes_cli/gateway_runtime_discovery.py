@@ -233,7 +233,8 @@ def _private_lock(lock: Path) -> None:
 def missing_owner_state(home: Path) -> Literal["starting", "absent", "inaccessible"]:
     """A reservation before PID/control publication already excludes a new owner."""
     from gateway.status import _is_gateway_runtime_lock_active_strict
-    lock = home / "gateway.lock"
+    from hermes_constants import get_gateway_lock_path
+    lock = get_gateway_lock_path(home)
     try:
         if os.name != "nt":
             _private_lock(lock)
