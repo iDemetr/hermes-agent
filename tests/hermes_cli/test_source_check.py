@@ -9,6 +9,8 @@ from uuid import uuid4
 
 import pytest
 
+from hermes_constants import get_default_hermes_root
+
 # The fixture below serves channel records over loopback; the reader's real HTTP path is the subject.
 pytestmark = pytest.mark.real_release_channels
 
@@ -191,7 +193,7 @@ def test_cache_force_expiry_and_passive_opt_out(installation, monkeypatch):
     responses[url] = (200, head)
     check = lambda **kw: source_check.check_for_updates(install_root=root, home=home, **kw)
     assert check()["behind"] == 0
-    cache = next((home / "source-checks").glob("*.json"))
+    cache = next(get_data_root_path("source-checks", category="cache").glob("*.json"))
     raw = cache.read_bytes()
     assert not raw.startswith(b"\xef\xbb\xbf")
     cache.write_bytes(b"\xef\xbb\xbf" + raw)
@@ -487,6 +489,87 @@ def test_embedded_revision_keeps_https_ref_advertisement_recovery(installation, 
     assert "https://github.com/NousResearch/hermes-agent.git" in probes[0][0]
     assert probes[0][1]["stdin"] == subprocess.DEVNULL
     assert probes[0][1]["env"]["GIT_TERMINAL_PROMPT"] == "0"
+
+
+def _profile_channel_config(root, name):
+    from hermes_cli.update_channel import install_id
+    return json.dumps({
+        "update": {"installs": {install_id(root): {"path": str(root), "channel": name}}}
+    })
+
+
+def _memo_dir():
+    """Where the memo lives: the data root, one file per install."""
+    from hermes_constants import get_data_root_path
+    return get_data_root_path("source-checks", category="cache")
+
+
+@pytest.fixture
+def two_profiles(installation, tmp_path, monkeypatch):
+    """Two NAMED profile homes under one data root, with the first one active.
+
+    Named and not loose directories: ``get_default_hermes_root`` only normalises a
+    ``profiles/<name>`` path up to its root.
+    """
+    root, linked, home, base, head, responses, requests, git = installation
+    data = tmp_path / "data"
+    first, second = data / "profiles" / "alpha", data / "profiles" / "beta"
+    first.mkdir(parents=True)
+    second.mkdir(parents=True)
+    monkeypatch.setenv("HERMES_HOME", str(first))
+    assert get_default_hermes_root() == data, "the fixture is not exercising two profiles of one data root"
+    return Installation((root, linked, first, second, base, head, responses, requests, git))
+
+
+def test_profiles_that_configure_the_same_thing_share_one_memo(two_profiles):
+    """One memo for the install, not one per profile: ``home`` cannot change the answer.
+
+    The second profile is served the first one's answer and neither profile owns a memo.
+    """
+    from hermes_cli.source_check import check_for_updates
+
+    root, linked, first, second, base, head, responses, requests, git = two_profiles
+    responses["/repos/fixture/fork/commits/main"] = (200, head)
+
+    assert check_for_updates(install_root=root, home=first)["behind"] == 0
+    served_from_memo = list(requests)
+
+    assert check_for_updates(install_root=root, home=second)["behind"] == 0
+    assert requests == served_from_memo, "the second profile re-probed instead of reading the memo"
+
+    assert len(list(_memo_dir().glob("*.json"))) == 1
+    for home in (first, second):
+        assert not (home / "cache" / "source-checks").exists(), (
+            f"{home} kept a memo of its own; the dedup did not take"
+        )
+
+
+def test_profiles_on_different_channels_do_not_share_a_memo(two_profiles):
+    """Profiles on different channels must not share a memo: ``channel`` comes from each profile's config.yaml.
+
+    The single memo is left holding the second profile's identity.
+    """
+    from hermes_cli.source_check import check_for_updates
+
+    root, linked, first, second, base, head, responses, requests, git = two_profiles
+    mine, theirs = "mine-" + uuid4().hex[:12], "theirs-" + uuid4().hex[:12]
+    for name in (mine, theirs):
+        responses[f"/releases/channels/{name}.json"] = (200, source_channel(name, "fixture/fork"))
+    responses["/repos/fixture/fork/commits/main"] = (200, head)
+    (first / "config.yaml").write_text(_profile_channel_config(root, mine), encoding="utf-8")
+    (second / "config.yaml").write_text(_profile_channel_config(root, theirs), encoding="utf-8")
+
+    assert check_for_updates(install_root=root, home=first)["channel"] == mine
+    assert check_for_updates(install_root=root, home=second)["channel"] == theirs
+    assert f"/releases/channels/{theirs}.json" in requests, (
+        "the second profile was served the first profile's answer"
+    )
+
+    memo = json.loads(next(_memo_dir().glob("*.json")).read_text(encoding="utf-8"))
+    assert memo["identity"]["channel"] == theirs
+    assert "home" not in memo["identity"], (
+        f"the home is back in the identity: {sorted(memo['identity'])}"
+    )
 
 
 def test_malformed_optional_changelog_and_cache_do_not_hide_the_update(installation):
