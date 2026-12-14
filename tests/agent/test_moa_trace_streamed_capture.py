@@ -45,7 +45,7 @@ def _enable_traces(tmp_path, monkeypatch):
     monkeypatch.setattr(
         cfg, "load_config", lambda: {"moa": {"save_traces": True}}, raising=False
     )
-    return hermes_home / "moa-traces"
+    return moa_trace._traces_enabled_and_dir()
 
 
 def _make_completions_with_pending(streamed: bool, inline_output):
@@ -108,5 +108,3 @@ def test_pending_trace_cleared_after_flush(tmp_path, monkeypatch):
     path = trace_dir / "sess_once.jsonl"
     lines = path.read_text().strip().split("\n")
     assert len(lines) == 1
-
-

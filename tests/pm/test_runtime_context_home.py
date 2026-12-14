@@ -1,4 +1,7 @@
-"""Context-only homes use the same dependency state as their own process."""
+"""Dependency payload is install-side: binding a profile scope never re-points ``installs/``.
+
+A bound scope still redirects the DATA-root home itself, which is what profile/plugin readers resolve.
+"""
 
 from pm import environments as runtime_paths
 from pm.publication import PluginSelection
@@ -8,6 +11,7 @@ from pm import paths, plugins_state
 
 
 def test_context_home_publication_recovers_from_its_own_process(tmp_path, monkeypatch):
+    install_root = tmp_path / "machine"
     process_home = tmp_path / "process-home"
     context_home = tmp_path / "context-home"
     context_home.mkdir()
@@ -16,13 +20,15 @@ def test_context_home_publication_recovers_from_its_own_process(tmp_path, monkey
     config = context_home / "config.yaml"
     original = b"plugins:\n  enabled: [old]\n"
     config.write_bytes(original)
+    monkeypatch.setenv("HERMES_INSTALL_DIR", str(install_root))
     monkeypatch.setenv("HERMES_HOME", str(process_home))
     monkeypatch.setattr(paths, "repo_root", lambda: project)
     process_state = runtime_paths.install_state_dir(project)
+    assert process_state.is_relative_to(install_root / "installs")
     token = set_hermes_home_override(context_home)
     try:
-        context_state = runtime_paths.install_state_dir(project)
-        assert context_state != process_state
+        # A bound context home shares this install's payload; no second installs/<key>/ tree.
+        assert runtime_paths.install_state_dir(project) == process_state
         assert plugins_state.enabled_plugins_ordered() == {
             context_home / "plugins": ["old"],
         }
@@ -32,13 +38,52 @@ def test_context_home_publication_recovers_from_its_own_process(tmp_path, monkey
     finally:
         reset_hermes_home_override(token)
 
-    assert not process_state.exists()
+    # A process launched in the context home finds that same install-side state;
+    # on a split install the install root does not follow HERMES_HOME.
     monkeypatch.setenv("HERMES_HOME", str(context_home))
-    assert runtime_paths.install_state_dir(project) == context_state
-    with runtime_lock(project):
-        recover_publication(project)
+    assert runtime_paths.install_state_dir(project) == process_state
+    token = set_hermes_home_override(context_home)
+    try:
+        with runtime_lock(project):
+            recover_publication(project)
+    finally:
+        reset_hermes_home_override(token)
     assert config.read_bytes() == original
-    assert not (context_state / "publication.json").exists()
+    assert not (process_state / "publication.json").exists()
+
+
+def test_install_payload_ignores_a_bound_profile_scope(tmp_path, monkeypatch):
+    """Regression: a bound profile scope re-pointed `installs` at ``<data root>/installs/<key>/``.
+
+    That category is install-side only; the copy beside the install root was complete.
+    """
+    install_root = tmp_path / "machine"
+    data_root = tmp_path / "data"
+    profile = data_root / "profiles" / "worker"
+    profile.mkdir(parents=True)
+    project = tmp_path / "repo"
+    monkeypatch.setenv("HERMES_INSTALL_DIR", str(install_root))
+    monkeypatch.setenv("HERMES_HOME", str(data_root))
+
+    installs = install_root / "installs"
+    assert runtime_paths.installs_root() == installs
+
+    token = set_hermes_home_override(profile)
+    try:
+        # The home follows the bound scope (profile/plugin readers need that); machine payload must not.
+        assert runtime_paths.dependency_home_boundary() == data_root
+        assert runtime_paths.dependency_home_root() == data_root
+        assert runtime_paths.installs_root() == installs
+        assert runtime_paths.install_state_dir(project) == installs / runtime_paths.install_key(project)
+        # A bound scope moves the data-root pair and NOT machine payload.
+        assert runtime_paths.plugin_profiles_root() == data_root / "profiles"
+    finally:
+        reset_hermes_home_override(token)
+
+    assert runtime_paths.installs_root() == installs
+    assert runtime_paths.install_state_dir(project) == installs / runtime_paths.install_key(project)
+    # Unscoped, data-root resolvers land on the install root (single-tree arrangement).
+    assert runtime_paths.plugin_profiles_root() == install_root / "profiles"
 
 
 def test_named_context_profile_shares_its_install_root(tmp_path, monkeypatch):
