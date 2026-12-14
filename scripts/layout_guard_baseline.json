@@ -1,0 +1,41 @@
+{
+  "note": "Findings the post-update layout guard ACCEPTS, each with the reason a reviewer needs to judge it again. This is not a counter: an entry that stops matching FAILS the next run, so fixing a finding forces its entry out. Add an entry only with a reviewed reason; a reasonless waiver is rejected at load time.",
+  "accepted": [
+    {
+      "side": "data",
+      "bucket": "undeclared",
+      "name": "composer-pastes",
+      "reason": "Desktop's large-paste staging written at the DATA root before the profiles move (one pasted_content_2026-10-09 file). Operator data, not a name Hermes creates at this root; what happens to it is the TD-23 operator decision."
+    },
+    {
+      "side": "data",
+      "bucket": "shadows",
+      "name": "backups/.backup.lock",
+      "reason": "A 1-byte cross-process lock left in backups/ by the 2026-09-28 backup run; the contract row is state/.backup.lock. Pre-existing, measured by TD-23, not created by any update."
+    },
+    {
+      "side": "profile",
+      "bucket": "misplaced",
+      "name": "telemetry",
+      "reason": "TD-23 measured the live default profile: the root copy and state/telemetry are both populated, the migration refused the merge and journaled it. Which copy survives is the operator decision TD-23 left open."
+    },
+    {
+      "side": "profile",
+      "bucket": "duplicates",
+      "name": "telemetry",
+      "reason": "Same pair as the misplaced telemetry entry: both copies populated, so a reader gets the root one. Kept visible until the operator reconciles it."
+    },
+    {
+      "side": "profile",
+      "bucket": "shadows",
+      "name": "state/bot_relay",
+      "reason": "Former destination of platforms/relay, orphaned when the row moved to state/bot_relay (P31). Nothing resolves this address today; TD-23 reports it, the operator decides."
+    },
+    {
+      "side": "profile",
+      "bucket": "shadows",
+      "name": "state/runtime",
+      "reason": "A re-relocation left this directory behind: runtime is an identity row today, so no resolver returns this address (P31). TD-23 finding, decision pending."
+    }
+  ]
+}
