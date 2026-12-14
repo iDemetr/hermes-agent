@@ -20,7 +20,7 @@ from itertools import chain, count
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from hermes_constants import get_hermes_home
+from hermes_constants import get_hermes_home, get_hermes_category_path
 from agent.skill_utils import is_excluded_skill_path
 from agent.curator import _read_config_section
 from hermes_cli.sizefmt import format_bytes
@@ -33,12 +33,14 @@ DEFAULT_KEEP = 2
 # is the backup dir itself; .git is repository metadata — rolling it back breaks git tracking, and snapshots that include it grow
 # with the full history (once backups are committed back, each snapshot contains the prior ones: 38MB of skills inflated to 24GB
 # in weeks); .locks holds skill_manage's per-skill lock files — restoring them would swap a lock out from under a waiting
-# writer. The tar filter in ``snapshot_skills`` applies the same set to nested paths, so a nested ``.git`` is skipped too.
+# writer; .no-bundled-skills is the profile's durable bundled-skills opt-out, and rolling a snapshot back through it would
+# silently re-seed the bundle the operator declined. The tar filter in ``snapshot_skills`` applies the same set to nested paths, so a nested ``.git`` is skipped too.
 # See #91449. ``.curator_ledger.jsonl`` is the append-only audit log and ``.archive/`` the recoverable store the curator
 # promises never to delete: rolling either back to an older copy LOSES entries/skills, and both grow without bound (a 650MB
 # ledger made every snapshot 820MB — and every archive step gunzips the newest snapshot in full, so a pass that pruned 57
 # skills held the CLI prompt for 6 minutes).
-_EXCLUDE_TOP_LEVEL = {".curator_backups", ".hub", ".locks", ".git", ".archive", ".curator_ledger.jsonl"}
+_EXCLUDE_TOP_LEVEL = {".curator_backups", ".hub", ".locks", ".git", ".archive", ".curator_ledger.jsonl",
+                      ".no-bundled-skills"}
 
 
 def _excluded_member(ti: tarfile.TarInfo) -> bool:
@@ -61,7 +63,7 @@ _UNRESTORED_PREFIX = ".rollback-unrestored-"  # retained staging; outside _STAGI
 
 
 def _skills_dir() -> Path:
-    return get_hermes_home() / "skills"
+    return get_hermes_category_path("skills")
 
 
 def _backups_dir() -> Path:
@@ -77,7 +79,7 @@ def _jobs_list(parsed: Any) -> Optional[list]:
 def _backup_cron_jobs_into(dest: Path) -> dict[str, Any]:
     """Copy the live ``~/.hermes/cron/jobs.json`` into ``dest`` as ``cron-jobs.json``. Never raises: a missing/unreadable
     file yields ``backed_up=False`` plus a reason, and the snapshot proceeds."""
-    src = get_hermes_home() / "cron" / "jobs.json"
+    src = get_hermes_category_path("cron") / "jobs.json"
     info: dict[str, Any] = {"backed_up": False, "jobs_count": 0}
     if not src.exists():
         return {**info, "reason": "no cron/jobs.json present"}
