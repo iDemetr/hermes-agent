@@ -257,7 +257,7 @@ class TestCreateProfile:
 
     def test_clone_config_copies_source_plugins(self, profile_env):
         tmp_path = profile_env
-        default_home = tmp_path / ".hermes"
+        default_home = tmp_path / ".hermes" / "profiles" / "default"
         plugin_dir = default_home / "plugins" / "example-plugin"
         plugin_dir.mkdir(parents=True)
         (plugin_dir / "plugin.yaml").write_text("name: example-plugin\n")
@@ -274,14 +274,15 @@ class TestCreateProfile:
     def test_clone_config_keeps_plugin_provenance_and_skips_install_staging(self, profile_env):
         """A catalog-installed memory provider keeps its install record in the clone, so the clone
         runs (and updates) the source's exact revision; an in-flight install staging dir stays behind."""
-        plugins = profile_env / ".hermes" / "plugins"
+        default_home = profile_env / ".hermes" / "profiles" / "default"
+        plugins = default_home / "plugins"
         (plugins / "acme-memory").mkdir(parents=True)
         (plugins / "acme-memory" / "plugin.yaml").write_text("name: acme-memory\nkind: memory\n")
         (plugins / "acme-memory" / "__pycache__").mkdir()
         (plugins / ".install-abc123" / "plugin").mkdir(parents=True)
         record = '{"acme-memory": {"pinned": true, "revision": "%s", "source": "https://example.invalid/a.git"}}' % ("a" * 40)
         (plugins / ".install-metadata.json").write_text(record)
-        (profile_env / ".hermes" / "config.yaml").write_text("memory:\n  provider: acme-memory\n")
+        (default_home / "config.yaml").write_text("memory:\n  provider: acme-memory\n")
 
         cloned = create_profile("coder", clone_config=True, no_alias=True) / "plugins"
 

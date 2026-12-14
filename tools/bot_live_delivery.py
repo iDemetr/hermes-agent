@@ -57,6 +57,8 @@ def find_canonical_live_owner(profile_home: Path | str) -> dict[str, Any] | None
     discovery = discover_gateway_endpoint(home, timeout=5)
     if discovery.state != 'ready' or discovery.endpoint is None:
         raise ValueError('profile authority is not ready')
+    from hermes_state import default_db_path_for
+
     if not default_db_path_for(home).is_file():
         return None
     tip = _bot_chat_tip(home)
