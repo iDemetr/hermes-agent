@@ -64,6 +64,19 @@ def _contains(path: str, prefix: str) -> bool:
     return prefix.startswith(path) if path == os.sep else prefix.startswith(path + os.sep)
 
 
+def _is_payload_manifest_probe(path: str, root: str, destructive: bool) -> bool:
+    """``<guarded root>/manifest.json`` is the install's payload manifest, not user state.
+
+    ``pm.environments._payload_manifest`` probes it whenever the CLI/state stack imports (a
+    sealed payload ships its venv beside the tree), so a test that imports that stack mid-test
+    reads the real install's manifest — exactly as ``hermes`` itself does. That manifest is
+    install metadata, and the guard already exempts the checkout it sits beside; probing it is
+    allowed, changing it is not.
+    """
+    return (not destructive and os.path.dirname(path) == root
+            and os.path.basename(path) == "manifest.json")
+
+
 class HomeIOGuard:
     def __init__(self, roots, installed_apps=lambda: ()):
         self.roots = roots
@@ -123,7 +136,7 @@ class HomeIOGuard:
             # Check the lexical path first: resolving must not probe a protected
             # tree merely to decide that the original path was forbidden.
             for root in roots:
-                if _within(absolute, root):
+                if _within(absolute, root) and not _is_payload_manifest_probe(absolute, root, destructive):
                     self.refuse(value)
             if resolved is None:
                 resolved = _normcase(os.path.realpath(absolute))
@@ -134,7 +147,7 @@ class HomeIOGuard:
                 if _within(resolved, prefix):
                     return
             for root in roots:
-                if _within(resolved, root):
+                if _within(resolved, root) and not _is_payload_manifest_probe(resolved, root, destructive):
                     self.refuse(value)
         finally:
             self.checking.active = False

@@ -216,6 +216,26 @@ def test_checkout_inside_a_guarded_root_is_not_hermes_state():
         guard.check(PROJECT_ROOT.parent / "config.yaml")
 
 
+def test_install_payload_manifest_is_probed_but_never_changed():
+    """``pm.environments._payload_manifest`` reads ``<install root>/manifest.json`` whenever the
+    CLI/state stack imports, so a test that imports that stack mid-test probes the real install's
+    manifest. That probe is install metadata, not user state: reading and statting it are allowed,
+    changing it is refused, the exemption stops at the root level, and real profile state under the
+    same root stays refused."""
+    from tests.home_io_guard import HomeIOGuard
+
+    guard = HomeIOGuard(lambda: [PROJECT_ROOT.parent])
+    manifest = PROJECT_ROOT.parent / "manifest.json"
+    guard.check(manifest)
+    guard.check(manifest, metadata=True)
+    for refused in (manifest.with_name("auth.json"), manifest.with_name("config.yaml"),
+                    manifest.parent / "profiles" / "bot" / "manifest.json"):
+        with pytest.raises(AssertionError, match="REAL hermes home"):
+            guard.check(refused)
+    with pytest.raises(AssertionError, match="REAL hermes home"):
+        guard.check(manifest, destructive=True)
+
+
 @pytest.mark.parametrize("kind", ["environments", "test-environment"])
 def test_pm_generation_dir_around_the_running_venv_is_the_interpreter(tmp_path, kind):
     """scripts/run_tests.sh runs ``<home>/installs/<key>/<kind>/<gen>/venv`` with HOME pointed at the
