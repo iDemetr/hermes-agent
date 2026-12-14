@@ -192,8 +192,13 @@ def build_write_denied_paths(home: str) -> set[str]:
     # deliberately NOT here: #45947 freed those control files on purpose
     # ("true containment belongs in Docker/remote backends and OS permissions,
     # not an expanding hardcoded denylist"). They stay read-denied, not write-denied.
+    # ``state/.env`` is the forward-looking ``state/`` spelling of a PINNED identity name, declared
+    # before the relocation that moves it and matched here the same way the root spelling is: this
+    # table is keyed on the home-relative PATH, not the basename, so a rung that does not name both
+    # spellings stops denying one of them the day the move lands. ``auth.json`` is read-denied only
+    # (see above) and so is absent here by design.
     hermes_files = (
-        ".env", ".anthropic_oauth.json",
+        ".env", os.path.join("state", ".env"), ".anthropic_oauth.json",
         os.path.join("auth", "google_oauth.json"),
         os.path.join("cache", "bws_cache.json"),
         os.path.join("cache", "bws_cache.enc.json"),
@@ -246,7 +251,15 @@ def build_write_approval_paths(home: str) -> set[str]:
 # browser-profile/ (copied cookies / Login Data) hold credential material.
 # Control files (auth.json, config.yaml, webhook_subscriptions.json) are
 # deliberately NOT here (#45947): read-denied, but the user may ask to edit them.
-_HERMES_PROTECTED_SUBPATHS = ("state.db", "sessions", "mcp-tokens", "pairing", "vault", "browser-profile")
+_HERMES_PROTECTED_SUBPATHS = (
+    "state.db",
+    os.path.join("state", "state.db"),
+    os.path.join("state", "state.db-wal"),
+    os.path.join("state", "state.db-shm"),
+    os.path.join("state", "state.db-journal"),
+    "sessions", "mcp-tokens", "pairing", "vault", "browser-profile",
+    "platforms",
+)
 
 
 def _classify_write_denial(path: str, *, entry: bool = False) -> Optional[str]:
@@ -343,9 +356,13 @@ _DID_SUFFIX = (
 # Exact-file credential stores under HERMES_HOME / <root>. The agent never
 # needs these directly — provider tools consume them through internal channels.
 # bws_cache.json is the Bitwarden Secrets Manager disk cache: plaintext secret values.
+# Home-relative paths, so a relocated pinned name (state/.env, state/auth.json) is spelled
+# explicitly. platforms/ google_token.json and slack_tokens.json are deliberately absent:
+# a skill's own per-service token must stay mountable (tests/tools/test_credential_files.py).
 _CREDENTIAL_FILE_NAMES = (
     "auth.json", "auth.lock", ".anthropic_oauth.json", ".env", "webhook_subscriptions.json",
     os.path.join("auth", "google_oauth.json"), os.path.join("cache", "bws_cache.json"),
+    os.path.join("state", "auth.json"), os.path.join("state", ".env"),
 )
 
 # Directory-prefix read denies under HERMES_HOME / <root>: (subdir, message for
