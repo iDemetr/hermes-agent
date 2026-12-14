@@ -10,6 +10,7 @@ Tests cover:
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -832,3 +833,44 @@ class TestScriptTimeoutTreeKill:
                     psutil.Process(gpid).kill()
                 except psutil.NoSuchProcess:
                     pass
+
+
+@pytest.mark.platforms("windows")
+def test_windows_bash_is_git_bash_not_the_wsl_stub(cron_env):
+    """TD-19: `which("bash")` answers System32\bash.exe (WSL) on a host with the stub on PATH;
+    that bash lives in another filesystem and cannot run a Hermes script by its Windows path."""
+    from cron.scheduler_script import _windows_bash
+
+    bash = _windows_bash()
+    if bash is None:
+        pytest.skip("Git Bash is not installed on this host")
+    assert "system32" not in bash.lower()
+    assert "windowsapps" not in bash.lower()
+
+
+@pytest.mark.platforms("windows")
+def test_sh_script_path_reaches_bash_without_backslashes(cron_env):
+    r"""MSYS bash reads a backslash as an escape, so `bash C:\...\fire.sh` exits 127 with the
+    separators eaten. The argv must carry the POSIX spelling."""
+    from cron.scheduler_script import _script_argv, _windows_bash
+
+    if _windows_bash() is None:
+        pytest.skip("Git Bash is not installed on this host")
+    script = cron_env / "scripts" / "fire.sh"
+    argv, _, err = _script_argv(script)
+    assert err is None
+    assert argv[1] == script.as_posix()
+    assert "\\" not in argv[1]
+
+
+@pytest.mark.platforms("windows")
+def test_sh_script_fires_on_windows(cron_env):
+    from cron.scheduler_script import _run_job_script, _windows_bash
+
+    if _windows_bash() is None:
+        pytest.skip("Git Bash is not installed on this host")
+    script = cron_env / "scripts" / "fire.sh"
+    script.write_text("#!/bin/sh\necho fired\n", encoding="utf-8")
+    ok, output = _run_job_script(str(script))
+    assert ok is True, output
+    assert output.strip() == "fired"
