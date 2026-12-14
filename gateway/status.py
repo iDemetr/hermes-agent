@@ -27,7 +27,12 @@ from gateway.status_inline_source import (
     inline_bootstrap_argv,
     inline_source_flag_index,
 )
-from hermes_constants import _get_platform_default_hermes_home, get_hermes_home, get_process_hermes_home
+from hermes_constants import (
+    _get_platform_default_hermes_home,
+    get_hermes_home,
+    get_hermes_home_path,
+    get_process_hermes_home,
+)
 from hermes_cli._subprocess_compat import pid_exists_stdlib
 from gateway.status_lock_dir import unusable_lock_dir, unusable_lock_dir_recovered
 from utils import atomic_json_write
@@ -49,8 +54,8 @@ _gateway_lock_handle = None
 _WINDOWS_LOCK_OFFSET = 1024 * 1024
 _GATEWAY_RUNNING_PID_CACHE_TTL_SECONDS = 1.0
 _gateway_running_pid_cache_lock = threading.Lock()
-# key: (pid_path, cleanup_stale, include_runtime_status) -> (cached_at, file signature, pid)
-_gateway_running_pid_cache: dict[tuple[str, bool, bool], tuple[float, tuple, Optional[int]]] = {}
+# key: (pid_path, cleanup_stale, include_runtime_status, expected_home) -> (cached_at, signature, pid)
+_gateway_running_pid_cache: dict[tuple[str, bool, bool, Optional[str]], tuple[float, tuple, Optional[int]]] = {}
 
 logger = logging.getLogger(__name__)
 
@@ -208,7 +213,7 @@ def record_start_and_check_storm(
     """Record this start; :class:`StormInfo` when > ``max_starts`` landed in ``window_s``.
     Best-effort: a broken ``gateway-starts.log`` ledger is logged and swallowed, never fatal."""
     try:
-        path = get_hermes_home() / "gateway-starts.log"
+        path = get_hermes_home_path("gateway-starts.log", category="logs")
         make_user_dir(path.parent, parents=True, exist_ok=True)
         now = datetime.now(UTC).timestamp()
         existing: list[float] = []
@@ -551,11 +556,11 @@ def _gateway_command_subcommand(command: str | None) -> str | None:
     if not tokens:
         return None
     basenames = [t.rsplit("/", 1)[-1] for t in tokens]
-    # ``python -c <src> тАж -m hermes_cli.main gateway run``: the trailing argv belongs to the program
+    # ``python -c <src> … -m hermes_cli.main gateway run``: the trailing argv belongs to the program
     # the inline source will spawn later, not to this process (#107002). Case-preserving tokens:
     # the operand-taking ``-X``/``-W``/``-Q`` must not be conflated with ``-q``/``-b``.
     if command_line_runs_inline_source(cased_tokens):
-        # тАжunless the source is a Hermes bootstrap running the entry point in THIS process (store
+        # …unless the source is a Hermes bootstrap running the entry point in THIS process (store
         # launcher, launcher script, venv_sync re-entry): then its argv is this process's (#124318).
         cased_tokens = inline_bootstrap_argv(cased_tokens)
         if cased_tokens is None:
@@ -608,10 +613,10 @@ def gateway_spawn_intent_subcommand(command: str | None) -> str | None:
     """Gateway lifecycle subcommand a command line would EVENTUALLY launch, or None.
 
     The identity matcher (``_gateway_command_subcommand``) deliberately refuses ``python -c <src>
-    тАж``: the trailing argv is the inline program's data, not that process's own identity (#107002).
+    …``: the trailing argv is the inline program's data, not that process's own identity (#107002).
     Callers that inspect a command line as SPAWN INTENT — "if I launch this, does a gateway runtime
     eventually appear?" — need the opposite answer, because
-    ``gateway._spawn_gateway_restart_watcher`` hides a real ``тАж -m hermes_cli.main gateway run``
+    ``gateway._spawn_gateway_restart_watcher`` hides a real ``… -m hermes_cli.main gateway run``
     behind exactly that wrapper. ``tests/_fixtures/live_system_guard.py`` is the canonical caller.
 
     Still no substring matching: the wrapper is peeled token-wise and each remaining suffix is
@@ -1423,7 +1428,12 @@ def resolve_gateway_liveness(
 
     # Zero-arg call when unscoped: callers monkeypatch with zero-arg lambdas and
     # /api/status's cache signature is keyed on the call shape.
-    pid = guarded(_pid_probe, profile_dir / "gateway.pid") if scoped else guarded(_pid_probe)
+    scoped_pid = (
+        get_hermes_home_path("gateway.pid", category="runtime", home=profile_dir)
+        if scoped
+        else None
+    )
+    pid = guarded(_pid_probe, scoped_pid) if scoped else guarded(_pid_probe)
     if pid is not None:
         return GatewayLiveness(running=True, pid=pid, source="pid")
     health_body: Optional[dict[str, Any]] = None
@@ -1436,7 +1446,11 @@ def resolve_gateway_liveness(
                 running=True, pid=remote_pid, source="health", health_body=health_body
             )
     if runtime is _UNSET:
-        reader_kwargs = {"path": profile_dir / "gateway_state.json"} if scoped else {}
+        reader_kwargs = (
+            {"path": get_hermes_home_path(_RUNTIME_STATUS_FILE, category="state", home=profile_dir)}
+            if scoped
+            else {}
+        )
         runtime = guarded(_runtime_reader, **reader_kwargs)
     # A scoped home with no ``gateway_state.json`` gets an EMPTY record, never ``None``: ``None`` makes
     # the probe re-read the PROCESS home's record and lend that gateway's PID to a home it does not
@@ -1502,10 +1516,13 @@ def live_gateway_pid_for_home(home: Path) -> Optional[int]:
     home = Path(home)
     # Cached: dashboard surfaces poll this for every served profile; the cache invalidates on any
     # pid/lock file change, so a stopped or replaced gateway is seen at once.
-    pid = get_running_pid_cached(home / "gateway.pid", cleanup_stale=False)
+    pid = get_running_pid_cached(
+        get_hermes_home_path("gateway.pid", category="runtime", home=home),
+        cleanup_stale=False, expected_home=home,
+    )
     if pid is not None:
         return pid
-    return get_runtime_status_running_pid(read_runtime_status(home / "gateway_state.json"), expected_home=home)
+    return get_runtime_status_running_pid(read_runtime_status(get_hermes_home_path("gateway_state.json", category="state", home=home)), expected_home=home)
 
 
 def remove_pid_file() -> None:
@@ -1996,11 +2013,15 @@ def planned_stop_marker_targets_self() -> bool:
 
 
 def get_running_pid(
-    pid_path: Optional[Path] = None, *, cleanup_stale: bool = True
+    pid_path: Optional[Path] = None, *, cleanup_stale: bool = True,
+    expected_home: Optional[Path] = None,
 ) -> Optional[int]:
     """PID of a running gateway (lock + PID file verified against the live process), or None.
     An explicit ``pid_path`` is a scoped query into that home's identity files: records are
-    validated against the probed home (not the serve process's) (#106406). While the runtime lock
+    validated against the probed home (not the serve process's) (#106406). ``expected_home``
+    names that home when the file's parent is not it — the contract places ``gateway.pid``
+    under the home's ``runtime/`` category, and a record compared against ``<home>/runtime``
+    reads the profile's own gateway as another profile's. While the runtime lock
     is HELD, a live SAME-home record the identity matcher rejects is never cleanup-unlinked, scoped
     or not: the holder is a gateway whatever its command line reads as, and unlinking a held
     ``gateway.lock`` leaves it locking a deleted inode so the next starter double-runs (#125610,
@@ -2013,7 +2034,10 @@ def get_running_pid(
         records = (
             _read_pid_record(resolved_pid_path), _read_gateway_lock_record(resolved_lock_path),
         )
-        expected_home = pid_path.parent if pid_path is not None else None
+        probed_home = (
+            Path(expected_home) if expected_home is not None
+            else (pid_path.parent if pid_path is not None else None)
+        )
         saw_live_pid = False
         foreign_live_pid = False
         for record in records:
@@ -2021,18 +2045,18 @@ def get_running_pid(
             if pid is None:
                 continue
             home_ok = (
-                _pid_record_belongs_to_current_profile(record) if expected_home is None
-                else not recorded_gateway_home_conflicts(record, expected_home=expected_home)
+                _pid_record_belongs_to_current_profile(record) if probed_home is None
+                else not recorded_gateway_home_conflicts(record, expected_home=probed_home)
             )
             if home_ok and _record_matches_live_gateway_pid(
-                record, pid, expected_home=expected_home
+                record, pid, expected_home=probed_home
             ):
                 return pid
             # A same-home record the matcher could not adopt may still be a real gateway (an
             # identity matcher that lags a new launcher shape, a record written by an older
             # version): that rejection is not stale-file authority while the PID is alive and the
             # lock held. A scoped poll never unlinks the other home's files either (#106406).
-            if home_ok or expected_home is not None:
+            if home_ok or probed_home is not None:
                 saw_live_pid = True
             else:
                 foreign_live_pid = True
@@ -2104,12 +2128,18 @@ def get_running_pid_identity_strict(pid_path: Path) -> Optional[tuple[int, float
 
 def get_running_pid_cached(
     pid_path: Optional[Path] = None, *, cleanup_stale: bool = True,
+    expected_home: Optional[Path] = None,
     ttl_seconds: float = _GATEWAY_RUNNING_PID_CACHE_TTL_SECONDS,
 ) -> Optional[int]:
     """Cached ``get_running_pid()`` for dashboard polling: short TTL, invalidated on PID/lock/
-    runtime-status file changes, so status endpoints do not re-flock ``gateway.lock`` constantly."""
+    runtime-status file changes, so status endpoints do not re-flock ``gateway.lock`` constantly.
+
+    ``expected_home`` is forwarded verbatim and is part of the cache key: two probed homes share
+    the same PID file path only by coincidence of spelling, and a cached verdict for one must
+    never answer the other's poll."""
     if ttl_seconds <= 0:
-        return get_running_pid(pid_path, cleanup_stale=cleanup_stale)
+        return get_running_pid(pid_path, cleanup_stale=cleanup_stale, expected_home=expected_home)
+    resolved_expected_home = str(Path(expected_home)) if expected_home is not None else None
     resolved_pid_path = pid_path or _get_pid_path()
     include_runtime_status = pid_path is None
     # The signature covers the PID file, its sibling lock and (unscoped) the runtime status file.
@@ -2117,13 +2147,13 @@ def get_running_pid_cached(
     if include_runtime_status:
         watched.append(_get_runtime_status_path())
     signature = tuple(_file_cache_signature(p) for p in watched)
-    key = (str(resolved_pid_path), bool(cleanup_stale), include_runtime_status)
+    key = (str(resolved_pid_path), bool(cleanup_stale), include_runtime_status, resolved_expected_home)
     now = time.monotonic()
     with _gateway_running_pid_cache_lock:
         cached = _gateway_running_pid_cache.get(key)
         if cached is not None and now - cached[0] <= ttl_seconds and cached[1] == signature:
             return cached[2]
-    pid = get_running_pid(pid_path, cleanup_stale=cleanup_stale)
+    pid = get_running_pid(pid_path, cleanup_stale=cleanup_stale, expected_home=expected_home)
     refreshed_signature = tuple(_file_cache_signature(p) for p in watched)
     with _gateway_running_pid_cache_lock:
         _gateway_running_pid_cache[key] = (time.monotonic(), refreshed_signature, pid)
