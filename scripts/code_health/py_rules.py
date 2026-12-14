@@ -1088,11 +1088,30 @@ def _parent_map(tree: ast.Module) -> dict[ast.AST, ast.AST]:
     return parents
 
 
+def _layout_module():
+    """``hermes_home_layout`` when the revision under measurement carries it, else ``None``."""
+    try:
+        import hermes_home_layout as layout
+    except ImportError:
+        return None
+    return layout
+
+
+def _deep_module():
+    """``hermes_home_layout_deep`` on the same terms, else ``None``."""
+    try:
+        import hermes_home_layout_deep as deep
+    except ImportError:
+        return None
+    return deep
+
+
 def _deep_resolver_line(node: ast.AST) -> int | None:
     """``get_hermes_deep_path("<path>")`` with a path the table does not declare: the resolver is
     itself the declaration, so migrating a reader onto it must not hide an undeclared name."""
-    import hermes_home_layout_deep as deep
-
+    deep = _deep_module()
+    if deep is None:
+        return None
     if not isinstance(node, ast.Call) or _call_name(node).rsplit(".", 1)[-1] != "get_hermes_deep_path":
         return None
     if not node.args:
@@ -1105,8 +1124,9 @@ def _deep_resolver_line(node: ast.AST) -> int | None:
 
 def _deep_join_call_line(node: ast.AST) -> int | None:
     """``os.path.join(<home-ish>, "<category>", "<segment>")`` with an undeclared second level."""
-    import hermes_home_layout as layout
-    import hermes_home_layout_deep as deep
+    layout, deep = _layout_module(), _deep_module()
+    if layout is None or deep is None:
+        return None
 
     if not isinstance(node, ast.Call) or _call_name(node) not in _JOINERS or len(node.args) < 3:
         return None
@@ -1126,15 +1146,17 @@ def _deep_join_call_line(node: ast.AST) -> int | None:
 
 
 def _is_category_name(name: str) -> bool:
-    import hermes_home_layout as layout
-
+    layout = _layout_module()
+    if layout is None:
+        return False
     return any(name in layout.category_names(side) for side in layout.sides())
 
 
 def _deep_div_line(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> int | None:
     """A ``/`` join at depth 2, either onto a category resolver or a literal category."""
-    import hermes_home_layout as layout
-    import hermes_home_layout_deep as deep
+    layout, deep = _layout_module(), _deep_module()
+    if layout is None or deep is None:
+        return None
 
     if not (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div)):
         return None
