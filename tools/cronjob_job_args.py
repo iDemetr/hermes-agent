@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Union
 from cron.jobs import effective_job_state
 
 import hermes_time
+from hermes_constants import get_hermes_category_path
 
 # Logger parity with the origin module.
 logger = logging.getLogger("tools.cronjob_tools")
@@ -421,7 +422,7 @@ def _validate_cron_script_path(script: Optional[str]) -> Optional[str]:
 
     from hermes_constants import get_hermes_home
     raw = script.strip()
-    scripts_dir = get_hermes_home() / "scripts"
+    scripts_dir = get_hermes_category_path("scripts")
     if raw.startswith(("/", "~")) or (len(raw) >= 2 and raw[1] == ":"):
         return (
             f"Script path must be relative to {scripts_dir}/. "

@@ -52,7 +52,7 @@ from .auth import load_project_credentials
 # mirror files. Tests monkeypatch sidecar_paths._SIDECAR_DIR.
 from .sidecar_paths import _NPM_ERROR_LOG_MAX_CHARS, _lock_newer_than_install, _npm_error_log, _sidecar_dir
 from .sidecar_paths import dir_writable as _dir_writable
-from hermes_constants import find_node_executable, with_hermes_node_path
+from hermes_constants import find_node_executable, with_hermes_node_path, get_hermes_category_path
 import contextlib
 
 logger = logging.getLogger(__name__)
@@ -103,7 +103,7 @@ async def _aiter_ndjson_lines(response: Any) -> AsyncIterator[str]:
 
 def _runtime_record_path() -> Path:
     from hermes_constants import get_hermes_home  # honors profile overrides
-    return get_hermes_home() / "runtime" / _RUNTIME_RECORD_NAME
+    return get_hermes_category_path("runtime") / _RUNTIME_RECORD_NAME
 
 
 def _write_runtime_record(port: int, token: str, pid: int) -> None:

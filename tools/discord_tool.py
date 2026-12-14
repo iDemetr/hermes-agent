@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional
 
 from agent.secret_scope import get_secret
 from tools.registry import registry, tool_error
+from hermes_constants import get_hermes_category_path
 
 logger = logging.getLogger(__name__)
 
@@ -110,7 +111,7 @@ _PERMISSIVE_CAPS = {"has_members_intent": True, "has_message_content": True, "de
 
 def _capability_disk_cache_path() -> Path:
     from hermes_constants import get_hermes_home
-    return get_hermes_home() / "cache" / "discord_capabilities.json"
+    return get_hermes_category_path("cache") / "discord_capabilities.json"
 
 
 def _token_cache_key(token: str) -> str:

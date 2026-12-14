@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, NamedTuple, Optional
 
-from hermes_constants import get_hermes_home, hermes_home_key
+from hermes_constants import get_hermes_home, hermes_home_key, get_hermes_category_path
 from tools.browser_harness_dirs import daemon_env, daemon_identity, namespace_harness_dirs
 from utils import is_truthy_value
 
@@ -277,7 +277,7 @@ def default_downgrade_notice() -> Optional[str]:
     try:
         if get_browser_backend() or _camofox_active() or _find_cli() is not None:
             return None  # explicit choice / Camofox / CLI present — nothing downgraded
-        stamp = Path(get_hermes_home()) / "cache" / ".browser_use_default_notice"
+        stamp = get_hermes_category_path("cache") / ".browser_use_default_notice"
         now = time.time()
         with contextlib.suppress(OSError):
             if 0 <= now - stamp.stat().st_mtime < 24 * 3600:
@@ -314,8 +314,10 @@ def _workspace_dir(task_id: Optional[str]) -> Optional[str]:
     if os.environ.get("BH_AGENT_WORKSPACE"):
         return os.environ["BH_AGENT_WORKSPACE"]
     try:
+        from hermes_constants import get_hermes_cache_path
+
         safe = _TASK_ID_SAFE_RE.sub("_", str(task_id or "default"))[:80] or "default"
-        path = Path(get_hermes_home()) / "cache" / "browser-use" / "workspace" / safe
+        path = get_hermes_cache_path("browser-use") / "workspace" / safe
         path.mkdir(parents=True, exist_ok=True)
         return str(path)
     except Exception as e:

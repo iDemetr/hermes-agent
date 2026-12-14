@@ -9,6 +9,7 @@ import logging
 import sqlite3
 
 from .method_ctx import HandlerRegistry, bind_module
+from hermes_constants import get_hermes_category_path
 
 _registry = HandlerRegistry()
 method = _registry.method
@@ -135,11 +136,11 @@ def _resurrect_recoverable_canonical(db, profile_path, session_id):
             return False
         tip_id = _try(lambda: db.get_compression_tip(session_id), None) or session_id
         tip = (_try(lambda: db.get_session(tip_id), None) or row) if tip_id != session_id else row
-        from hermes_state import SessionDB
+        from hermes_state import SessionDB, default_db_path_for
         from hermes_state_registry import acquire
         if (tip.get("end_reason") or "") not in SessionDB.RECOVERABLE_END_REASONS:
             return False
-        wdb = acquire(Path(profile_path) / "state.db")
+        wdb = acquire(default_db_path_for(profile_path))
         try:
             return bool(wdb.unarchive_recoverable_session(session_id))
         finally:
@@ -232,12 +233,25 @@ def _latest_profile_session_rows(db):
 def _profile_session_fields(row, profile_path):
     """Attach last_session / worker_session / canonical_session to a roster row. The DB is a
     read-only attach (a writable ``SessionDB()`` waits up to 20s for the write lock + runs DDL
-    and stalled the 5s roster poll); no/unreadable DB -> every field None (the readers swallow)."""
-    def _read() -> dict:
-        db_path = Path(profile_path) / "state.db"
+    and stalled the 5s roster poll); no/unreadable DB -> every field None (the readers swallow).
+
+    A writable ``SessionDB()`` waits up to 20s for the write lock and stalled the 5s roster poll.
+    A store that exists but will not open returns None so the roster memo does not pin the failure."""
+    def _read() -> dict | None:
+        db_path = _lazy("hermes_state", "default_db_path_for")(profile_path)
         db = None
         if _try(db_path.exists, False):
             db = _try(lambda: _lazy("hermes_state", "SessionDB")(db_path=db_path, read_only=True), None)
+        if db is None:
+            # Missing store is the ordinary new-profile case; one that exists but refused is worth a line.
+            if _try(db_path.exists, False):
+                import logging
+
+                logging.getLogger(__name__).warning(
+                    "Session store %s exists but would not open; profile roster shows no "
+                    "sessions for %s until it does.", db_path, profile_path,
+                )
+            return None
         try:
             last, worker = _latest_profile_session_rows(db)
             # Resolved server-side on every listing so no client carries a session pointer.
@@ -251,7 +265,10 @@ def _profile_session_fields(row, profile_path):
     # 5s per connection — so they are reused while that store has not moved (#117257).
     from tui_gateway.profile_roster_cache import cached_session_fields
 
-    row.update(cached_session_fields(profile_path, _read))
+    fields = cached_session_fields(profile_path, _read)
+    if fields is None:
+        fields = {"last_session": None, "worker_session": None, "canonical_session": None}
+    row.update(fields)
 
 
 def _profile_ui_meta_fields(row: dict, profile_dir) -> None:
@@ -276,7 +293,7 @@ def _profile_ui_meta_fields(row: dict, profile_dir) -> None:
 
     row.update(cached_ui_meta_fields(profile_dir, _read))
     # Cheap existence flag so rosters skip a get_asset probe per paint.
-    row["has_avatar"] = _try(lambda: any((profile_dir / "assets" / f"avatar.{e}").is_file() for e in _ASSET_EXTS), False)
+    row["has_avatar"] = _try(lambda: any((get_hermes_category_path("assets", home=profile_dir) / f"avatar.{e}").is_file() for e in _ASSET_EXTS), False)
 
 
 @_profile_handler("profiles.list", 5061)
@@ -359,7 +376,7 @@ def _(rid, params: dict) -> dict:
         from hermes_cli.skills_config import get_disabled_skills
         cfg = load_config() or {}
         disabled = {s.lower() for s in get_disabled_skills(cfg)}
-        skills_root = profile_dir / "skills"
+        skills_root = get_hermes_category_path("skills", home=profile_dir)
         installed = [
             {"name": md.parent.name, "enabled": md.parent.name.lower() not in disabled}
             for md in (iter_skill_index_files(skills_root, "SKILL.md") if skills_root.is_dir() else ())]
@@ -423,7 +440,7 @@ def _(rid, params: dict) -> dict:
     _name, profile_dir, err = _resolve_profile(rid, params)
     if err is not None:
         return err
-    assets_dir = profile_dir / "assets"
+    assets_dir = get_hermes_category_path("assets", home=profile_dir)
     if is_truthy_value(params.get("clear", False)):
         return _ok(rid, {"ok": True, "asset": asset, "size": 0, "removed": _unlink_asset_files(assets_dir, asset)})
     data = str(params.get("data") or "")
@@ -456,7 +473,7 @@ def _(rid, params: dict) -> dict:
     if err is not None:
         return err
     for ext, mime in _ASSET_EXTS.items():
-        target = profile_dir / "assets" / f"{asset}.{ext}"
+        target = get_hermes_category_path("assets", home=profile_dir) / f"{asset}.{ext}"
         if target.is_file():
             blob = target.read_bytes()
             return _ok(rid, {"found": True, "mime": mime, "size": len(blob),
@@ -464,9 +481,8 @@ def _(rid, params: dict) -> dict:
     return _ok(rid, {"found": False})
 
 
-def _mirror_secret(path, launch_home, name: str, wanted) -> bool:
-    """Copy the launch ``name`` file into the profile (0600) when it exists and ``wanted(src, dst)``."""
-    src, dst = launch_home / name, path / name
+def _mirror_secret(src, dst, wanted) -> bool:
+    """Copy the launch ``src`` file to the profile ``dst`` (0600) when it exists and ``wanted(src, dst)``."""
     if not (src.is_file() and wanted(src, dst)):
         return False
     import shutil
@@ -546,7 +562,7 @@ def _inherit_launch_model(path) -> bool:
 
 
 def _mirror_launch_credentials(path, params: dict) -> dict:
-    """Copy launch .env / auth.json / voice sections into a new profile (best-effort per item).
+    """Copy launch .env / auth store / voice sections into a new profile (best-effort per item).
     ``share_auth`` reports ``auth: "shared"`` and skips the auth copy; ``mirror_credentials``
     false skips everything. ``model_inherited`` is filled in by the caller."""
     share_auth = is_truthy_value(params.get("share_auth", False))
@@ -554,17 +570,22 @@ def _mirror_launch_credentials(path, params: dict) -> dict:
                 "voice": False}
     if not is_truthy_value(params.get("mirror_credentials", True)):
         return mirrored
+    from hermes_constants import default_env_path_for
     launch_home = get_hermes_home()
-    # .env: only over the seeded comment-only stub (never a clone's secrets).
-    mirrored["env"] = _try(lambda: _mirror_secret(path, launch_home, ".env", lambda src, dst: (
+    # .env only over the seeded comment-only stub (never a clone's secrets); both ends use the store ladder.
+    mirrored["env"] = _try(lambda: _mirror_secret(default_env_path_for(launch_home), default_env_path_for(path),
+                                                  lambda src, dst: (
         _env_has_content(src) and not _try(lambda: _env_has_content(dst), False))), False)
     if mirrored["env"] and not is_truthy_value(params.get("clone_channels", False)):
         # Provider/tool keys are what "mirror credentials" means; the launch profile's bot tokens
         # and allowlists would make the new bot collide with it over one Telegram/Discord bot.
         _best_effort(lambda: _lazy("hermes_cli.profile_channels", "strip_channel_env_file")(path / ".env"))
     if not share_auth:  # a copy forks token state: the first refresh in either store strands the other
-        mirrored["auth"] = _try(lambda: _mirror_secret(path, launch_home, "auth.json",
-                                                       lambda src, dst: not dst.exists()), False)
+        # BOTH ends use auth_store_path_for, never a root join: a migrated launch home's source is ``state/auth.json``.
+        from hermes_cli.auth import auth_store_path_for
+        mirrored["auth"] = _try(lambda: _mirror_secret(
+            auth_store_path_for(launch_home), auth_store_path_for(path),
+            lambda src, dst: not dst.exists()), False)
         if mirrored["auth"]:
             # Drop single-use OAuth grants (first refresh strands every sibling); they read from the
             # root grant via the pool fallback. API keys stay.

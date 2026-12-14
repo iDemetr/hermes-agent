@@ -17,7 +17,7 @@ import uuid
 from typing import Dict, List, Optional, Sequence
 
 
-from hermes_constants import get_hermes_home
+from hermes_constants import get_hermes_home, get_hermes_category_path
 from hermes_startup_watchdog import report_startup_progress
 from utils import safe_json_loads
 from hermes_state_common import (
@@ -714,8 +714,8 @@ class SessionSchemaMixin:
         schema_hash = hashlib.sha256(schema_sql.encode("utf-8")).hexdigest()
         with contextlib.suppress(Exception):  # missing/corrupt cache → recompute below
             # Late import: resolves a test-patched hermes_constants.get_hermes_home.
-            from hermes_constants import get_hermes_home as _home
-            cache_path = _home() / "cache" / "schema_columns.json"
+            from hermes_constants import get_hermes_cache_path
+            cache_path = get_hermes_cache_path("schema_columns.json")
             blob = json.loads(cache_path.read_text(encoding="utf-8"))
             tables = blob.get("tables") if isinstance(blob, dict) and blob.get("schema_hash") == schema_hash else None
             if isinstance(tables, dict) and all(
@@ -1313,7 +1313,7 @@ class SessionSchemaMixin:
     def _backfill_gateway_metadata_from_sessions_json(self, cursor: sqlite3.Cursor) -> None:
         """One-time v18 backfill of gateway metadata from sessions.json. Only fills NULL
         columns — never overwrites data written by newer code."""
-        sessions_file = get_hermes_home() / "sessions" / "sessions.json"
+        sessions_file = get_hermes_category_path("sessions") / "sessions.json"
         if not sessions_file.exists():
             return
         with open(sessions_file, "r", encoding="utf-8") as f:
