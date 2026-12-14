@@ -864,6 +864,8 @@ def clear_codex_pool_quota_cooldowns(access_token: Optional[str] = None) -> int:
         # Same owner rule as ``persist_pool_entries``: a profile with no Codex rows of its own
         # borrows the global-root pool, so the cooldown must clear where the rows actually live.
         target = None if _profile_owns_pool_provider("openai-codex") else _borrowed_single_use_pool_root()
+        if target is not None and not target.exists():
+            return 0  # no root store means no rows to unfreeze; locking it would CREATE <root>/auth.lock
         with _auth_store_lock(target_path=target):
             auth_store = _load_auth_store(target)
             for entry in _codex_pool_dicts(_pool_entries(auth_store, "openai-codex")):
