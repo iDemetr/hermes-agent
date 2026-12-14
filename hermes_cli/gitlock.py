@@ -166,14 +166,19 @@ def _killed_update_owns(lock: Path) -> bool:
         return False
     records: list[dict] = []
     try:
-        for directory in update_receipt._receipt_dirs():
+        # The root store is canonical; the legacy per-profile spelling answers only when root has none.
+        for directory in update_receipt._receipt_stores():
+            found: list[dict] = []
             for path in directory.glob("update_*.json"):
                 try:
                     record = json.loads(path.read_text(encoding="utf-8-sig"))
                 except (OSError, ValueError):
                     continue
                 if isinstance(record, dict):
-                    records.append(record)
+                    found.append(record)
+            records.extend(found)
+            if found:
+                break
     except OSError:
         pass
     latest = update_receipt.read_latest_receipt()
@@ -186,7 +191,7 @@ def _killed_update_owns(lock: Path) -> bool:
             continue
         key = str(record.get("update_id") or id(record))
         held = runs.get(key)
-        # One run, several copies (its archive, latest.json, a profile mirror): a terminal copy wins.
+        # One run, several copies (its archive, latest.json): a terminal copy wins.
         if held is None or (held[1].get("outcome") in ("running", "interrupted")
                             and record.get("outcome") not in ("running", "interrupted")):
             runs[key] = (started, record)

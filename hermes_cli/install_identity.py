@@ -10,7 +10,7 @@ import threading
 from typing import Optional
 import uuid
 
-from hermes_constants import get_default_hermes_root
+from hermes_constants import get_install_root_dir
 from utils import atomic_write_text
 
 _INSTALL_ID_FILENAME = "install_id"
@@ -63,7 +63,7 @@ def read_or_create_install_id(root: Path | None = None) -> Optional[str]:
 
     ``None`` = neither readable nor persistable; an ephemeral id would violate the authority/registry contract.
     """
-    root = get_default_hermes_root() if root is None else root
+    root = get_install_root_dir() if root is None else root
     path = root / _INSTALL_ID_FILENAME
     # A reader can collide with the first atomic replace on Windows. Serialize
     # threads before reading, and recheck an unavailable file under the OS lock.
@@ -87,7 +87,7 @@ def read_or_create_install_id(root: Path | None = None) -> Optional[str]:
 
 def get_install_id(*, cache: dict[str, Optional[str]] | None = None) -> Optional[str]:
     """Return the process-cached stable id for the active Hermes root."""
-    root = get_default_hermes_root()
+    root = get_install_root_dir()
     root_key = str(root)
     target_cache = _INSTALL_ID_CACHE if cache is None else cache
 

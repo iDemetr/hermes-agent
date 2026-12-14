@@ -15,7 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Optional
 
-from hermes_constants import get_hermes_home
+from hermes_constants import get_hermes_home, get_hermes_category_path
 from hermes_cli.debug_redaction import redact_debug_support_text
 from utils import atomic_json_write
 
@@ -40,7 +40,7 @@ _PENDING_LOCK_HOLDER = threading.local()
 
 
 def _pending_file() -> Path:
-    return get_hermes_home() / "pastes" / "pending.json"
+    return get_hermes_category_path("pastes") / "pending.json"
 
 
 def _load_pending() -> list[dict]:
@@ -248,8 +248,10 @@ class LogSnapshot:
 
 def _primary_log_path(log_name: str) -> Optional[Path]:
     """Where *log_name* would live if present. Doesn't check existence."""
-    from hermes_cli.logs import log_file_path
-    return log_file_path(log_name)  # update/handoff: the ROOT home's, whatever profile is active
+    from hermes_cli.logs import LOG_FILES, _log_dir
+
+    filename = LOG_FILES.get(log_name)
+    return (_log_dir(log_name) / filename) if filename else None
 
 
 # Logs written by a client process, invisible to a remote/docker/SSH backend running `debug

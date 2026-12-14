@@ -11,6 +11,7 @@ import os
 import tempfile
 from pathlib import Path
 from typing import Any
+from hermes_constants import get_hermes_category_path
 
 
 def _pc():
@@ -25,7 +26,7 @@ _PENDING_DELETE_DIR = "plugin-pending-delete"
 def _pending_delete_root() -> Path:
     """``<HERMES_HOME>/cache/plugin-pending-delete``: trees a running process still held at removal."""
     from hermes_constants import get_hermes_home
-    return get_hermes_home() / "cache" / _PENDING_DELETE_DIR
+    return get_hermes_category_path("cache") / _PENDING_DELETE_DIR
 
 
 def sweep_pending_plugin_deletes() -> None:

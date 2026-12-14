@@ -34,10 +34,13 @@ import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
+from hermes_constants import get_hermes_category_path
 
 logger = logging.getLogger(__name__)
 
 _LEGACY_MAIN_CHOICES = ("report", "rekey", "move")
+# The contract's name for this file, resolved through ``hermes_constants.get_hermes_home_path``
+# so a relocation moves the reader with the table.
 _VOICE_MODE_FILE = "gateway_voice_mode.json"
 
 
@@ -50,7 +53,8 @@ class Store:
 
     @property
     def db_path(self) -> Path:
-        return self.home / "state.db"
+        from hermes_state import default_db_path_for  # ladder follows state.db across the relocation
+        return default_db_path_for(self.home)
 
 
 @dataclass
@@ -311,7 +315,9 @@ class RepairPlan:
         return {"routing_adopted": adopted, "routing_deleted": deleted}
 
     def _scan_voice_modes(self, session: _Session, store: Store) -> None:
-        path = store.home / _VOICE_MODE_FILE
+        from hermes_constants import get_hermes_home_path
+
+        path = get_hermes_home_path(_VOICE_MODE_FILE, category="state", home=store.home)
         try:
             data = json.loads(path.read_text(encoding="utf-8-sig"))
         except (FileNotFoundError, json.JSONDecodeError, OSError):
@@ -340,7 +346,7 @@ class RepairPlan:
 
     def _scan_sessions_json(self, store: Store) -> None:
         from hermes_state_profile_repair import session_key_profile
-        path = store.home / "sessions" / "sessions.json"
+        path = get_hermes_category_path("sessions", home=store.home) / "sessions.json"
         try:
             data = json.loads(path.read_text(encoding="utf-8-sig"))
         except (FileNotFoundError, json.JSONDecodeError, OSError):

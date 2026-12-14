@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List
 
 from hermes_cli.plugin_host_wire import PluginHostUnavailable, decode, signature_from
+from hermes_constants import get_hermes_category_path
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +59,7 @@ def _cached_extraction(plugin_dir: Path, module_name: str) -> dict[str, Any]:
     from hermes_constants import get_hermes_home
     # Keyed by the full path too: a user and a project plugin may share a directory name.
     path_key = hashlib.sha256(str(plugin_dir.resolve()).encode("utf-8")).hexdigest()[:12]
-    cache = get_hermes_home() / "cache" / "plugin_host" / "model-providers" / f"{plugin_dir.name}-{path_key}.json"
+    cache = get_hermes_category_path("cache") / "plugin_host" / "model-providers" / f"{plugin_dir.name}-{path_key}.json"
     fingerprint = _fingerprint(plugin_dir)
     try:
         cached = json.loads(cache.read_text(encoding="utf-8-sig"))

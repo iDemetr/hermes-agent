@@ -1,12 +1,9 @@
 """SQLite-backed Kanban board shared across profiles (the cross-profile coordination primitive).
 
-Lives under the shared Hermes root: ``default`` board DB at ``<root>/kanban.db`` (pre-boards
-back-compat), other boards at ``<root>/kanban/boards/<slug>/``; a worker on one board never sees
-another. Board resolution: ``board=`` arg > ``HERMES_KANBAN_BOARD`` > ``HERMES_KANBAN_DB`` (pins the
-file path) > ``<root>/kanban/current`` > ``default`` — but only for unfenced callers; the dispatcher
-injects these into workers, and dispatched workers (``HERMES_KANBAN_TASK``), delegated children and
-board-enumerating machine flows (gateway notifier/watcher/dispatcher, ``pin_first_board_resolution``)
-always resolve through the pin, so workers physically cannot see other boards.
+Lives under the shared Hermes root: ``default`` board DB at ``<root>/kanban/kanban.db``,
+other boards at ``<root>/kanban/boards/<slug>/``; a worker on one board never sees another.
+Board resolution: ``board=`` arg > ``HERMES_KANBAN_BOARD`` > ``HERMES_KANBAN_DB`` (pins the
+file path) > ``<root>/kanban/current`` > ``default``; the dispatcher injects these into workers.
 Concurrency: WAL + ``BEGIN IMMEDIATE`` + compare-and-swap on ``tasks.status``/``claim_lock`` —
 SQLite serializes writers so one claimer wins, losers see zero rows (no retries, no distributed
 locks). Schema: tasks, task_links, task_comments, task_events, task_runs, attachments, notify subs.
@@ -430,7 +427,7 @@ def kanban_home() -> Path:
 
 def boards_root() -> Path:
     """``<root>/kanban/boards`` — parent of the *additional* named boards.
-    ``default`` is deliberately not here (its DB stays at ``<root>/kanban.db``)."""
+    ``default`` is deliberately not here (its DB is the contract's ``<root>/kanban/kanban.db``)."""
     return kanban_home() / "kanban" / "boards"
 
 
@@ -503,8 +500,7 @@ def clear_current_board() -> None:
 
 def board_dir(board: Optional[str] = None) -> Path:
     """``<root>/kanban/boards/<slug>/``. For ``default`` this holds metadata
-    only (board.json, workspaces/, logs/) — its DB stays at ``<root>/kanban.db``
-    for back-compat (:func:`kanban_db_path`).
+    only (board.json, workspaces/, logs/); its DB is the contract's ``<root>/kanban/kanban.db``.
     """
     return boards_root() / _slug_or_default(board)
 
@@ -581,8 +577,21 @@ def _board_path(
 
 def kanban_db_path(board: Optional[str] = None) -> Path:
     """``kanban.db`` path: ``HERMES_KANBAN_DB`` pins it (injected into workers);
-    ``default`` -> ``<root>/kanban.db`` (back-compat), else the board dir."""
-    return _board_path("HERMES_KANBAN_DB", board, ("kanban.db",), "kanban.db")
+    ``default`` -> ``<root>/kanban/kanban.db`` per the contract, else the board dir.
+
+    The default board's database is a DATA-root root entry (``kanban.db`` ->
+    ``kanban/kanban.db``), so it resolves through ``get_data_root_path`` like every other
+    relocated name: one place reads the contract row, a populated root copy is still served
+    until the migration runs, and an ``HERMES_KANBAN_HOME`` that is not the data root is a
+    tree the contract does not describe and keeps the plain join. The ``.init.lock`` and
+    ``.dispatch.lock`` beside it are derived from this path at the call site
+    (``kanban_db_connect``), so they follow it — which is why the migration moves the three as
+    one unit rather than relocating the database on its own.
+    """
+    from hermes_constants import get_data_root_path
+
+    default = get_data_root_path("kanban.db", category="kanban", root=kanban_home())
+    return _board_path("HERMES_KANBAN_DB", board, (default,), "kanban.db")
 
 
 def workspaces_root(board: Optional[str] = None) -> Path:

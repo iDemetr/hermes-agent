@@ -22,7 +22,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-#: Marker file name, read at BOTH the install root and the active profile home.
+#: Marker file name, read at BOTH the install root and the active profile home. The profile-side
+#: copy is contract-placed (``state/``); the install-root copy is machine-level and out of the
+#: profile contract, so it keeps the root spelling.
 MARKER_NAME = "local-patches.stamp"
 
 #: Reason recorded in the update receipt when the deferral fires.
@@ -37,11 +39,9 @@ DEFERRED_HINT = (
 
 def marker_path(home: str | Path | None = None) -> Path:
     """Where the marker lives for *home* (the active profile home by default)."""
-    if home is not None:
-        return Path(home) / MARKER_NAME
-    from hermes_constants import get_hermes_home
+    from hermes_constants import get_hermes_home_path
 
-    return Path(get_hermes_home()) / MARKER_NAME
+    return get_hermes_home_path(MARKER_NAME, category="state", home=Path(home) if home is not None else None)
 
 
 def root_marker_path() -> Path:
@@ -71,7 +71,6 @@ def write_marker(note: str = "") -> Path:
     Best-effort by design: a home that cannot be written (read-only profile) still gets the
     root marker, which is the one the guard reads first.
     """
-    from hermes_constants import get_hermes_home
 
     stamp = note.strip() or "local patches present; hermes update defers multiplex auto-migration"
     written: Path | None = None

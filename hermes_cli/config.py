@@ -43,10 +43,12 @@ from hermes_cli.secret_prompt import masked_secret_prompt
 from hermes_constants import (
     _IGNORED_MANAGED_VALUES, _LEGACY_MANAGED_SYSTEM, _MANAGED_FALSE_VALUES, _MANAGED_TRUE_VALUES,
     _chown_to_hermes_uid, _container_or_chmod_skipped, _resolve_hermes_uid_gid,
+    get_hermes_category_path,
     apply_secure_dir_policy, get_managed_system)
 # Re-export from hermes_constants — canonical definition lives there.
 from hermes_constants import get_hermes_home, get_process_hermes_home
 from utils import atomic_replace, fast_safe_load, file_signature, mkstemp_beside
+import hermes_home_layout
 from hermes_cli.config_read_errors import (
     _CONFIG_PARSE_FAILURES, _FIX_PERMS, _FIX_YAML, FailedConfigRead, _backups_dir_display,
     _refuse_failed_read, _refuse_overwrite, _warn_config_parse_failure, _yaml_error_details,
@@ -470,8 +472,10 @@ def require_parseable_user_config(*, ignore_user_config: bool = False) -> None:
 
 
 def get_env_path() -> Path:
-    """Get the .env file path (for API keys)."""
-    return get_hermes_home() / ".env"
+    """Get the .env file path (for API keys); delegates to the single candidate ladder in hermes_constants."""
+    from hermes_constants import get_env_path as resolve_env_path
+
+    return resolve_env_path()
 
 
 def get_project_root() -> Path:
@@ -560,9 +564,14 @@ def _ensure_default_soul_md(home: Path) -> None:
 # Home paths whose directory skeleton was created this process. Only successful passes are
 # recorded, so a raised managed-mode/missing-profile error keeps re-checking on later loads.
 _HERMES_HOME_ENSURED: set = set()
-_HERMES_HOME_SUBDIRS = (
-    "cron", "sessions", "logs", "logs/curator", "memories",
-    "pairing", "hooks", "image_cache", "audio_cache", "skills")
+_HERMES_HOME_SUBDIRS = hermes_home_layout.skeleton_dirs(hermes_home_layout.PROFILE) + (
+    # A subdirectory of the declared logs category, so the contract's skeleton cannot carry it.
+    "logs/curator",
+)
+
+
+# Paths this guard has already refused, so the diagnosis is logged once.
+_REFUSED_HOMES: set[str] = set()
 
 
 def ensure_hermes_home():
@@ -571,6 +580,17 @@ def ensure_hermes_home():
     made repeated loads the dominant cost of hot read paths."""
     home = get_hermes_home()
     key = str(home)
+
+    # A category name here means a caller read a home off a store's PATH: scaffolding it would nest a home.
+    if home.name in hermes_home_layout.category_names(hermes_home_layout.PROFILE):
+        if key not in _REFUSED_HOMES:
+            _REFUSED_HOMES.add(key)
+            logger.error(
+                "Refusing to scaffold a profile home at %s: %r is a declared %s-category "
+                "directory, so this is a category path mistaken for a profile home.",
+                home, home.name, hermes_home_layout.PROFILE,
+            )
+        return
 
     # Named profiles must be created explicitly. Check tombstones BEFORE the memo so a stale
     # empty shell cannot skip the deleted-profile guard.
@@ -3358,7 +3378,7 @@ def _touch_skin_file(key: str, value: Any) -> None:
     (name, mtime) signature moves even when the name is unchanged. Best-effort."""
     if key == "display.skin" and isinstance(value, str) and value:
         try:
-            skin_file = get_hermes_home() / "skins" / f"{value}.yaml"
+            skin_file = get_hermes_category_path("skins") / f"{value}.yaml"
             if skin_file.exists():
                 skin_file.touch()
         except Exception:

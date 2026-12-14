@@ -420,8 +420,10 @@ def _print_login_success(
     print()
     print("Login successful!")
     if show_auth_state:
-        from hermes_constants import display_hermes_home as _dhh
-        print(f"  Auth state: {_dhh()}/auth.json")
+        # The resolved store: a root literal names the pre-migration copy once a home is migrated.
+        from hermes_cli.auth import auth_store_path_for
+        from hermes_constants import display_hermes_path as _dhp, get_hermes_home
+        print(f"  Auth state: {_dhp(auth_store_path_for(get_hermes_home()))}")
     print(f"  Config updated: {config_path} (model.provider={provider_id})")
 
 
