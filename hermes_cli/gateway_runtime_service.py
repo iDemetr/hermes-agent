@@ -1,7 +1,7 @@
-"""Non-installing service-manager operations for an explicit canonical profile.
+"""Service-manager operations for an explicit canonical profile.
 
 The legacy start helpers refresh units, regenerate plists, or fall back to
-unmanaged processes. Client startup must not call those helpers.
+unmanaged processes. Startup verifies an existing registration or repairs it in place; it never creates a service.
 """
 from __future__ import annotations
 
@@ -9,9 +9,11 @@ import csv
 from dataclasses import dataclass
 import hashlib
 import io
+import logging
 import os
 from pathlib import Path
 import plistlib
+import re
 import subprocess
 import sys
 import time
@@ -19,6 +21,8 @@ from xml.parsers.expat import ExpatError
 
 from gateway.runtime_contract import RuntimeState
 from hermes_cli._subprocess_compat import windows_hide_flags
+
+logger = logging.getLogger(__name__)
 
 
 class RuntimeStartError(RuntimeError):
@@ -54,7 +58,8 @@ def service_suffix(home: Path) -> str:
     if home != root:
         name = _profile_name_from_home(home, root)
         if name:
-            return name
+            # The default profile keeps the bare service name after its move under profiles/default.
+            return "" if name == "default" else name
     return hashlib.sha256(str(home).encode()).hexdigest()[:8]
 
 
@@ -218,10 +223,67 @@ def _launchd(home: Path, deadline: float) -> ExistingService | None:
     return None
 
 
-def _windows(home: Path, deadline: float) -> ExistingService | None:
+def _windows_task_names(home: Path) -> tuple[str, ...]:
+    """Scheduled Task names that can own *home*, current spelling first."""
+    from hermes_cli.gateway_windows import _TASK_NAME_DEFAULT
+
+    home = home.resolve()
+    suffixes = [service_suffix(home)]
+    if home.name == "default" and home.parent.name == "profiles":
+        suffixes.extend(["default", service_suffix(home.parent.parent)])
+    suffixes.append(hashlib.sha256(str(home).encode()).hexdigest()[:8])
+    names: list[str] = []
+    for suffix in suffixes:
+        name = f"{_TASK_NAME_DEFAULT}_{suffix}" if suffix else _TASK_NAME_DEFAULT
+        if name not in names:
+            names.append(name)
+    return tuple(names)
+
+
+def _windows_task_definition(xml: str) -> tuple[Path | None, bool, str]:
+    """Action path, enabled flag, and user from a task XML export (best effort)."""
+    import xml.etree.ElementTree as ET
+
+    try:
+        task = ET.fromstring(xml)
+    except ET.ParseError:
+        return None, False, ""
+    ns = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
+    enabled = task.findtext("t:Settings/t:Enabled", "true", ns) == "true"
+    user = task.findtext("t:Principals/t:Principal/t:UserId", "", ns)
+    args = task.findtext("t:Actions/t:Exec/t:Arguments", "", ns)
+    match = re.fullmatch(r'//B //Nologo "([^"\r\n]+)"', args)
+    return (Path(match[1]) if match else None), enabled, user
+
+
+def _windows_path_owned(path: Path, roots: tuple[Path, ...]) -> bool:
+    try:
+        resolved = path.resolve()
+    except OSError:
+        return False
+    return any(resolved.is_relative_to(root) for root in roots)
+
+
+def _enable_windows_task(name: str, deadline: float) -> None:
     from hermes_cli.gateway_windows import _decode_schtasks_output
-    suffix = service_suffix(home)
-    name = f"Hermes_Gateway{'_' + suffix if suffix else ''}"
+
+    result = _run(["schtasks.exe", "/Change", "/TN", name, "/ENABLE"], deadline, encoding=None)
+    if result.returncode:
+        detail = _decode_schtasks_output((result.stderr or b"") + (result.stdout or b"")).strip()
+        logger.warning("could not enable Scheduled Task %s: %s", name, detail or "schtasks refused")
+        raise RuntimeStartError("service_disabled")
+
+
+def _windows(home: Path, deadline: float) -> ExistingService | None:
+    from hermes_cli.gateway_windows import (
+        _decode_schtasks_output, reconcile_scheduled_task, scheduled_task_drift,
+    )
+    from hermes_cli.gateway_runtime_service_identity import verify_windows_task
+
+    home = home.resolve()
+    names = _windows_task_names(home)
+    default_profile = home.name == "default" and home.parent.name == "profiles"
+    roots = (home, home.parent.parent) if default_profile else (home,)
 
     def query(refusal: str, *argv: str) -> str:
         # schtasks/whoami write the console code page, and /XML declares UTF-16 over those bytes:
@@ -234,21 +296,71 @@ def _windows(home: Path, deadline: float) -> ExistingService | None:
     rows = list(csv.reader(io.StringIO(query("service_manager_unavailable", "schtasks.exe", "/Query", "/FO", "CSV", "/NH"))))
     if any(len(row) != 3 for row in rows if row):
         raise RuntimeStartError("service_state_unknown")
-    if any(row and row[0].lstrip("\\") == name for row in rows):
-        from hermes_cli.gateway_runtime_service_identity import verify_windows_task
-        unverified = "service_identity_unverified"
+    present = [name for name in names if any(row and row[0].lstrip("\\") == name for row in rows)]
+    if not present:
+        # A Startup-folder entry is login persistence only; starting a stopped owner is the
+        # same detached spawn `hermes gateway start` uses, under the runtime lock.
+        return None
+
+    unverified = "service_identity_unverified"
+    accounts = list(csv.reader(io.StringIO(query(unverified, "whoami.exe", "/USER", "/FO", "CSV", "/NH"))))
+    if len(accounts) != 1 or len(accounts[0]) != 2:
+        raise RuntimeStartError("service_identity_unverified")
+    account, sid = accounts[0]
+
+    selected: tuple[str, str, bool, Path | None] | None = None
+    refusal = ""
+    for name in present:
         definition = query(unverified, "schtasks.exe", "/Query", "/TN", name, "/XML")
-        accounts = list(csv.reader(io.StringIO(query(unverified, "whoami.exe", "/USER", "/FO", "CSV", "/NH"))))
-        if len(accounts) != 1 or len(accounts[0]) != 2:
+        path, enabled, user = _windows_task_definition(definition)
+        if not user:
+            refusal = refusal or "service_identity_unverified"
+            continue
+        if user.casefold() not in {account.casefold(), sid.casefold()}:
+            refusal = "service_account_mismatch"
+            continue
+        if path is None:
+            refusal = refusal or "service_identity_unverified"
+            continue
+        if not _windows_path_owned(path, roots):
+            refusal = "profile_mismatch"
+            continue
+        selected = (name, definition, enabled, path)
+        break
+    if selected is None:
+        raise RuntimeStartError(refusal or "service_identity_unverified")
+
+    name, definition, enabled, path = selected
+    if not enabled:
+        logger.info("enabling disabled Hermes Scheduled Task %s", name)
+        _enable_windows_task(name, deadline)
+        definition = query(unverified, "schtasks.exe", "/Query", "/TN", name, "/XML")
+        path, enabled, user = _windows_task_definition(definition)
+        if not enabled:
+            raise RuntimeStartError("service_disabled")
+
+    launcher_missing = path is None or not _exists(path)
+    drift = scheduled_task_drift(name, home=home)
+    if launcher_missing or drift:
+        logger.info("repairing Hermes Scheduled Task %s (%s)", name,
+                    "launcher missing" if launcher_missing else "; ".join(drift))
+        if not reconcile_scheduled_task(name, home=home, force=launcher_missing, quiet=True):
             raise RuntimeStartError("service_identity_unverified")
-        _verify_binding(verify_windows_task, definition, home, *accounts[0])
-        return ExistingService("windows", ("schtasks.exe", "/Run", "/TN", name))
-    # A Startup-folder entry (the fallback when Scheduled Task install was declined/blocked) is login
-    # persistence only, with no start verb or identity to verify. Starting a stopped owner is the
-    # same detached direct spawn manual `hermes gateway start` uses beside it; the unmanaged path
-    # pins the explicit home and refuses a job-bound (no-breakaway) child, and the runtime lock
-    # plus host attach arbitrate against the entry firing again at the next login.
-    return None
+        definition = query(unverified, "schtasks.exe", "/Query", "/TN", name, "/XML")
+
+    try:
+        _verify_binding(verify_windows_task, definition, home, account, sid)
+    except (RuntimeStartError, OSError) as exc:
+        if getattr(exc, "reason", "") == "service_account_mismatch":
+            raise
+        # A disabled/nudged registration can verify differently after schtasks
+        # normalizes it; one forced rebuild from the current template is the
+        # repair an operator would run, and it stays inside this install's home.
+        if not reconcile_scheduled_task(name, home=home, force=True, quiet=True):
+            raise
+        definition = query(unverified, "schtasks.exe", "/Query", "/TN", name, "/XML")
+        _verify_binding(verify_windows_task, definition, home, account, sid)
+    return ExistingService("windows", ("schtasks.exe", "/Run", "/TN", name))
 
 
 def _no_supervisor(home: Path, deadline: float) -> None:
