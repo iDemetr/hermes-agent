@@ -433,6 +433,79 @@ def _clear_inflight_turn(session: dict) -> None:
     session.pop("_submit_user_row", None)
 
 
+def _commit_failed_turn_user_to_history(session: dict, agent) -> bool:
+    """Persist a failed turn's user message into session history + state.db.
+
+    A turn that dies before the agent's early turn-start persist (agent-build
+    failure in ``_wait_agent_for_prompt``, an exception inside
+    ``run_conversation`` before ``build_turn_context``'s ``_ensure_and_persist``,
+    disk-full, etc.) leaves the user's prompt only inside ``inflight_turn``.
+    The client still renders it (a "ghost"), but retry/undo/edit then fail
+    with 4018 "target user message is no longer in session history" because
+    neither ``session["history"]`` nor the durable row set knows about it.
+
+    This commits the inflight user text as a real user row in ``session["history"]``
+    AND flushes it to the session DB (stamping a ``_row_id``), so the standard
+    truncation/rewind machinery can address it. Best-effort: returns False when
+    there is nothing to commit, or when the latest user-originated message already
+    matches the inflight text (normal returned-error path, where the agent flushed
+    the row itself).
+
+    Caller must hold ``session["history_lock"]``.
+    """
+    turn = session.get("inflight_turn")
+    if not isinstance(turn, dict):
+        return False
+    user_text = _inflight_text(turn.get("user"))
+    if not user_text:
+        return False
+    from agent.context_compressor import user_originated_turn_view
+    from agent.message_metadata import stamp_message_timestamp
+
+    history = session.get("history")
+    if not isinstance(history, list):
+        history = []
+
+    # Already addressed? If the last user-originated message holds the same
+    # displayed text, retry/undo can already find this turn — do not duplicate.
+    last_user_idx = None
+    for idx in range(len(history) - 1, -1, -1):
+        m = history[idx]
+        if isinstance(m, dict) and user_originated_turn_view(m) is not None:
+            last_user_idx = idx
+            break
+    if last_user_idx is not None:
+        existing = _inflight_text(history[last_user_idx].get("content"))
+        if existing and (
+            existing == user_text
+            or existing.startswith(user_text)
+            or user_text.startswith(existing)
+        ):
+            return False
+
+    msg = stamp_message_timestamp({"role": "user", "content": user_text})
+    baseline = history
+    history = list(history)
+    history.append(msg)
+    session["history"] = history
+    session["history_version"] = int(session.get("history_version", 0)) + 1
+    if agent is not None and hasattr(agent, "_persist_session"):
+        try:
+            agent._persist_session(history, baseline)
+        except Exception:
+            logger.debug("failed to persist failed-turn user message via agent", exc_info=True)
+    elif session.get("session_key"):
+        try:
+            with _session_db(session) as db:
+                if db is not None:
+                    row_id = db.append_message(str(session["session_key"]), "user", content=user_text)
+                    if isinstance(row_id, int):
+                        msg["_row_id"] = row_id
+        except Exception:
+            logger.debug("failed to persist failed-turn user message via db", exc_info=True)
+    return True
+
+
 def _fail_inflight_turn(session: dict, error: Any, error_surface: Optional[dict] = None) -> None:
     """Mark the in-flight turn terminal-error but keep it replayable: a failure's terminal frame can be lost on
     WS disconnect and the turn may never have been committed, so the snapshot lets ``session.resume`` replay
@@ -452,6 +525,8 @@ def _fail_inflight_turn(session: dict, error: Any, error_surface: Optional[dict]
         turn.pop("error_surface", None)
     turn.update(streaming=False, updated_at=now)
     session["inflight_turn"] = turn
+    # Ensure the failed turn's user message is addressable by retry/undo/edit.
+    _commit_failed_turn_user_to_history(session, session.get("agent"))
     # The turn is over (build failed, agent missing, prologue raised): the submit-time row stays as the
     # durable record of the send, but a later turn must not adopt it as its own input.
     session.pop("_submit_user_row", None)
