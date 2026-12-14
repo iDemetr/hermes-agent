@@ -14,6 +14,7 @@ from hermes_constants import (
     get_config_path,
     get_skills_dir,
     get_subprocess_home,
+    get_hermes_category_path,
 )
 
 logger = logging.getLogger(__name__)
@@ -668,7 +669,7 @@ def is_quarantined_project_skill(skill_md) -> bool:
     try:
         from tools.skills_guard import scan_skill_cached
         from hermes_constants import get_hermes_home
-        cache_dir = get_hermes_home() / "cache" / "project_skill_scans"
+        cache_dir = get_hermes_category_path("cache") / "project_skill_scans"
         result, _prov = scan_skill_cached(skill_dir, source=_PROJECT_SCAN_SOURCE, cache_dir=cache_dir)
         quarantined = result.verdict == "dangerous"
         if quarantined:

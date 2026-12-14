@@ -101,7 +101,7 @@ async def _open_rfb(profile_home: Path):
         if _bd_runtime.sandbox_screen_running():
             relay = _bd_runtime.open_rfb_stream()
         else:
-            sock = profile_home / "bot-desktop" / "rfb.sock"
+            sock = _bd_runtime.state_dir(Path(profile_home)) / "rfb.sock"
             if not sock.exists():
                 raise OSError("rfb.sock missing")
             reader, writer = await asyncio.open_unix_connection(str(sock))
@@ -123,6 +123,7 @@ async def _bridge(ws: WebSocket, info: dict) -> None:
     the lease."""
     from hermes_constants import hermes_home_key
     from tools.bot_desktop import lease as _lease
+    from tools.bot_desktop import runtime as _bd_runtime
     from tools.bot_desktop.rfb_filter import RfbClientFilter
 
     profile_home = str(info["hermes_home"])
@@ -165,7 +166,7 @@ async def _bridge(ws: WebSocket, info: dict) -> None:
     rfb_filter = RfbClientFilter(_may_send_input)
 
     viewer_closed = asyncio.Event()
-    activity_file = Path(profile_home) / "bot-desktop" / "activity"
+    activity_file = _bd_runtime.state_dir(Path(profile_home)) / "activity"
     stamped = {"at": 0.0}
 
     def _stamp_activity() -> None:

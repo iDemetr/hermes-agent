@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from hermes_cli.config import cfg_get
 from hermes_cli.web_models import CronJobCreate
+from hermes_constants import get_hermes_category_path
 
 # Same logger the code used before extraction (record parity).
 _log = logging.getLogger("hermes_cli.web_server")
@@ -42,7 +43,7 @@ def _normalize_dashboard_cron_script(value: Any, profile_home: Path) -> Optional
     text = _cron_optional_text(value)
     if not text:
         return None
-    scripts_root = (profile_home / "scripts").resolve()
+    scripts_root = (get_hermes_category_path("scripts", home=profile_home)).resolve()
     raw_path = Path(text).expanduser()
     candidate = raw_path.resolve() if raw_path.is_absolute() else (scripts_root / raw_path).resolve()
     try:
@@ -319,8 +320,9 @@ def _fire_cron_job_for_profile(profile: str, job_id: str, *, force: bool = False
 def _profile_env_value(home: Path, key: str) -> str:
     """One value from a profile's .env (``""`` when absent/unreadable)."""
     from agent.secret_scope import load_env_file
+    from hermes_constants import default_env_path_for
 
-    return load_env_file(home / ".env").get(key, "")
+    return load_env_file(default_env_path_for(home)).get(key, "")
 
 
 def _gateway_fire_endpoint(profile: str, home: Path) -> str:
@@ -427,8 +429,15 @@ def _gateway_intentionally_stopped(profile: Optional[str]) -> bool:
     Any resolution or parse failure returns False (fail open toward retry).
     """
     import json as _json
+
+    from hermes_constants import get_hermes_home_path
+
     try:
-        data = _json.loads((_cron_profile_home(profile)[1] / "gateway_state.json").read_text(encoding="utf-8-sig"))
+        data = _json.loads(
+            get_hermes_home_path(
+                "gateway_state.json", category="state", home=_cron_profile_home(profile)[1]
+            ).read_text(encoding="utf-8-sig")
+        )
         return isinstance(data, dict) and data.get("desired_state") == "stopped"
     except Exception:
         return False

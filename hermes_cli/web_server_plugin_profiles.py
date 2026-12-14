@@ -28,6 +28,7 @@ from starlette._utils import get_route_path
 from starlette.websockets import WebSocket
 
 from hermes_cli.config import get_process_hermes_home
+from hermes_constants import get_hermes_category_path
 
 _log = logging.getLogger("hermes_cli.web_server")
 
@@ -72,7 +73,7 @@ def _scan_profile_plugins(home: Path) -> list:
     from hermes_cli.plugins import get_bundled_plugins_dir
     from hermes_cli.profiles import _get_default_hermes_home
     from hermes_cli.web_server_dashboard import _discover_dashboard_plugins
-    bundled, own = get_bundled_plugins_dir(), Path(home) / "plugins"
+    bundled, own = get_bundled_plugins_dir(), get_hermes_category_path("plugins", home=Path(home))
     dirs = [own] + [r for r in [_get_default_hermes_home() / "plugins"]
                     if r.resolve(strict=False) != own.resolve(strict=False)]
     return _discover_dashboard_plugins(

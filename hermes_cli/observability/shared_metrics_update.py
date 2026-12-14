@@ -335,11 +335,11 @@ def _collection_on() -> bool:
 
 def _claim_update_id(update_id: Any) -> tuple[bool, Path | None]:
     """``(first, latch)``: first is False when this profile already counted ``update_id``."""
-    from hermes_constants import get_hermes_home
+    from hermes_constants import get_hermes_home_path
 
     if not isinstance(update_id, str) or not _UPDATE_ID.fullmatch(update_id):
         return True, None  # nothing stable to dedupe on
-    directory = get_hermes_home() / "telemetry" / "shared_metrics" / RECORDED_DIRNAME
+    directory = get_hermes_home_path("telemetry", category="state") / "shared_metrics" / RECORDED_DIRNAME
     directory.mkdir(parents=True, exist_ok=True)
     latch = directory / update_id
     try:
@@ -389,7 +389,8 @@ def record_update_receipt(receipt: dict[str, Any], *, wait_saved: bool = False) 
 
 
 def pending_updates_dir(home: Path) -> Path:
-    return home / "telemetry" / "shared_metrics" / PENDING_DIRNAME
+    from hermes_constants import get_hermes_home_path
+    return get_hermes_home_path("telemetry", category="state", home=home) / "shared_metrics" / PENDING_DIRNAME
 
 
 def purge_pending_updates(home: Path) -> None:

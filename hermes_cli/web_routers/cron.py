@@ -31,6 +31,7 @@ from hermes_constants import (
     get_hermes_home as _get_hermes_home,
     reset_hermes_home_override as _reset_hermes_home_override,
     set_hermes_home_override as _set_hermes_home_override,
+    get_hermes_category_path,
 )
 
 router = APIRouter()
@@ -172,7 +173,7 @@ def _cron_output_runs_dir(profile: Optional[str], job_id: str) -> Path:
             profile_home = _get_hermes_home()
     else:
         profile_home = _get_hermes_home()
-    return Path(profile_home) / "cron" / "output" / job_id
+    return get_hermes_category_path("cron", home=Path(profile_home)) / "output" / job_id
 
 
 @contextmanager

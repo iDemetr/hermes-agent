@@ -41,7 +41,8 @@ MAX_RECEIPT_AGE_SECONDS = 7 * 86_400
 
 
 def pending_installs_dir(home: Path) -> Path:
-    return home / "telemetry" / "shared_metrics" / PENDING_DIRNAME
+    from hermes_constants import get_hermes_home_path
+    return get_hermes_home_path("telemetry", category="state", home=home) / "shared_metrics" / PENDING_DIRNAME
 
 
 def purge_pending_installs(home: Path) -> None:
@@ -80,7 +81,8 @@ def install_run_fields(receipt: Any) -> dict[str, str] | None:
 
 
 def _recorded_latch(home: Path, receipt_id: str) -> Path:
-    return home / "telemetry" / "shared_metrics" / RECORDED_DIRNAME / receipt_id
+    from hermes_constants import get_hermes_home_path
+    return get_hermes_home_path("telemetry", category="state", home=home) / "shared_metrics" / RECORDED_DIRNAME / receipt_id
 
 
 def _mark_recorded(latch: Path) -> None:
@@ -118,7 +120,7 @@ def consented_day(home: Path) -> bool:
         return True
     from .shared_metrics import SharedMetricsStore
 
-    root = home / "telemetry" / "shared_metrics"
+    root = get_hermes_home_path("telemetry", category="state", home=home) / "shared_metrics"
     try:
         with SharedMetricsStore(root / "metrics.sqlite3", root / "outbox")._connection() as connection:
             row = connection.execute(
