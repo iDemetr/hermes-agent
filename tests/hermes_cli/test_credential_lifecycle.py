@@ -92,7 +92,10 @@ def _zai_pool_fixture():
 def test_delete_clears_provider_models_cache(hermes_home):
     _write_env(hermes_home, ZAI_API_KEY=FAKE_ZAI_KEY)
     _write_auth(hermes_home, {"zai": [_zai_pool_fixture()["zai"][0]]})
-    cache_path = hermes_home / "provider_models_cache.json"
+    from hermes_cli.models import _provider_models_cache_path
+
+    cache_path = _provider_models_cache_path()
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
     cache_path.write_text(
         json.dumps({"zai": {"models": ["glm-5"], "ts": 0}}), encoding="utf-8"
     )
