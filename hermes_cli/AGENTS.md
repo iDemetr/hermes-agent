@@ -161,8 +161,10 @@ and TUI all go through it). Clones are built in `profiles/.<name>.staging-<pid>`
 symlinked `.env`/`config.yaml` are materialized first so a clone never writes through to its source. Multiplex
 (`gateway.multiplex_profiles`) secret-scope rules: `gateway/AGENTS.md`. The served set is
 `profiles.py::profiles_to_serve(multiplex=True)` = default + every live dir under `profiles/` — live =
-carries an identity marker (`hermes_constants.named_profile_has_identity`: `config.yaml`/`.env`/`SOUL.md`/
-`profile.yaml`/`auth.json`/`state.db`) and is not tombstoned. A marker-less dir (cron/log side-effect
+carries an identity marker (`hermes_constants.named_profile_has_identity`: `config.yaml`/`SOUL.md`/
+`profile.yaml`) and is not tombstoned. `.env`, `auth.json` and `state.db` are NOT markers: an empty
+`.env` shell would flip the host's credential reads fail-closed at the next boot (that is why it
+left the tuple), `state.db` lives under `state/`, and a dir holding only those is marker-less. A marker-less dir (cron/log side-effect
 shell, stray infrastructure dir) is never listed, served, ticked, `.env`-backfilled or resolvable via `-p`
 (#95188, #99392); `profile create` replaces it only when it is also tombstoned (a live marker-less dir may hold user
 files — fail closed, never rmtree). A dangling symlinked marker still counts as identity (`is_symlink()`).
