@@ -1295,8 +1295,12 @@ def profile_name_for_home(profile_home: Path) -> Optional[str]:
     if named:
         return named
     try:
-        from hermes_constants import get_default_hermes_root
-        if home.resolve() == Path(get_default_hermes_root()).resolve():
+        from hermes_constants import get_default_hermes_root, get_default_profile_home
+        resolved = home.resolve()
+        if resolved in (
+            Path(get_default_profile_home()).resolve(),
+            Path(get_default_hermes_root()).resolve(),
+        ):
             return "default"
     except Exception:
         return None
@@ -1327,8 +1331,8 @@ def multiplexer_liveness_for_profile(profile_dir: Path) -> Optional[tuple[int, d
         return None
     topology = host_gateway_topology()
     # The multiplexer's record lives in the home that LAUNCHED it; a named-hosted multiplexer leaves
-    # a possibly stale standalone record at the default root, which must not be projected.
-    launch_home = get_default_hermes_root()
+    # a possibly stale standalone record at the default profile home, which must not be projected.
+    launch_home = get_default_profile_home()
     if topology is not None and topology.serves(name):
         pid: Optional[int] = topology.pid
         launch_home = topology.home or launch_home
@@ -1339,7 +1343,9 @@ def multiplexer_liveness_for_profile(profile_dir: Path) -> Optional[tuple[int, d
         return None
     if pid is None:
         return None
-    return pid, read_runtime_status(get_default_profile_home() / "gateway_state.json") or {}
+    return pid, read_runtime_status(
+        get_hermes_home_path("gateway_state.json", category="state", home=launch_home)
+    ) or {}
 
 
 def shared_listener_mirror_platforms(runtime: Optional[dict[str, Any]], profile: str) -> dict[str, Any]:
