@@ -8,15 +8,16 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Optional
 import logging
+from hermes_constants import get_hermes_category_path
 
 LOG = logging.getLogger(__name__)
 
 
 def _profiles_root() -> Path:
     # Plugin discovery and dependency publication must use the same home root.
-    from pm.environments import dependency_home_root
+    from pm.environments import plugin_profiles_root
 
-    return dependency_home_root() / "profiles"
+    return plugin_profiles_root()
 
 
 def read_home_selection(home: Path) -> Optional[dict[str, Any]]:
@@ -99,9 +100,9 @@ def dependency_homes() -> list[Path]:
     marker-less dirs must not put plugins into the shared environment.
     """
     from hermes_constants import PROFILE_ID_RE, named_profile_is_live
-    from pm.environments import dependency_home_root
+    from pm.environments import dependency_home_boundary
 
-    homes = [dependency_home_root()]
+    homes = [dependency_home_boundary()]
     root = _profiles_root()
     try:
         profiles = sorted(root.iterdir(), key=str)
@@ -145,7 +146,7 @@ def enabled_plugins_ordered(*, proposed_home=None, enabled=None, disabled=None,
         if provider and provider not in names:
             names.append(provider)
         if names:
-            out[home / "plugins"] = names
+            out[get_hermes_category_path("plugins", home=home)] = names
     return out
 
 
@@ -156,5 +157,5 @@ def _provider_from_config(home: Path, config: dict[str, Any], *, installing: Pat
     if not provider or not provider.strip():
         return None
     name = provider.strip()
-    return name if (_is_directory(home / "plugins" / name) or
-                    (installing is not None and (home / "plugins" / name).resolve() == installing.resolve())) else None
+    return name if (_is_directory(get_hermes_category_path("plugins", home=home) / name) or
+                    (installing is not None and (get_hermes_category_path("plugins", home=home) / name).resolve() == installing.resolve())) else None

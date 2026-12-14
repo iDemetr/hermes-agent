@@ -47,6 +47,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 
+import { updateReceiptsDir } from './home-layout'
 import { type CreateTimeProbe, inspectUpdateMarker, type MarkerInspection, markerPath } from './update-marker'
 import type { UpdateMarker } from './update-marker-judge'
 import type { MarkerHelperVerdict } from './updater/marker-helper'
@@ -388,7 +389,7 @@ async function failedAfterV1Start(hermesHome: string, marker: UpdateMarker | nul
   }
 
   try {
-    const text = await fs.promises.readFile(path.join(hermesHome, 'logs', 'update_receipts', 'latest.json'), 'utf8')
+    const text = await fs.promises.readFile(path.join(updateReceiptsDir(hermesHome), 'latest.json'), 'utf8')
     const receipt = JSON.parse(text.replace(/^\uFEFF/, ''))
     const finishedS = Date.parse(receipt?.finished_at) / 1000
 
