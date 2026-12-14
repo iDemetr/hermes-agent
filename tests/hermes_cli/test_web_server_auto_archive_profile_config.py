@@ -69,3 +69,36 @@ def test_auto_archive_uses_the_swept_profiles_own_retention_config(two_profile_h
 
     assert _archived(home_b / "state.db"), (
         "profile b's store was swept with another profile's sessions.auto_archive_days")
+
+
+def test_auto_archive_reads_the_profile_config_of_a_migrated_store(tmp_path, monkeypatch):
+    """A migrated store (``<profile>/state/state.db``) is swept with the profile's own retention.
+
+    The launch profile carries the opposite setting to prove the read is the swept profile's."""
+    from hermes_state import SessionDB
+
+    launch, served = tmp_path / "launch", tmp_path / "served"
+    _write_config(served, auto_archive_days=0)
+    # Launch profile: auto_archive explicitly OFF, so a process-home read would skip the sweep.
+    launch.mkdir(parents=True)
+    (launch / "config.yaml").write_text("sessions:\n  auto_archive: false\n", encoding="utf-8")
+
+    store = served / "state" / "state.db"
+    store.parent.mkdir(parents=True)
+    db = SessionDB(db_path=store)
+    db.create_session("s1", "cli")
+    # Stale, without a message: age is what the sweep reads; a message would drag agent imports.
+    db._conn.execute(
+        "UPDATE sessions SET started_at = 1, last_activity_at = 1 WHERE id = ?", ("s1",))
+    db._conn.commit()
+    db.close()
+
+    monkeypatch.setenv("HERMES_HOME", str(launch))
+    monkeypatch.setattr(wss, "_session_db_path_for_profile", lambda profile: store)
+    monkeypatch.setattr(wss, "_last_auto_archive_check", {})
+
+    wss._maybe_auto_archive_for_profile("served")
+
+    assert _archived(store), (
+        "a migrated profile's store was swept with a config read one level too deep, "
+        "so auto_archive never turned on for it")

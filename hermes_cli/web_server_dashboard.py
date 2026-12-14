@@ -28,6 +28,7 @@ from utils import env_var_enabled
 # dashboard bundles (#28987). Runs before any StaticFiles/FileResponse below
 # serves a request, and is idempotent.
 from hermes_cli.web_asset_mime_types import normalize_web_asset_mime_types
+from hermes_constants import get_hermes_category_path
 
 normalize_web_asset_mime_types()
 
@@ -503,7 +504,7 @@ def _dashboard_plugin_search_dirs() -> list[tuple]:
     # *is* the root), mirroring how ``hermes_cli.plugins`` resolves plugin install locations. The
     # ``seen_names`` dedupe below keeps profile-local plugins (if any) authoritative over same-named root
     # plugins.
-    user_plugin_roots = [get_process_hermes_home() / "plugins"]
+    user_plugin_roots = [get_hermes_category_path("plugins", home=get_process_hermes_home())]
     root_plugins = get_default_hermes_root() / "plugins"
     if root_plugins.resolve(strict=False) != user_plugin_roots[0].resolve(strict=False):
         user_plugin_roots.append(root_plugins)
@@ -720,7 +721,7 @@ def _merged_plugins_hub(force_refresh: bool = False) -> dict[str, Any]:
     disabled_set = _get_disabled_set()
     enabled_set = _get_enabled_set()
     hidden_plugins: list = cfg_get(load_config(), "dashboard", "hidden_plugins", default=[]) or []
-    plugins_root_resolved = (get_hermes_home() / "plugins").resolve()
+    plugins_root_resolved = (get_hermes_category_path("plugins")).resolve()
     rows: list[dict[str, Any]] = []
 
     # One kill-list resolution for the whole rebuild: resolving per row costs a live-catalog

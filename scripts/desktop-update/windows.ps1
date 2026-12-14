@@ -120,6 +120,13 @@ try { . (Join-Path $PSScriptRoot 'marker.ps1') } catch {
     Write-HandoffLog "Update aborted: $PSScriptRoot\marker.ps1 could not be loaded ($($_.Exception.Message)). Nothing was changed. Repair the installation and try again."
     exit 3
 }
+# The DATA-side facts (the receipt store's place, and the profiles\<name> -> parent rule)
+# are generated into home-layout.ps1 beside this script, committed with it. A missing file
+# is a damaged checkout, not a reason to re-spell the paths by hand.
+try { . (Join-Path $PSScriptRoot 'home-layout.ps1') } catch {
+    Write-HandoffLog "Update aborted: $PSScriptRoot\home-layout.ps1 could not be loaded ($($_.Exception.Message)). Nothing was changed. Repair the installation and try again."
+    exit 3
+}
 
 # Helper op (SPEC 6): one verdict line, before any UI, result or relaunch.
 if ($MarkerOp -ceq 'custody') { Invoke-MarkerCustody $CustodyOf; exit 0 }   # Start-MarkerCustodian's watcher
@@ -1209,11 +1216,8 @@ function Resolve-HermesUpdateOutcome($StepResult) {
 # act) | interrupted (Ctrl-C after the code moved). A reconciled "interrupted"
 # record keeps finished_at null, so it never matches.
 function Get-CommittedReceiptOutcome {
-    $root = $HermesHome
-    # hermes_constants.get_default_hermes_root: a <root>\profiles\<name> home files under <root>
-    $parent = Split-Path -Parent $root
-    if ($parent -and (Split-Path -Leaf $parent) -eq 'profiles') { $root = Split-Path -Parent $parent }
-    $path = Join-Path $root 'logs\update_receipts\latest.json'
+    $root = Get-HermesContractDataRoot $HermesHome
+    $path = Join-Path (Join-Path $root $HermesContractUpdateReceiptsRel) 'latest.json'
     $receipt = $null
     try { $receipt = [System.IO.File]::ReadAllText($path, [System.Text.Encoding]::UTF8) | ConvertFrom-Json } catch { return $null }
     if ($null -eq $receipt -or -not $script:UpdateCorrelation) { return $null }

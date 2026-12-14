@@ -12,6 +12,7 @@ import os
 import threading
 from pathlib import Path
 from typing import Any
+from hermes_constants import get_hermes_category_path
 
 _log = logging.getLogger(__name__)
 _write_lock = threading.Lock()
@@ -58,7 +59,7 @@ class AuditEvent(enum.Enum):
 def _resolve_log_path() -> Path:
     """Lazy leaf import: honours profile overrides + the native-Windows ``%LOCALAPPDATA%`` fallback."""
     from hermes_constants import get_hermes_home
-    return get_hermes_home() / "logs" / "dashboard-auth.log"
+    return get_hermes_category_path("logs") / "dashboard-auth.log"
 
 
 def _bounded_value(value: Any) -> Any:

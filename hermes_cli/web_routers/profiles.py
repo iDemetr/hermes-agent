@@ -48,6 +48,7 @@ from hermes_cli.web_models import (
     ProfileSoulUpdate, ProfileDescriptionUpdate, ProfileModelUpdate, ProfileDescribeAuto,
     SessionPrScanBody)
 from hermes_cli.web_server_profiles import _config_profile_scope, _hermes_home_scope
+from hermes_constants import get_hermes_category_path
 
 # Same logger the handlers used before extraction (identical logger object).
 _log = logging.getLogger("hermes_cli.web_server")
@@ -157,7 +158,7 @@ def _disable_unselected_skills(profile_dir: Path, keep: list[str]) -> int:
     from hermes_cli.skills_config import get_disabled_skills, save_disabled_skills
     keep_set = {s.strip() for s in keep if s and s.strip()}
     with _hermes_home_scope(profile_dir), _CONFIG_MUTATION_LOCK:  # RMW span
-        skills_root = profile_dir / "skills"
+        skills_root = get_hermes_category_path("skills", home=profile_dir)
         installed = ([md.parent.name for md in skills_root.rglob("SKILL.md")]
                      if skills_root.is_dir() else [])
         cfg = load_config()
@@ -274,10 +275,11 @@ def _read_profile_db(name: str, home, errors: Optional[list[dict[str, str]]],
     the open fails or ``fn`` raises (warned once, recorded in ``errors`` when given).
 
     Read-only on the healthy path: this runs on every sidebar refresh, so it must not
-    routinely DDL/write-lock another profile's live DB. A store that predates a schema addition
-    gets the missing declared tables/columns ONCE from the open helper, and only while no gateway
-    owns it; an owned store is reported in ``errors`` with the restart remedy (#140315)."""
-    db_path = Path(home) / "state.db"
+    routinely DDL/write-lock another profile's live DB. The open helper's stale-schema probe
+    performs a ONE-TIME writable open when the store predates a schema addition — read-only
+    opens skip column reconciliation and would otherwise fail here on every refresh."""
+    from hermes_state import default_db_path_for  # ladder follows state.db across the relocation
+    db_path = default_db_path_for(home)
     if not db_path.exists():
         return None
     db = None
@@ -300,8 +302,9 @@ def _corrupt_profile_stores(targets) -> dict[str, str]:
     """``{profile: "corrupt"}`` for every scanned profile whose state.db this process has latched
     as structurally corrupt (``hermes_state_health``). Lets Desktop tell an empty or partial list
     from a damaged store, including when some reads still succeed (#72046)."""
+    from hermes_state import default_db_path_for  # ladder follows state.db across the relocation
     return {name: STORAGE_CORRUPT for name, home in targets
-            if storage_state(Path(home) / "state.db") == STORAGE_CORRUPT}
+            if storage_state(default_db_path_for(home)) == STORAGE_CORRUPT}
 
 
 # Sidebar scan cache TTL: short enough that the UI never shows meaningfully stale data, long
@@ -357,7 +360,10 @@ def _sidebar_profile_cache_clear():
 
 
 def _profile_state_db(home) -> Path:
-    return Path(home) / "state.db"
+    """The profile's session store, through the same ladder ``_read_profile_db`` opens (also the cache key)."""
+    from hermes_state import default_db_path_for
+
+    return default_db_path_for(home)
 
 
 def _slice_has_rows(slices: dict[str, Any]) -> bool:

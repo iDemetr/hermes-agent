@@ -14,8 +14,23 @@ from contextlib import suppress
 from datetime import datetime, timezone, UTC
 from pathlib import Path
 from typing import Optional
+from hermes_constants import get_hermes_category_path
 
 logger = logging.getLogger(__name__)
+
+
+# Deliberate duplication of hermes_state._STATE_DB_CANDIDATES: runs under `python -I -S` from the
+# desktop updater where the resolver is not importable. A test pins this tuple to the contract row.
+_STATE_DB_CANDIDATES = ("state/state.db", "state.db")
+
+
+def _resolve_state_db(home: Path) -> Path:
+    """First existing candidate in list order, else the DESTINATION (a fresh home is born there)."""
+    for rel in _STATE_DB_CANDIDATES:
+        candidate = home / rel
+        if candidate.exists():
+            return candidate
+    return home / _STATE_DB_CANDIDATES[0]
 
 
 class _SQLiteBackupTimeout(RuntimeError):
@@ -80,17 +95,43 @@ def _safe_copy_db(src: Path, dst: Path, *, timeout_seconds: float = 10.0) -> boo
         _close_quietly(conn)
 
 
+def _emergency_snapshot_dir(home: Path, name: str) -> Path:
+    """Where the pre-update emergency snapshot named *name* goes, per the layout contract.
+
+    ``hermes_home_layout`` is asked directly (this file runs under ``-I -S``); unreachable -> backups/."""
+    try:
+        root = str(Path(__file__).resolve().parent.parent)
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        import hermes_home_layout as layout
+
+        derived = layout.classify_derived(layout.PROFILE, name)
+        if derived is not None and derived[0] == "backups":
+            return home / derived[0]
+    except Exception:
+        logger.warning("Could not read the home layout contract; snapshotting into backups/")
+    return get_hermes_category_path("backups", home=home)
+
+
 def preflight_state_db(home: Path) -> dict:
     """Publish an emergency snapshot; do not prune recovery files on failure."""
-    source = home / "state.db"
+    source = _resolve_state_db(home)
     if not source.exists():
         return {"path": None, "message": "state.db not found (fresh install?)"}
     prefix = "state.db.pre-update-emergency-"
     stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H-%M-%S-%fZ")
-    destination = home / f"{prefix}{stamp}-{os.getpid()}.bak"
-    fd, name = tempfile.mkstemp(prefix=prefix, suffix=".partial", dir=home)
+    name = f"{prefix}{stamp}-{os.getpid()}.bak"
+    directory = _emergency_snapshot_dir(home, name)
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        return {"path": None, "message": f"could not create {directory}: {exc}"}
+    destination = directory / name
+    # Staged beside the destination (os.replace is atomic only within a directory): a partial copy
+    # surviving a crash next to a live store would be mistaken for a snapshot.
+    fd, staged_name = tempfile.mkstemp(prefix=prefix, suffix=".partial", dir=directory)
     os.close(fd)
-    staged = Path(name)
+    staged = Path(staged_name)
     try:
         if not _safe_copy_db(source, staged):
             raise RuntimeError("SQLite safe copy failed; previous emergency snapshots were retained")
@@ -105,7 +146,7 @@ def preflight_state_db(home: Path) -> dict:
         os.replace(staged, destination)
     finally:
         staged.unlink(missing_ok=True)
-    for old in sorted(home.glob(f"{prefix}*.bak"), reverse=True)[2:]:
+    for old in sorted(directory.glob(f"{prefix}*.bak"), reverse=True)[2:]:
         try:
             old.unlink()
         except OSError as exc:

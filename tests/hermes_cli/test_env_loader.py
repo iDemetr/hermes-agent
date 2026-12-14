@@ -85,10 +85,26 @@ def test_bom_first_key_is_seen_by_installer_and_scrub_alike(tmp_path, monkeypatc
     assert scoped["COMMENTED_KEY"] == os.environ["COMMENTED_KEY"] == "value"
 
 
+def test_revoke_keeps_a_name_owned_by_a_migrated_state_dotenv(tmp_path, monkeypatch):
+    """D11: the ownership check must read the ``.env`` ladder, not ``home / ".env"``.
 
+    On a migrated profile the secrets live in ``state/.env``.
+    """
+    from hermes_cli import env_loader as el
 
+    home = tmp_path / "profiles" / "work"
+    (home / "state").mkdir(parents=True)
+    (home / "state" / ".env").write_text("OWNED_KEY=value-1\n", encoding="utf-8")
+    assert not (home / ".env").exists()
 
+    monkeypatch.setattr(el, "_SECRET_SOURCE_WRITES_BY_HOME",
+                        {str(home.resolve()): {"OWNED_KEY": ("vault", "value-1", None)}})
+    monkeypatch.setattr(el, "_SECRET_SOURCES", {"OWNED_KEY": "vault"})
+    monkeypatch.setenv("OWNED_KEY", "value-1")
 
+    el._revoke_secret_source_writes(home, keep=lambda name, source: False)
+
+    assert os.environ["OWNED_KEY"] == "value-1"
 
 
 def test_utf8_bom_plus_invalid_utf8_preserves_first_key(tmp_path, monkeypatch):

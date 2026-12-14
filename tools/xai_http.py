@@ -7,6 +7,7 @@ import json
 import os
 import uuid
 from typing import Any, Dict, Optional
+from hermes_constants import get_hermes_category_path
 
 
 DEFAULT_XAI_BASE_URL = "https://api.x.ai/v1"
@@ -33,8 +34,8 @@ def has_xai_credentials() -> bool:
     if (get_secret("XAI_API_KEY", "") or "").strip():
         return True
     try:
-        from hermes_constants import get_hermes_home
-        auth_path = get_hermes_home() / "auth.json"
+        from hermes_cli.auth import _auth_file_path
+        auth_path = _auth_file_path()
         if not auth_path.exists():
             return False
         store = json.loads(auth_path.read_text(encoding="utf-8-sig"))
@@ -147,7 +148,7 @@ def maybe_mark_xai_storage_notice_seen(section_name: str) -> Optional[str]:
         return None
     try:
         from hermes_constants import get_hermes_home
-        marker_dir = get_hermes_home() / "state"
+        marker_dir = get_hermes_category_path("state")
         marker_dir.mkdir(parents=True, exist_ok=True)
         marker = marker_dir / f"{section_name}_xai_storage_notice_seen"
         if marker.exists():

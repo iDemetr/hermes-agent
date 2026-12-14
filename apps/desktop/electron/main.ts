@@ -288,6 +288,8 @@ import { resolveGatewayVersion } from './gateway-version'
 import { probeGatewayWebSocket } from './gateway-ws-probe'
 import { windowsGitCandidates } from './git-binary-candidates'
 import { registerGitIpc } from './git-ipc'
+import { describeGitSpawnFailure, GIT_UNUSABLE } from './git-spawn-failure'
+import { readAndConsumeHandoffResult } from './handoff-result'
 import {
   assertExistingPathForOpen,
   ATTACHMENT_UPLOAD_DEFAULT_MAX_BYTES,
@@ -311,6 +313,7 @@ import {
   tightenSecretFileMode,
   writeSecretFileAtomic
 } from './hardening'
+import { updateReceiptsDir } from './home-layout'
 import { assertNotPassiveSpawn } from './host-backend-singleton'
 import { HERMES_HUB_FALLBACK_ORIGIN, HERMES_HUB_ORIGIN, isHermesHubClipboardWrite } from './hub-iframe-policy'
 import { requestHudClose } from './hud-close'
@@ -400,7 +403,7 @@ import {
 } from './native-oauth'
 import { runNativeLogin } from './native-oauth-login'
 import { loadNativeTokenSet, type NativeTokenStoreIo, persistNativeTokenSet } from './native-token-store'
-import { execGit, killTimedGitChildren, setNoConsoleGitRoots } from './no-console-git'
+import { execGit, killTimedGitChildren, planNoConsoleGitSpawn, setNoConsoleGitRoots, windowsGitHost } from './no-console-git'
 import { registerNativeNotifications } from './notification-ipc'
 import { loginFlightKey, OauthLoginFlights } from './oauth-login-flights'
 import { startOauthLoginWindow } from './oauth-login-window'
@@ -1332,26 +1335,11 @@ let desktopSshPathOverride = ''
   }
 }
 
-// ACTIVE_HERMES_ROOT — the canonical mutable Hermes install. Same path
-// install.ps1 / install.sh use, so a desktop-only user and a CLI-only user end
-// up with identical layouts and can share one install.
+// ACTIVE_HERMES_ROOT is the LEGACY install location (<HERMES_HOME>/hermes-agent)
+// and rung 2/fallback only; it need not exist on a split install. Anything that
+// reads a real install file derives from RUNTIME_ROOT instead.
 const ACTIVE_HERMES_ROOT = path.join(HERMES_HOME, 'hermes-agent')
 setNoConsoleGitRoots([!IS_PACKAGED ? SOURCE_REPO_ROOT : null, ACTIVE_HERMES_ROOT])
-// VENV_ROOT — venv lives inside the repo, exactly like install.ps1 does it.
-const VENV_ROOT = path.join(ACTIVE_HERMES_ROOT, 'venv')
-// BOOTSTRAP_COMPLETE_MARKER — written by the first-launch bootstrap runner
-// (Phase 1D) after install.ps1 has completed all stages and the user has
-// finished initial configuration. Presence of this marker means the install
-// is in a known-good state and we can skip the bootstrap flow on subsequent
-// boots, going straight to `resolveHermesBackend()`. Missing or stale marker
-// means we re-run the bootstrap; install.ps1's stages are idempotent so a
-// re-run on an already-good install just discovers everything in place.
-//
-// We deliberately put the marker INSIDE ACTIVE_HERMES_ROOT (not alongside)
-// so that deleting the checkout to start fresh also deletes the marker --
-// avoids the confusing "marker exists but checkout is gone" state.
-const BOOTSTRAP_COMPLETE_MARKER = path.join(ACTIVE_HERMES_ROOT, '.hermes-bootstrap-complete')
-const BOOTSTRAP_MARKER_SCHEMA_VERSION = 1
 
 // resolveRuntimeRoot: HERMES_HOME may be re-homed away from the install, so
 // ACTIVE_HERMES_ROOT need not exist. Prefer HERMES_INSTALL_DIR, then the classic
@@ -1384,6 +1372,13 @@ function resolveRuntimeRoot() {
 
 const RUNTIME_ROOT = resolveRuntimeRoot()
 
+// Written by the first-launch bootstrap runner once install.ps1 has completed
+// all stages. Must stay anchored on RUNTIME_ROOT (not ACTIVE_HERMES_ROOT) and
+// inside the checkout, so deleting the checkout also deletes the marker.
+const BOOTSTRAP_COMPLETE_MARKER = path.join(RUNTIME_ROOT, '.hermes-bootstrap-complete')
+const BOOTSTRAP_MARKER_SCHEMA_VERSION = 1
+
+// resolveRuntimeRoot — find the actual hermes-agent installation. ACTIVE_HERMES_ROOT
 const DESKTOP_CONNECTION_CONFIG_PATH = path.join(app.getPath('userData'), 'connection.json')
 // v2 multi-connection registry (named agent sources). Lives BESIDE
 // connection.json — v1 stays on disk untouched so older builds sharing the
@@ -1409,10 +1404,20 @@ const PROFILE_NAME_RE = DESKTOP_PROFILE_NAME_RE
 // tracks main. User can also override at runtime via
 // hermesDesktop.updates.setBranch().
 const DEFAULT_UPDATE_BRANCH = 'main'
-// desktop.log lives under HERMES_HOME/logs/ so it sits next to agent.log,
-// errors.log, gateway.log produced by hermes_logging.setup_logging — one log
-// directory per user, regardless of which UI surface produced the line.
-const DESKTOP_LOG_PATH = path.join(HERMES_HOME, 'logs', 'desktop.log')
+// The install root is what RUNTIME_ROOT sits inside: <install root>/hermes-agent. HERMES_HOME is
+// NOT it -- that is the data root, or a profile, and this process is pooled above every profile.
+function resolveInstallRoot(): string {
+  const override = process.env.HERMES_INSTALL_DIR
+  if (override) {
+    return override
+  }
+  return path.dirname(RUNTIME_ROOT)
+}
+
+const INSTALL_ROOT = resolveInstallRoot()
+// MACHINE log at the install root (layout contract `logs` on the INSTALL side),
+// read by `hermes logs desktop`; main is pooled above every profile.
+const DESKTOP_LOG_PATH = path.join(INSTALL_ROOT, 'logs', 'desktop.log')
 const DESKTOP_LOG_FLUSH_MS = 120
 const DESKTOP_LOG_BUFFER_MAX_CHARS = 64 * 1024
 // Bound desktop.log on disk. It is an append-only forensic log, so a boot loop
@@ -2928,17 +2933,58 @@ async function waitForUpdateToFinish() {
     timeoutMs: UPDATE_WAIT_TIMEOUT_MS
   })
 
-  clearUpdateHold()
+  // The detached hand-off script runs hidden; its result file is the ONLY way
+  // the user learns a detached update failed. Consume it once, here, where
+  // boot passes the update gate: success logs, failure shows a real dialog.
+  try {
+    const result = readAndConsumeHandoffResult(HERMES_HOME)
 
-  // A detached update's result file is the only way the user learns it
-  // failed: consumed once, here, where boot passes the update gate.
-  parkedRun.report({
-    hermesHome: HERMES_HOME,
-    log: rememberLog,
-    dialog,
-    shell,
-    openUpdates: sendOpenUpdatesRequested
-  })
+    if (result && result.ok && result.manual) {
+      // Update landed but the user must act (reopen/reinstall/sandbox). On
+      // machines with no shim browser and no notifier this dialog is the
+      // FIRST time the message is visible — it must not be a log line.
+      rememberLog(`[updates] detached update finished with manual action (branch ${result.branch}): ${result.message}`)
+      dialog.showMessageBox({
+        type: 'warning',
+        title: 'Hermes update',
+        message: 'The update finished, but needs one more step',
+        detail: result.message
+      })
+    } else if (result && result.ok) {
+      rememberLog(`[updates] detached update finished OK (branch ${result.branch})`)
+    } else if (result) {
+      rememberLog(`[updates] detached update FAILED (exit ${result.exitCode}): ${result.message}`)
+      // The install root, NOT HERMES_HOME: the update shims take HERMES_HOME as
+      // the install root, so the handoff log lands there and the reveal path must match.
+      const handoffLogPath = path.join(INSTALL_ROOT, 'logs', 'desktop-update-handoff.log')
+
+      // Async so boot is not blocked behind the dialog; the response handlers
+      // reuse the menu's open-updates path (queued until the renderer is ready)
+      // and the same reveal primitive as 'hermes:logs:reveal'.
+      void dialog
+        .showMessageBox({
+          type: 'error',
+          title: 'Hermes update',
+          message: "Hermes couldn't finish updating",
+          detail:
+            "You're still on the previous version and can keep using it. Try the update again, or open the update log to report the problem.\n\n" +
+            `Details: ${result.message}`,
+          buttons: ['Try again', 'Open log', 'Close'],
+          defaultId: 0,
+          cancelId: 2,
+          noLink: true
+        })
+        .then(({ response }) => {
+          if (response === 0) {
+            sendOpenUpdatesRequested()
+          } else if (response === 1) {
+            shell.showItemInFolder(handoffLogPath)
+          }
+        })
+    }
+  } catch (err) {
+    rememberLog(`[updates] could not read hand-off result: ${err.message}`)
+  }
 
   if (outcome === 'cancelled') {
     localBackendLifecycle.assertCanStart()
@@ -3526,6 +3572,57 @@ function resolveUpdateRoot() {
   return candidates.find(isGitCheckout) || candidates[0] || RUNTIME_ROOT
 }
 
+function runGit(args, options: any = {}): Promise<{ code: number; stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const gitBinary = resolveGitBinary()
+    const gitArgs = IS_WINDOWS ? ['-c', 'windows.appendAtomically=false', ...args] : args
+    const host = IS_WINDOWS ? windowsGitHost(true) : null
+
+    const plan = planNoConsoleGitSpawn({
+      gitBin: gitBinary,
+      args: gitArgs,
+      isWindows: IS_WINDOWS,
+      pythonBin: host?.pythonBin ?? null,
+      scriptPath: host?.scriptPath ?? null,
+      env: { ...process.env, ...((options.env || {}) as any), GIT_TERMINAL_PROMPT: '0' }
+    })
+
+    const child = spawn(
+      plan.command,
+      plan.args,
+      hiddenWindowsChildOptions({
+        cwd: options.cwd,
+        env: plan.env,
+        stdio: plan.stdio
+      })
+    )
+
+    let stdout = ''
+    let stderr = ''
+    child.stdout.on('data', chunk => {
+      const text = chunk.toString()
+      stdout += text
+      options.onLine?.('stdout', text)
+    })
+    child.stderr.on('data', chunk => {
+      const text = chunk.toString()
+      stderr += text
+      options.onLine?.('stderr', text)
+    })
+    // A spawn-level failure means git itself never ran (missing, not
+    // executable, wrong CPU architecture) — a local problem, not a network one.
+    child.once('error', error => {
+      const local = describeGitSpawnFailure(error, gitBinary)
+
+      reject(local ? Object.assign(new Error(local), { kind: GIT_UNUSABLE, cause: error }) : error)
+    })
+    // 'close', not 'exit': exit can fire before the stdio pipes drain, and a
+    // resolved-early `remote get-url` came back as "" often enough to route
+    // passive checks down the wrong remote path.
+    child.once('close', (code: number): void => resolve({ code, stdout, stderr }))
+  })
+}
+
 function emitUpdateProgress(payload) {
   const merged = { stage: 'idle', message: '', percent: null, error: null, ...payload, at: Date.now() }
   rememberLog(`[updates] ${merged.stage}: ${merged.message || merged.error || ''}`)
@@ -3870,8 +3967,10 @@ let quitConfirmedWithActiveWork = false
 // running. macOS/Linux stage the same binary but deliberately do not use it;
 // see resolveStagedUpdaterBinary for the policy and for #74836. Returns null
 // whenever no hand-off applies; callers degrade gracefully.
+// INSTALL_ROOT, not HERMES_HOME: on a split install the installer writes
+// hermes-setup.exe under the install root, never under the data root or a profile.
 function resolveUpdaterBinary() {
-  return resolveStagedUpdaterBinary(HERMES_HOME, { fileExists, isWindows: IS_WINDOWS })
+  return resolveStagedUpdaterBinary(INSTALL_ROOT, { fileExists, isWindows: IS_WINDOWS })
 }
 
 // Path to the venv shim whose lock decides whether `hermes update` can write
@@ -5149,7 +5248,7 @@ async function resolveHermesBackend(backendArgs: string[]): Promise<ResolvedHerm
     }
   }
 
-  // 4. RUNTIME_ROOT - the canonical install at HERMES_HOME/hermes-agent, or at
+  // 4. RUNTIME_ROOT — the canonical install at HERMES_HOME/hermes-agent, or at
   //    HERMES_INSTALL_DIR / %LOCALAPPDATA%\hermes\hermes-agent when HERMES_HOME
   //    is redirected to keep user data separate from the app install.
   //    A valid bootstrap marker proves Desktop finished the first-run install
@@ -5328,6 +5427,7 @@ async function ensureRuntime(
       activeRoot: backend.activeRoot,
       sourceRepoRoot: SOURCE_REPO_ROOT,
       hermesHome: HERMES_HOME,
+      installRoot: INSTALL_ROOT,
       logRoot: path.join(HERMES_HOME, 'logs'),
       abortSignal: bootstrapAbortController.signal,
       onEvent: ev => {
@@ -17511,7 +17611,7 @@ ipcMain.handle('hermes:app:relaunch', async () => {
  *  pm syncs (bisect disables, failed rebuilds), plugin update checks,
  *  and (embedded) updates. */
 function readLatestSyncReceipt(): Record<string, unknown> | null {
-  const receiptPath = path.join(HERMES_HOME, 'logs', 'update_receipts', 'latest.json')
+  const receiptPath = path.join(updateReceiptsDir(HERMES_HOME), 'latest.json')
 
   try {
     const text = fs.readFileSync(receiptPath, 'utf8')

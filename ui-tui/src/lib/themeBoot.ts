@@ -14,9 +14,9 @@
  * every later signal overwrites it (then persists the new answer).
  */
 
-import { readFileSync, renameSync, writeFileSync } from 'fs'
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
-import { join } from 'path'
+import { dirname, join } from 'path'
 
 import type { Theme } from '../theme.js'
 
@@ -37,7 +37,10 @@ interface BootThemeFile {
 // Profile-aware: the Python launcher exports HERMES_HOME (set by
 // _apply_profile_override) before spawning the TUI. Falling back to
 // ~/.hermes matches get_hermes_home()'s default.
-const bootFilePath = () => join(process.env.HERMES_HOME ?? join(homedir(), '.hermes'), 'tui-theme-boot.json')
+// The file lives at state/ (hermes_home_layout.DATA_ROOT_ENTRIES): on a single-tree
+// install HERMES_HOME is the data root; under a profile it lands in a declared category.
+// mkdir because the category is created on first write.
+const bootFilePath = () => join(process.env.HERMES_HOME ?? join(homedir(), '.hermes'), 'state', 'tui-theme-boot.json')
 
 // Never touch the user's real ~/.hermes from test runs (the TS suite has no
 // HERMES_HOME isolation fixture).
@@ -110,6 +113,7 @@ export function writeBootTheme(theme: Theme, background?: string, mode?: 'dark' 
       const path = bootFilePath()
       const tmp = `${path}.tmp`
 
+      mkdirSync(dirname(path), { recursive: true })
       writeFileSync(tmp, JSON.stringify(payload))
       renameSync(tmp, path)
     } catch {

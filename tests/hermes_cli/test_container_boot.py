@@ -242,6 +242,9 @@ def test_profiles_default_subdir_is_the_default_slot(
     assert len(default_actions) == 1
     assert default_actions[0].prior_state == "running"
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert not any(
+        "profiles/default/" in record.message for record in caplog.records
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -343,6 +346,30 @@ def test_legacy_run_seed_defaults_running_without_root_state(
     default = next(a for a in actions if a.profile == "default")
     assert default.prior_state == "running"
     assert default.action == "started"
+
+
+def test_state_gateway_state_marks_the_root_unmigrated_after_layout_migration(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The guard must see the contract's ``state/gateway_state.json``: a root join would answer
+    "migrated" and boot against an empty ``profiles/default``, silently minting a fresh default."""
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    scandir = tmp_path / "run-service"; scandir.mkdir()
+    (tmp_path / "state").mkdir()
+    (tmp_path / "state" / "gateway_state.json").write_text(json.dumps({
+        "gateway_state": "running", "desired_state": "running", "timestamp": 1,
+    }), encoding="utf-8")
+    assert not (tmp_path / "gateway_state.json").exists()
+
+    actions = reconcile_profile_gateways(
+        hermes_home=tmp_path, scandir=scandir, dry_run=True,
+    )
+
+    assert [a for a in actions if a.profile == "default"] == [ReconcileAction(
+        profile="default", prior_state=None, action="skipped",
+        prior_exit="migration-required")]
+    assert not (scandir / "gateway-default").exists()
 
 
 # ---------------------------------------------------------------------------

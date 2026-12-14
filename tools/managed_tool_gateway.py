@@ -8,7 +8,6 @@ import os
 from dataclasses import dataclass
 from typing import Callable, Optional
 
-from hermes_constants import get_hermes_home
 from tools.tool_backend_helpers import managed_nous_tools_enabled
 
 logger = logging.getLogger(__name__)
@@ -32,8 +31,10 @@ def _clean(value: object) -> Optional[str]:
 
 
 def auth_json_path():
-    """Return the Hermes auth store path, respecting HERMES_HOME overrides."""
-    return get_hermes_home() / "auth.json"
+    """Read the profile's own store through the ``hermes_cli.auth`` ladder; ``share_auth`` is a read rule, not a second path."""
+    from hermes_cli.auth import _auth_file_path
+
+    return _auth_file_path()
 
 
 def _read_nous_provider_state() -> Optional[dict]:

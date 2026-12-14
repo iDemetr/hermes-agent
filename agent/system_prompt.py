@@ -27,7 +27,7 @@ from agent.prompt_builder import (
 )
 from agent import prompt_builder as _pb
 from agent.runtime_cwd import resolve_agent_cwd, resolve_context_cwd
-from hermes_constants import get_default_hermes_root, get_hermes_home
+from hermes_constants import get_default_hermes_root, get_hermes_home, get_hermes_category_path
 from utils import is_truthy_value
 
 logger = logging.getLogger(__name__)
@@ -226,7 +226,7 @@ def _agent_home(agent: Any) -> Optional[Path]:
     """The agent's OWN profile home, or None to use ambient resolution.
     A bound HERMES_HOME ContextVar override wins (the gateway multiplexes
     profiles over one shared session DB and binds the home per turn); else the
-    parent of ``_session_db.db_path`` — ground truth on threads that lost the
+    profile home derived from the store path — ground truth on threads that lost the
     ContextVar, where ambient resolution would leak the launch profile.
 
     1. Surfaces that multiplex several profiles over ONE shared session DB (the messaging gateway:
@@ -234,7 +234,7 @@ def _agent_home(agent: Any) -> Optional[Path]:
     via ``_profile_runtime_scope`` + ``copy_context``) would otherwise have the db-derived launch home STOMP
     the correctly-bound profile — inverting the leak this helper exists to fix (found by @kshitijk4poor's
     post-merge probe on #86313). 2. Fallback: the home containing the agent's ``_session_db.db_path``
-    (``<home>/state.db``) — ground truth on threads that lost the ContextVar (ContextVars don't propagate
+    (derived with ``hermes_constants.profile_home_for_store``) — ground truth on threads that lost the ContextVar (ContextVars don't propagate
     into ``threading.Thread``), where the unbound build previously fell back to the launch home and leaked
     the default profile's skills/identity into a bot prompt.
     """
@@ -246,8 +246,9 @@ def _agent_home(agent: Any) -> Optional[Path]:
     except Exception:
         pass
     try:
+        from hermes_constants import profile_home_for_store
         db_path = getattr(getattr(agent, "_session_db", None), "db_path", None)
-        return Path(db_path).parent if db_path else None
+        return profile_home_for_store(Path(db_path)) if db_path else None
     except Exception:
         return None
 
@@ -255,7 +256,7 @@ def _agent_home(agent: Any) -> Optional[Path]:
 def _agent_skills_dir(agent: Any) -> Optional[Path]:
     """The agent's own ``<home>/skills`` dir, or None to use ambient home."""
     home = _agent_home(agent)
-    return home / "skills" if home is not None else None
+    return get_hermes_category_path("skills", home=home) if home is not None else None
 
 
 def _profile_name_for_home(home: Path) -> str:

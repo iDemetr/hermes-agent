@@ -25,12 +25,31 @@ logger = logging.getLogger(__name__)
 # config migration (backup / migrate / verify / restore)
 # ---------------------------------------------------------------------------
 
+def _backup_directory(path: Path, name: str) -> Path:
+    """Where the pre-migration copy of *path* named *name* is written.
+
+    The contract declares ``config.yaml.bak-<stamp>`` a ``backups``-category derived name;
+    rollback walks the exact mapping ``_backup_existing`` returned, so adjacency is not needed.
+    An unplaced name (``.env.bak-<stamp>``) keeps the beside-the-original spelling.
+    """
+    import hermes_home_layout as layout
+
+    derived = layout.classify_derived(layout.PROFILE, name)
+    if derived is None or derived[0] is None:
+        return path.parent
+    from hermes_constants import get_hermes_home_path
+
+    return get_hermes_home_path(name, category=derived[0]).parent
+
+
 def _backup_path(path: Path, stamp: str) -> Path:
-    base = path.with_name(f"{path.name}.bak-{stamp}")
+    name = f"{path.name}.bak-{stamp}"
+    directory = _backup_directory(path, name)
+    base = directory / name
     if not base.exists():
         return base
     for index in range(1, 1000):
-        candidate = path.with_name(f"{path.name}.bak-{stamp}.{index}")
+        candidate = directory / f"{name}.{index}"
         if not candidate.exists():
             return candidate
     raise RuntimeError(f"could not choose a backup path for {path}")
@@ -43,6 +62,7 @@ def _backup_existing(paths: Iterable[Path]) -> dict:
         if not path.is_file():
             continue
         dest = _backup_path(path, stamp)
+        dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, dest)
         backups[path] = dest
     return backups
@@ -131,10 +151,10 @@ def step_state_db_guard() -> dict:
     surfaced loudly in the log instead of the user silently losing session
     search. Read-only, idempotent.
     """
-    from hermes_constants import get_hermes_home
     from hermes_cli.backup import verify_sqlite_integrity
+    from hermes_state import _default_db_path  # ladder follows state.db across the relocation
 
-    state_path = get_hermes_home() / "state.db"
+    state_path = _default_db_path()
     if not state_path.exists():
         return {"ok": True, "skipped": "no-state-db"}
     result = verify_sqlite_integrity(state_path, check_header=True, run_pragma=True)

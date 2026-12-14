@@ -30,6 +30,12 @@ def isolated_home(tmp_path, monkeypatch):
     mm._BEDROCK_PROBE_FAILURE_CACHE.clear()
 
 
+def _context_cache_file():
+    path = mm._get_context_cache_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 @pytest.mark.parametrize("model", ["global.xai.grok-4.6"])  # prefix variants resolve identically
 @pytest.mark.parametrize("base_url", ["", "https://bedrock-runtime.us-east-1.amazonaws.com"])
 @pytest.mark.parametrize("legacy", [None, 128_000, 700_000])
@@ -44,7 +50,7 @@ def test_bedrock_resolution_migrates_ambiguous_cache_and_preserves_probe(
     """
     cache_url = base_url or "bedrock://"
     key = mm._context_cache_key(model, cache_url)
-    cache_file = isolated_home / "context_length_cache.yaml"
+    cache_file = _context_cache_file()
     if legacy is not None:
         cache_file.write_text(yaml.safe_dump({"context_lengths": {key: legacy}}))
     probe = Mock(return_value=probed)
@@ -87,7 +93,7 @@ def test_failure_memo_retry_scope_and_expiry(isolated_home, monkeypatch, base_ur
     assert mm.get_model_context_length(model, provider="bedrock", base_url=base_url) == 500_000
     assert mm.get_model_context_length(model, provider="bedrock", base_url=base_url) == 500_000
     assert probe.call_count == 1
-    assert not (isolated_home / "context_length_cache.yaml").exists()
+    assert not (_context_cache_file()).exists()
     if retry == "ttl":
         expired = time.monotonic() - mm._BEDROCK_PROBE_FAILURE_TTL_SECONDS - 1
         for key in mm._BEDROCK_PROBE_FAILURE_CACHE:
@@ -124,7 +130,7 @@ def test_explicit_context_override_and_compressor_caps_win(isolated_home, monkey
                                    quiet_mode=True, config_context_length=explicit_context)
     assert compressor.context_length == 80_000
     assert compressor.threshold_tokens == 30_000
-    assert not (isolated_home / "context_length_cache.yaml").exists()
+    assert not (_context_cache_file()).exists()
     probe.assert_not_called()
 
 
@@ -176,7 +182,7 @@ assert mm.get_model_context_length(sys.argv[1], base_url=sys.argv[2], provider="
 def test_readonly_legacy_cache_does_not_reset_probe_cooldown(isolated_home, monkeypatch, base_url):
     model = "global.xai.grok-4.6"
     key = mm._context_cache_key(model, base_url or "bedrock://")
-    cache_file = isolated_home / "context_length_cache.yaml"
+    cache_file = _context_cache_file()
     cache_file.write_text(yaml.safe_dump({"context_lengths": {key: 128_000}}))
     probe = Mock(return_value=None)
     monkeypatch.setattr(ba, "probe_bedrock_context_length", probe)
@@ -192,7 +198,7 @@ def test_provenance_is_backward_readable_and_generic_writes_clear_it(isolated_ho
     probe = Mock(side_effect=[96_000, 110_000])
     monkeypatch.setattr(ba, "probe_bedrock_context_length", probe)
     assert mm.get_model_context_length(model, base_url=base_url) == 96_000
-    raw = yaml.safe_load((isolated_home / "context_length_cache.yaml").read_text())
+    raw = yaml.safe_load((_context_cache_file()).read_text())
     # Old readers take this value directly into arithmetic. Metadata is additive.
     assert raw["context_lengths"][mm._context_cache_key(model, base_url)] + 1 == 96_001
     if rewrite is not None:
@@ -204,7 +210,7 @@ def test_provenance_is_backward_readable_and_generic_writes_clear_it(isolated_ho
 
 @pytest.mark.parametrize("lengths", [True, [128_000], "bad"])
 def test_malformed_lengths_do_not_block_provider_persistence(isolated_home, monkeypatch, lengths):
-    (isolated_home / "context_length_cache.yaml").write_text(yaml.safe_dump({"context_lengths": lengths}))
+    (_context_cache_file()).write_text(yaml.safe_dump({"context_lengths": lengths}))
     monkeypatch.setattr(ba, "probe_bedrock_context_length", lambda *a: 96_000)
     assert mm.get_model_context_length("xai.grok-4.6", provider="bedrock") == 96_000
     assert mm.get_cached_context_length("xai.grok-4.6", "bedrock://") == 96_000
@@ -214,7 +220,7 @@ def test_malformed_lengths_do_not_block_provider_persistence(isolated_home, monk
 def test_malformed_or_mismatched_provenance_requires_revalidation(isolated_home, monkeypatch, marker):
     model, base_url = "xai.grok-4.6", "bedrock://"
     key = mm._context_cache_key(model, base_url)
-    (isolated_home / "context_length_cache.yaml").write_text(yaml.safe_dump({
+    (_context_cache_file()).write_text(yaml.safe_dump({
         "context_lengths": {key: 96_000}, "bedrock_confirmed_v1": {key: marker},
     }))
     probe = Mock(return_value=100_000)

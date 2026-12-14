@@ -162,7 +162,7 @@ def test_data_removal_respects_the_checkpoint_store_owner(layout):
     from tools.checkpoint_pruning import store_lock
 
     home, _, data = layout
-    with store_lock(home / "checkpoints"):
+    with store_lock(home / "backups" / "checkpoints"):
         with pytest.raises(SystemExit):
             uninstall.run_data_uninstall(SimpleNamespace(yes=True))
         assert all(path.exists() for path in data)

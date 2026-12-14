@@ -64,10 +64,13 @@ function Get-HermesRuntimeCommand {
 
     # Earlier PM installers published only to user-bin. The established
     # --version surface reports the bound source root; never trust PATH alone.
+    # Launchers live on the INSTALL root, not $env:HERMES_HOME (a re-homed home has no
+    # bin/; an unset variable made Join-Path throw). $InstallRoot is <install root>\hermes-agent,
+    # so its parent is the install root.
     if (Test-Path -LiteralPath (Join-Path $InstallRoot 'hermes_cli/_launchers.py') -PathType Leaf) {
+        $installRoot = Split-Path -Parent $InstallRoot
         $directories = @(
-            (Join-Path $env:HERMES_HOME 'bin'),
-            (Join-Path (Split-Path -Parent $InstallRoot) 'bin')
+            (Join-Path $installRoot 'bin')
         )
         if ($env:LOCALAPPDATA) { $directories += Join-Path $env:LOCALAPPDATA 'hermes/bin' }
         foreach ($directory in ($directories | Select-Object -Unique)) {

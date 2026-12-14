@@ -299,11 +299,13 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
         command list and context indicator follow once the reply is queued, as main scheduled them."""
         from acp_adapter.gateway_session_meta import model_state, provenance_meta, session_modes
         from acp_adapter.modes import MODE_TO_EDIT_APPROVAL_POLICY
+        from hermes_state import default_db_path_for
         title = info.get("title")
         if isinstance(title, str) and title.strip():
             self._titles[session_id] = title
         models = await asyncio.to_thread(model_state, info)
-        meta = await asyncio.to_thread(provenance_meta, self._home / "state.db", editor_id, session_id)
+        meta = await asyncio.to_thread(provenance_meta, default_db_path_for(self._home), editor_id,
+                                       session_id)
         if self._conn:
             task = asyncio.get_running_loop().create_task(self._after_attach(session_id, editor_id))
             self._background.add(task)
@@ -340,8 +342,10 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
     async def _resume(self, cwd, held_id, mcp_servers):
         client = await self._client()
         from acp_adapter.catalog import logical_session_id
+        from hermes_state import default_db_path_for
         from hermes_cli.gateway_client import GatewayRPCError
-        session_id = await asyncio.to_thread(logical_session_id, self._home / "state.db", held_id)
+        session_id = await asyncio.to_thread(logical_session_id,
+                                             default_db_path_for(self._home), held_id)
         # The latest load names the id this editor addresses the conversation by.
         self._aliases = {held: sid for held, sid in self._aliases.items() if sid != session_id}
         if session_id != held_id:
@@ -610,7 +614,8 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
     async def list_sessions(self, cursor=None, cwd=None, **kwargs):
         from acp.schema import ListSessionsResponse, SessionInfo
         from acp_adapter.catalog import catalog_sessions
-        rows = await asyncio.to_thread(catalog_sessions, self._home / "state.db", cwd)
+        from hermes_state import default_db_path_for
+        rows = await asyncio.to_thread(catalog_sessions, default_db_path_for(self._home), cwd)
         if cursor:
             index = next((i for i, row in enumerate(rows) if row["session_id"] == cursor), None)
             rows = [] if index is None else rows[index + 1:]

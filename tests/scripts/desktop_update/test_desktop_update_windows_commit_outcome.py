@@ -61,7 +61,7 @@ def main():
     receipt = os.environ.get('HANDOFF_RECEIPT')   # this run's finalized receipt: outcome[,correlation]
     if receipt:
         outcome, correlation = (receipt.split(',') + [''])[:2]
-        path = Path(os.environ['HERMES_HOME']) / 'logs' / 'update_receipts' / 'latest.json'
+        path = Path(os.environ.get('HANDOFF_RECEIPT_HOME') or os.environ['HERMES_HOME']) / 'logs' / 'update_receipts' / 'latest.json'
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({'correlation_id': correlation or os.environ.get('HERMES_UPDATE_CORRELATION_ID'),
                                     'outcome': outcome, 'finished_at': '2026-10-05T12:00:00+00:00'}, indent=2),
@@ -74,11 +74,12 @@ if __name__ == '__main__':
 """
 
 
-def _handoff(tmp_path: Path, *args: str, verify: str = 'pass\n', timeout: int = 150, prepare=None, **env: str):
+def _handoff(tmp_path: Path, *args: str, verify: str = 'pass\n', timeout: int = 150, prepare=None,
+             home: Path | None = None, **env: str):
     install = tmp_path / 'checkout'
     publish_fixture_launcher(install, CLI)
     (install / 'hermes_cli/desktop_update_verify.py').write_text(verify, encoding='utf-8')
-    home = tmp_path / 'home'; home.mkdir()
+    home = home or tmp_path / 'home'; home.mkdir(parents=True, exist_ok=True)
     if prepare is not None:
         prepare(home, install)
     calls = tmp_path / 'calls.jsonl'
@@ -150,6 +151,24 @@ def test_nonzero_exit_after_the_commit_point_is_installed_with_a_followup(tmp_pa
     else:
         assert code == 130, out
         assert (result['ok'], result['exit_code']) == (False, 130), result
+
+
+@pytest.mark.platforms('windows')
+def test_a_profile_home_reads_the_receipt_from_the_data_root(tmp_path: Path) -> None:
+    # The receipt store is install-wide: a hand-off launched with a profile home
+    # (<root>/profiles/<name>) must look under <root>, as get_default_hermes_root normalises
+    # the spelling. Miss that rule and a committed update (exit 130) reads as a failed one.
+    data_root = tmp_path
+    profile_home = data_root / 'profiles' / 'alice'
+    profile_home.mkdir(parents=True)
+    code, out, _argv, result, home = _handoff(
+        tmp_path, home=profile_home, HANDOFF_RECEIPT='interrupted', HANDOFF_EXIT='130',
+        HANDOFF_RECEIPT_HOME=str(data_root))
+    assert home == profile_home, home
+    assert code == 0, out
+    assert (result['ok'], result['exit_code'], result['manual']) == (True, 0, True), result
+    assert result['message'].startswith('Hermes was updated, but'), result
+    assert [w.split(':')[0] for w in result['warnings']] == ['update'], result
 
 
 _TIMED_CHECKOUT_HOLDER = """

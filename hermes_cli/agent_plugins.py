@@ -272,7 +272,7 @@ def _parse_skill_frontmatter(skill_md: Path) -> dict:
 
 
 def _discover_skills(root: Path, diagnostics: list[AgentPluginDiagnostic]) -> tuple[AgentPluginSkill, ...]:
-    skills_root = root / "skills"
+    skills_root = root / "skills"  # health: allow HX015 -- root is the imported agent's own tree, not a Hermes profile home
     if not skills_root.exists() and not skills_root.is_symlink():
         return ()
     if not _inside(skills_root, root) or not skills_root.is_dir():

@@ -335,11 +335,11 @@ def _not_configured_error(platform_name, platform, entry):
     from agent.secret_scope import load_env_file
     from gateway.config import _getenv
     from gateway.config_env import _ENV_ENABLE_CREDENTIALS
-    from hermes_constants import get_hermes_home
+    from hermes_constants import default_env_path_for, get_hermes_home
     home = get_hermes_home()
     env_names = list(_ENV_ENABLE_CREDENTIALS.get(platform) or (entry.required_env if entry else ()))
     names = "/".join(env_names) or "credentials"
-    env_path, config_path = home / ".env", home / "config.yaml"
+    env_path, config_path = default_env_path_for(home), home / "config.yaml"
     dotenv_keys = load_env_file(env_path)
     dotenv_state = (f"{names} present" if any(n in dotenv_keys for n in env_names) else f"no {names}") \
         if env_path.exists() else "missing"
@@ -366,11 +366,13 @@ def _not_configured_error(platform_name, platform, entry):
     # never reads this profile's .env at all.
     try:
         from gateway.status import read_runtime_status, runtime_status_pid_is_live
-        from hermes_constants import get_default_hermes_root, hermes_home_key
+        from hermes_constants import get_default_hermes_root, get_hermes_home_path, hermes_home_key
         root = get_default_hermes_root()
         gateways = [(home, read_runtime_status())]
         if hermes_home_key(root) != hermes_home_key(home):
-            gateways.append((root, read_runtime_status(root / "gateway_state.json")))
+            gateways.append(
+                (root, read_runtime_status(get_hermes_home_path("gateway_state.json", category="state", home=root)))
+            )
         for gw_home, record in gateways:
             state = ((record or {}).get("platforms") or {}).get(platform_name, {}).get("state")
             if state != "connected" or "present" in dotenv_state or not runtime_status_pid_is_live(record):

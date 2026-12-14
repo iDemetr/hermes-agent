@@ -27,6 +27,8 @@ from functools import partial
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
+from hermes_constants import default_env_path_for
+
 logger = logging.getLogger(__name__)
 
 # Historical env prefixes that do not match a platform's config id. They SUPPLEMENT the canonical
@@ -276,7 +278,7 @@ def _shared_adapters_active(source_dir: Optional[Path], shared: dict[str, tuple[
         from hermes_cli.config import read_user_config_raw
         with contextlib.suppress(Exception):
             raw = read_user_config_raw(source_dir / "config.yaml") or {}
-    env = _env_values(source_dir / ".env")
+    env = _env_values(default_env_path_for(source_dir))
     creds_by_platform: dict[str, set[str]] = {}
     with contextlib.suppress(Exception):
         from gateway import config_env
@@ -433,7 +435,7 @@ def strip_channel_settings(profile_dir: Path, *, include_state: bool, source_dir
     plugin scope. ``include_state`` also drops the runtime state ``--clone-all`` copied. Returns
     ``{platform|"config"|"state": [what]}``."""
     index = ChannelKeyIndex(source_dir)
-    stripped: dict[str, list[str]] = dict(strip_channel_env_file(profile_dir / ".env", index))
+    stripped: dict[str, list[str]] = dict(strip_channel_env_file(default_env_path_for(profile_dir), index))
     config_paths = strip_channel_config(profile_dir / "config.yaml", index)
     if config_paths:
         stripped["config"] = config_paths
@@ -452,7 +454,7 @@ def channel_platforms_configured(profile_dir: Path) -> list[str]:
     what a channel-less clone of it leaves behind. Pure read, in ``profile_dir``'s plugin scope."""
     index = ChannelKeyIndex(profile_dir)
     found: set[str] = set()
-    env_path = profile_dir / ".env"
+    env_path = default_env_path_for(profile_dir)
     if env_path.is_file():
         for line in env_path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
             key = _env_key_of_line(line)
@@ -521,8 +523,8 @@ def shared_channel_credentials(profile_dir: Path, source_dir: Path) -> list[str]
     byte-identical to ``source_dir``'s — the bots that will collide. Pure file reads: no secret
     manager, no gateway config load, so ``hermes profile list`` can afford it per profile."""
     wanted = credential_env_keys()
-    mine = _env_values(profile_dir / ".env", wanted)
-    theirs = _env_values(source_dir / ".env", wanted)
+    mine = _env_values(default_env_path_for(profile_dir), wanted)
+    theirs = _env_values(default_env_path_for(source_dir), wanted)
     shared = {wanted[key] for key in mine if theirs.get(key) == mine[key]}
     mine_cfg = _config_platform_tokens(profile_dir / "config.yaml")
     theirs_cfg = _config_platform_tokens(source_dir / "config.yaml")

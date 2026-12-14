@@ -19,20 +19,29 @@ from typing import Dict, List, Optional, Tuple
 from agent.file_safety import HOME_CREDENTIAL_DIRS
 from hermes_cli.archive_safe import archive_root_dirs, make_targz, normalize_archive_parts, safe_extract_targz
 from hermes_cli.home_data_layout import PM_RUNTIME_ROOT_DIRS
-from hermes_cli.profiles_remove import _rmtree_make_writable, _rmtree_with_retry, wait_profile_unowned
+# Authoritative home-layout tables (stdlib only, import-safe); the skeleton below is derived.
+import hermes_home_layout
+# Link-aware removal: never recurses through a shared ``lsp``/``pets`` junction into the tree
+# behind every profile.
+from hermes_home_layout_remove import remove_tree_unless_link
+from hermes_cli.home_data_layout import contract_relpaths
 from hermes_constants import (
-    LOCAL_RUNTIME_ROOT_DIRS, PROFILE_ID_RE, clear_named_profile_deleted, mark_named_profile_deleted,
-    named_profile_has_identity, named_profile_is_deleted, named_profile_is_live,
+    LOCAL_RUNTIME_ROOT_DIRS, PROFILE_ID_RE, clear_named_profile_deleted, default_env_path_for,
+    get_hermes_home_path,
+    mark_named_profile_deleted, named_profile_has_identity, named_profile_is_deleted,
+    named_profile_is_live,
+    get_hermes_category_path,
 )
 
 logger = logging.getLogger(__name__)
 
 _PROFILE_ID_RE = PROFILE_ID_RE  # legacy alias; hermes_constants.PROFILE_ID_RE is canonical
 
-# Directories bootstrapped inside every new profile. ``home`` is the back-compat/Docker
-# HOME for tool subprocesses (host subprocesses keep the real HOME so CLI credentials
-# stay visible; containers persist HOME state here). See hermes_constants.get_subprocess_home().
-_PROFILE_DIRS = ["memories", "sessions", "skills", "skins", "logs", "plans", "workspace", "cron", "home"]
+# Directories bootstrapped in every new profile, derived from the home layout contract so a
+# fresh profile and a fresh data root cannot disagree about which categories exist. The two
+# extras are not layout categories: ``home`` (subprocess HOME) and ``workspace`` (projects).
+_PROFILE_DIRS = hermes_home_layout.skeleton_dirs(hermes_home_layout.PROFILE) + (
+    "home", "workspace")
 
 # Files copied during --clone (if they exist in the source).
 _CLONE_CONFIG_FILES = ["config.yaml", ".env", "SOUL.md"]
@@ -42,17 +51,22 @@ _CLONE_SUBDIR_FILES = ["memories/MEMORY.md", "memories/USER.md"]
 
 # Runtime files stripped after --clone-all. A post-copy step rather than an ignore filter
 # because they are created dynamically and may be absent at copy time.
+# ``_contract`` is the relocation-aware spelling of a name: a contract destination AND the
+# pre-relocation root path. A clone source can be at either stage, and a strip that carried only
+# the new path would leave the source's live PID file sitting on the clone.
+_contract = contract_relpaths
 _CLONE_ALL_STRIP: list[str] = [
-    "gateway.pid", "gateway_state.json", "processes.json",
+    *_contract("gateway.pid"), *_contract("gateway_state.json"), *_contract("processes.json"),
     # Bot Desktop runtime identity: pid + create_time of the SOURCE's launcher, its DISPLAY/XAUTHORITY and
     # lease. Copied verbatim, `screen stop` on the clone would kill the source's X server. Browser user data
     # stays, but Chromium's process markers must not let the clone attach to the source's live browser.
-    "bot-desktop/launcher.pid", "bot-desktop/env", "bot-desktop/rfb.sock",
-    "bot-desktop/lease.json", "bot-desktop/lease.lock",
-    "bot-desktop/browser-profile/DevToolsActivePort",
-    "bot-desktop/browser-profile/SingletonLock",
-    "bot-desktop/browser-profile/SingletonCookie",
-    "bot-desktop/browser-profile/SingletonSocket",
+    *(
+        f"{prefix}/{name}"
+        for prefix in _contract("bot-desktop")
+        for name in ("launcher.pid", "env", "rfb.sock", "lease.json", "lease.lock",
+                     "browser-profile/DevToolsActivePort", "browser-profile/SingletonLock",
+                     "browser-profile/SingletonCookie", "browser-profile/SingletonSocket")
+    ),
 ]
 
 # Infrastructure excluded from --clone-all ONLY when the source is the default profile
@@ -80,18 +94,34 @@ _CLONE_ALL_DEFAULT_EXCLUDE_ROOT: frozenset[str] =  frozenset({
 # (+wal/shm, can reach many GB), session dirs, `hermes backup` archives, quick-backup
 # snapshots, checkpoints. Inheriting them is never useful (restoring one inside the
 # clone would resurrect the SOURCE profile's state) and can balloon the copy by tens of GB.
-# ``cron`` is scheduled work bound to the source profile and its origin channel: a clone
-# that inherits jobs.json runs every job twice (two gateways, same job ids, double spend,
-# duplicate deliveries) the moment its gateway starts. The empty dir is recreated below.
+# ``backups`` covers the merged quick snapshots; ``state-snapshots`` is the pre-merge root
+# spelling kept for an unmigrated source. ``cron`` is left out: an inheriting clone would
+# run every job twice. ``state.db`` sidecars follow the base's spellings (SQLite resolves
+# them against the exact database path anyway).
 _CLONE_ALL_HISTORY_EXCLUDE_ROOT: frozenset[str] = frozenset({
-    "state.db", "state.db-wal", "state.db-shm", "sessions", "backups", "state-snapshots", "checkpoints",
+    *(
+        name
+        for base in contract_relpaths("state.db")
+        for name in (base, f"{base}-shm", f"{base}-wal", f"{base}-journal")
+    ),
+    "sessions", "backups", "state-snapshots",
+    *contract_relpaths("checkpoints"),
     "cron",
 })
 
-# Marker written by `hermes profile create --no-skills`. When present at a profile root,
-# seed_profile_skills() callers (fresh-create, `hermes update` all-profile sync, the
-# dashboard) skip bundled-skill seeding. Delete the file to opt back in.
+# Marker written by `hermes profile create --no-skills`: seeds of bundled skills skip while it
+# exists. A bare NAME, not a path — readers resolve it through ``get_hermes_home_path``.
 NO_BUNDLED_SKILLS_MARKER = ".no-bundled-skills"
+
+
+def no_bundled_skills_marker_path(profile_dir: Path) -> Path:
+    """The opt-out marker for *profile_dir*, resolved from the layout contract."""
+    return get_hermes_home_path(NO_BUNDLED_SKILLS_MARKER, category="skills", home=profile_dir)
+
+# ``profile.yaml`` ``role`` values. A role grants backend capabilities, so only the backend
+# writes one and a copy of a profile (clone-all, import) never inherits it.
+SETUP_ROLE = "setup"
+PROFILE_ROLES = frozenset({SETUP_ROLE})
 
 # Header seeded into a profile's empty .env so it owns a credentials file from day one.
 _PLACEHOLDER_ENV = (
@@ -124,7 +154,14 @@ def _non_exportable_entries(directory: str, contents: list) -> set:
 
 def _clone_all_copytree_ignore(source_dir: Path):
     """copytree ignore for --clone-all: history artifacts for any source, infrastructure
-    only when the source is the default profile (see the two exclude sets above)."""
+    only when the source is the default profile (see the two exclude sets above).
+
+    Both sets are matched on the home-RELATIVE path, not on the bare entry name, because a
+    relocation takes an entry off the root: ``state/state.db`` is a spelling the root's
+    ``set(names)`` cannot see, and an entry no matcher can reach is the dangerous direction
+    here — it stops excluding the day the move lands. A separator-free entry still matches
+    only at the root, so every spelling these sets hold today behaves exactly as it did.
+    """
     source_resolved = source_dir.resolve()
     root_exclude = set(_CLONE_ALL_HISTORY_EXCLUDE_ROOT)
     if source_resolved == _get_default_hermes_home().resolve():
@@ -132,14 +169,16 @@ def _clone_all_copytree_ignore(source_dir: Path):
 
     def _ignore(directory: str, names: list[str]) -> set:
         try:
-            at_root = Path(directory).resolve() == source_resolved
+            rel_dir = Path(directory).resolve().relative_to(source_resolved).as_posix()
         except (OSError, ValueError):
-            # resolve() can fail on odd FS layouts (broken symlinks, missing parents).
+            # resolve() can fail on odd FS layouts (broken symlinks, missing parents), and a
+            # directory outside the source has no home-relative spelling to be matched by.
             # Fail open — better to over-copy than silently drop user data.
-            at_root = False
+            rel_dir = None
         ignored = _non_exportable_entries(directory, names)
-        if at_root:
-            ignored.update(root_exclude & set(names))
+        if rel_dir is not None:
+            prefix = "" if rel_dir == "." else f"{rel_dir}/"
+            ignored.update(name for name in names if prefix + name in root_exclude)
         return ignored
 
     return _ignore
@@ -211,6 +250,7 @@ def profile_path_contains_private_store(parts: tuple[str, ...]) -> bool:
     folded = _fold(parts)
     return any(len(store) > len(folded) and store[:len(folded)] == folded for store in _CREDENTIAL_PATH_PARTS)
 
+
 # Directories/files to exclude when carrying the default profile's root-owned
 # infrastructure. The default profile contains infrastructure (repo checkout,
 # worktrees, DBs, caches, binaries) that named profiles don't have.
@@ -228,19 +268,35 @@ _DEFAULT_EXPORT_EXCLUDE_ROOT = DEFAULT_EXPORT_EXCLUDE_ROOT = frozenset({
     ".hermes-runtime",      # managed runtime tree (install artifact)
     "node",                 # legacy pre-split managed Node tree
     # Databases & runtime state
-    "state.db", "state.db-shm", "state.db-wal",
+    # Sidecars are ADJACENT, not relocatable on their own: SQLite resolves them against the exact
+    # database path, so both spellings are named. A stale entry skips a file; a missing one ships it.
+    *(
+        name
+        for base in contract_relpaths("state.db")
+        for name in (base, f"{base}-shm", f"{base}-wal", f"{base}-journal")
+    ),
     "hermes_state.db",
-    "response_store.db", "response_store.db-shm", "response_store.db-wal",
-    "gateway.pid", "gateway_state.json", "processes.json",
-    "auth.json",            # API keys, OAuth tokens, credential pools
-    ".env",                 # API keys (dotenv)
-    "auth.lock", "active_profile", ".update_check", "source-checks",
+    *(
+        name
+        for base in contract_relpaths("response_store.db")
+        for name in (base, f"{base}-shm", f"{base}-wal", f"{base}-journal")
+    ),
+    *contract_relpaths("gateway.pid"), *contract_relpaths("gateway_state.json"),
+    *contract_relpaths("processes.json"),
+    # Both are PINNED identity files, so this row spells what it always spelled. It is derived
+    # anyway because the failure direction is inverted here: a missing row starts EXPORTING the store.
+    *contract_relpaths("auth.json"),   # API keys, OAuth tokens, credential pools
+    *contract_relpaths(".env"),        # API keys (dotenv)
+    # ``auth.lock`` is ADJACENT to the PINNED ``auth.json``, so the root name is its only spelling.
+    "auth.lock", "active_profile", *contract_relpaths(".update_check"),
+    # ``source-checks`` is declared on the DATA side, so ``side=DATA`` is what yields its spelling.
+    *contract_relpaths("source-checks", side=hermes_home_layout.DATA),
     "errors.log",
-    ".hermes_history",
+    *contract_relpaths(".hermes_history"),
     # Caches (regenerated on use)
     "image_cache", "audio_cache", "document_cache",
-    "browser_screenshots", "checkpoints",
-    "sandboxes",
+    "browser_screenshots", *contract_relpaths("checkpoints"),
+    *contract_relpaths("sandboxes"),
     "logs",                 # gateway logs
 }) | PM_RUNTIME_ROOT_DIRS
 
@@ -266,7 +322,13 @@ def _get_profiles_root() -> Path:
 
 
 def _get_default_hermes_home() -> Path:
-    """Home of the built-in ``default`` profile: ``<root>/profiles/default``."""
+    """Home of the built-in ``default`` profile: ``<root>/profiles/default``.
+
+    Named like the pre-profile ``~/.hermes`` home on purpose: this is the seam every
+    profile-data reader goes through, so the default profile moves with one change.
+    Machine-level files that must stay at the root (``active_profile``,
+    ``profile-exports/``) anchor to ``get_default_hermes_root()`` directly.
+    """
     from hermes_constants import get_default_profile_home
     return get_default_profile_home()
 
@@ -592,7 +654,7 @@ def find_alias_for_profile(profile_name: str) -> Optional[str]:
 
 # Cap on how much of a wrapper file is read when reverse-looking-up its profile. Real
 # wrappers are a few hundred bytes with the ``hermes -p X`` needle near the top; the wrapper
-# dir commonly also holds large binaries (ffmpeg, node, тАж) whose whole-file reads, N times,
+# dir commonly also holds large binaries (ffmpeg, node, …) whose whole-file reads, N times,
 # dominated ``list_profiles`` (~4.5s).
 _WRAPPER_READ_LIMIT = 8192
 
@@ -784,7 +846,8 @@ def _check_gateway_running(profile_dir: Path) -> bool:
     # cleanup_stale=False: a status probe for ANOTHER profile must never unlink its PID file.
     return resolve_gateway_liveness(
         profile_dir=profile_dir, use_cache=False,
-        pid_probe=lambda path: get_running_pid(path, cleanup_stale=False)).running
+        pid_probe=lambda path: get_running_pid(
+            path, cleanup_stale=False, expected_home=profile_dir)).running
 
 
 def _served_by_running_multiplexer(profile_name: str) -> bool:
@@ -850,7 +913,7 @@ def _count_skills(profile_dir: Path) -> int:
     """Count installed skills in a profile (cached by skills-dir signature + TTL). Walks
     synchronously when stale — detail surfaces (``hermes profile info``, ``profiles.describe``)
     want the fresh number; polled lists go through :func:`_cached_skill_count`."""
-    skills_dir = profile_dir / "skills"
+    skills_dir = get_hermes_category_path("skills", home=profile_dir)
     if not skills_dir.is_dir():
         return 0
     key = str(skills_dir)
@@ -877,7 +940,7 @@ def _cached_skill_count(profile_dir: Path) -> int:
     or aged entry schedules one background :func:`_count_skills` per profile per recheck
     window (which itself re-walks only on signature change / TTL); the next poll picks the
     result up. ``0`` until the first refresh lands."""
-    key = str(profile_dir / "skills")
+    key = str(get_hermes_category_path("skills", home=profile_dir))
     now = time.time()
     with _SKILL_COUNT_LOCK:
         due = _SKILL_COUNT_NEXT_CHECK.get(key, 0.0) <= now
@@ -1006,7 +1069,7 @@ def _profile_info(name: str, path: Path, *, is_default: bool, alias_name: Option
     skill_count = _cached_skill_count(path) if lazy_skill_count else _count_skills(path)
     return ProfileInfo(
         name=name, path=path, is_default=is_default, gateway_running=gateway_running, model=model,
-        provider=provider, has_env=(path / ".env").exists(), skill_count=skill_count,
+        provider=provider, has_env=default_env_path_for(path).exists(), skill_count=skill_count,
         alias_path=alias_path, alias_name=alias_name, distribution_name=dist_name,
         distribution_version=dist_version, distribution_source=dist_source,
         **meta,
@@ -1223,15 +1286,26 @@ def _copytree_keep_junctions(src: Path, dst: Path, ignore, dirs_exist_ok: bool =
     """``shutil.copytree(symlinks=True)`` that re-creates NTFS junctions as junctions instead of
     traversing them. A ``skills/foo`` junction into a ``skills.external_dirs`` root copied as a
     physical tree is a second same-named candidate and ``locate_skill`` refuses to guess (#113471).
-    A junction whose target is gone is skipped with a warning, never a crash."""
+    A junction whose target is gone is skipped with a warning, never a crash.
+
+    The destination is ignored by IDENTITY, not by name: a ``--clone-all`` of the root stages
+    inside ``<root>/profiles`` and would otherwise copy the staging tree into itself, recursing
+    until ``RecursionError`` (Windows first; POSIX only hides it when staging lands outside the
+    source). Skipping exactly the directory being written leaves every other entry's copy
+    behaviour untouched."""
     junctions: dict[str, str] = {}
+    dst_key = os.path.normcase(os.path.realpath(dst))
 
     def _ignore(directory: str, names: list[str]) -> set:
         ignored = set(ignore(directory, names))
         for name in names:
-            target = _junction_target(os.path.join(directory, name))
+            full = os.path.join(directory, name)
+            if os.path.normcase(os.path.realpath(full)) == dst_key:
+                ignored.add(name)
+                continue
+            target = _junction_target(full)
             if target is not None:
-                junctions[os.path.join(directory, name)] = target
+                junctions[full] = target
                 ignored.add(name)
         return ignored
 
@@ -1317,14 +1391,14 @@ def _clone_plugins(source_dir: Path, profile_dir: Path) -> None:
     selection of the same plugin already put them."""
     source_plugins = source_dir / "plugins"
     if source_plugins.is_dir():
-        _copytree_keep_junctions(source_plugins, profile_dir / "plugins",
+        _copytree_keep_junctions(source_plugins, get_hermes_category_path("plugins", home=profile_dir),
                                  _clone_plugins_ignore(source_plugins), dirs_exist_ok=True)
 
 
 def cloned_plugin_names(profile_dir: Path) -> list[str]:
     """Plugins a clone now carries in ``plugins/``, for the CLI notice."""
     try:
-        return sorted(p.name for p in (profile_dir / "plugins").iterdir()
+        return sorted(p.name for p in (get_hermes_category_path("plugins", home=profile_dir)).iterdir()
                       if not p.name.startswith(".") and (p.is_dir() or p.is_symlink()))
     except OSError:
         return []
@@ -1351,7 +1425,7 @@ def _bootstrap_profile_dir(profile_dir: Path, source_dir: Optional[Path],
     _strip_multiplex_flag(profile_dir / "config.yaml")
     source_skills = source_dir / "skills"
     if source_skills.is_dir():
-        _copytree_keep_junctions(source_skills, profile_dir / "skills", _non_exportable_entries, dirs_exist_ok=True)
+        _copytree_keep_junctions(source_skills, get_hermes_category_path("skills", home=profile_dir), _non_exportable_entries, dirs_exist_ok=True)
     for relpath in _CLONE_SUBDIR_FILES:
         _clone_file(source_dir, profile_dir, relpath)
     _clone_plugins(source_dir, profile_dir)
@@ -1397,11 +1471,14 @@ def create_profile(
     profile_dir = get_profile_dir(canon)
     if profile_dir.exists() and not named_profile_has_identity(profile_dir):
         if named_profile_is_deleted(profile_dir):
-            # Empty shell left by a post-delete mkdir: invisible to ``profile list``, safe to replace
-            # unless a gateway still tearing the deleted profile down holds its gateway.lock in it.
-            if not wait_profile_unowned(profile_dir, timeout=0):
-                raise FileExistsError(f"Cannot create profile '{canon}': a running gateway still owns {profile_dir}")
-            shutil.rmtree(profile_dir)
+            # Empty shell left by a post-delete mkdir: invisible to ``profile list``, safe to
+            # replace once no live owner holds its reservation (runtime/gateway.lock), and only
+            # through the link-aware removal — a ``pets``/``lsp`` link is user data.
+            from hermes_cli.profiles_remove import wait_profile_unowned
+            if not wait_profile_unowned(profile_dir):
+                raise RuntimeError(
+                    "a running gateway still owns this profile; retry the create once it settles")
+            remove_tree_unless_link(profile_dir)
         else:
             # A live marker-less dir is invisible to ``profile list`` but may still hold user
             # files (skills/, memories/, cron/jobs.json): fail closed and name it, never rmtree.
@@ -1437,7 +1514,7 @@ def create_profile(
         finish_profile_layout(staging, no_skills=no_skills, clone_all=clone_all, description=description, soul=soul)
         os.rename(staging, profile_dir)
     except BaseException:
-        shutil.rmtree(staging, ignore_errors=True)
+        remove_tree_unless_link(staging, ignore_errors=True)
         raise
 
     # Inside a container under s6, register the gateway as a runtime s6 service so
@@ -1458,8 +1535,47 @@ def _clone_staging_dir(profile_dir: Path) -> Path:
     if staging.is_symlink() or staging.is_file():
         staging.unlink()
     elif staging.is_dir():
-        shutil.rmtree(staging, ignore_errors=True)
+        # Link-aware: a crashed ``--clone-all`` leaves a staging tree that may hold the
+        # junctions ``_copytree_keep_junctions`` re-created, and rmtree follows a Windows one.
+        remove_tree_unless_link(staging, ignore_errors=True)
     return staging
+
+
+def _finish_profile_layout(profile_dir: Path, *, no_skills: bool, clone_all: bool,
+                           description: Optional[str]) -> None:
+    """Seed files a fresh profile owns from day one; runs on the staging tree before publish."""
+    # Seed an empty .env so the profile owns a credentials file from day one: without it,
+    # profile-scoped env writes had no file until first write and the profile silently
+    # inherited shell API keys. Skipped when a clone copied one.
+    _seed_file_if_missing(
+        get_hermes_home_path(".env", category="state", home=profile_dir),
+        _PLACEHOLDER_ENV, 0o600)
+
+    # Default SOUL.md to customize immediately (skipped when a clone already provided one).
+    with contextlib.suppress(Exception):  # best-effort — don't fail profile creation over this
+        from hermes_cli.default_soul import DEFAULT_SOUL_MD
+        _seed_file_if_missing(profile_dir / "SOUL.md", DEFAULT_SOUL_MD)
+
+    # Opt-out marker read by seed_profile_skills() and `hermes update`'s all-profile sync
+    # (the feature still works via the empty skills/ dir if this fails).
+    if no_skills:
+        marker = no_bundled_skills_marker_path(profile_dir)
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        _seed_file_if_missing(
+            marker,
+            "This profile opted out of bundled-skill seeding (`hermes profile create --no-skills`).\n"
+            "Delete this file to re-enable sync on the next `hermes update`.\n",
+        )
+
+    # Migrate config-only clones now so desktop/status don't warn that a just-created
+    # profile is outdated; --clone-all snapshots stay byte-for-byte apart from runtime stripping.
+    if not clone_all:
+        _migrate_profile_config_if_outdated(profile_dir)
+
+    # Description last, so a partial-create failure doesn't strand a description file.
+    if description and description.strip():
+        with contextlib.suppress(Exception):  # non-fatal — `hermes profile describe` works later
+            write_profile_meta(profile_dir, description=description.strip(), description_auto=False)
 
 
 def _notify_multiplexer(canon: str) -> None:
@@ -1530,9 +1646,9 @@ def backfill_profile_envs(quiet: bool = False) -> list[str]:
     environment). Users can then diverge per profile from there.
     """
     backfilled: list[str] = []
-    default_env = _get_default_hermes_home() / ".env"
+    default_env = get_hermes_home_path(".env", category="state", home=_get_default_hermes_home())
     for entry in _iter_named_profile_dirs():
-        env_path = entry / ".env"
+        env_path = get_hermes_home_path(".env", category="state", home=entry)
         if env_path.exists():
             continue
         try:
@@ -1551,7 +1667,7 @@ def backfill_profile_envs(quiet: bool = False) -> list[str]:
 _BACKEND_TOKENS = frozenset({"serve", "dashboard", "gateway"})
 _HERMES_ARGV_MARKERS = ("hermes_cli.main", "hermes-gateway", "tui_gateway")
 # python / python3 / python3.12 / pythonw(.exe): the interpreter basenames a
-# `#!/тАж/python3` console-script shim is exec'd through when something (e.g. Electron's
+# `#!/…/python3` console-script shim is exec'd through when something (e.g. Electron's
 # `findOnPath('hermes')`) spawns the shim by handing the interpreter its path — then the
 # OS-reported argv[0] is the interpreter, not "hermes".
 _PYTHON_INTERPRETER_RE = re.compile(r"^python[\d.]*w?(\.exe)?$")
@@ -1697,6 +1813,46 @@ def _stop_bot_desktop(profile_dir: Path) -> None:
         reset_hermes_home_override(token)
 
 
+def _rmtree_make_writable(func, path, exc):
+    """onexc/onerror handler: add +w on PermissionError so rmtree can proceed. Covers NixOS-
+    style read-only copies where the path itself (0444) or its parent (0555) isn't writable."""
+    # onexc(func, path, exc_instance) on 3.12+; onerror(func, path, exc_info_tuple) on 3.11.
+    if isinstance(exc, tuple):
+        exc = exc[1]
+    if not isinstance(exc, PermissionError):
+        raise
+    for target in (path, os.path.dirname(path)):  # parent needed for unlink/rmdir
+        if target:
+            with contextlib.suppress(OSError):
+                os.chmod(target, os.stat(target).st_mode | stat.S_IWUSR)
+    func(path)
+
+
+def _rmtree_with_retry(profile_dir: Path, onexc_handler) -> None:
+    """``shutil.rmtree`` with a short retry loop: a just-terminated process can leave in-flight
+    writes (SQLite -wal/-shm checkpoints, sandbox temp files) landing after rmtree walked past a
+    directory — ENOTEMPTY on POSIX, transient PermissionError on Windows. A profile home whose OWN
+    entry is a link never gets here: this delegates to
+    :func:`hermes_home_layout_remove.remove_tree_unless_link`."""
+    attempts = 3
+    last_exc: OSError | None = None
+    for attempt in range(attempts):
+        try:
+            try:
+                remove_tree_unless_link(profile_dir, onexc=onexc_handler)
+            except TypeError:  # ``onexc`` is 3.12+; 3.11 has ``onerror``
+                remove_tree_unless_link(profile_dir, onerror=onexc_handler)
+            return
+        except OSError as e:
+            last_exc = e
+            if not profile_dir.exists():
+                return
+            if attempt < attempts - 1:
+                time.sleep(0.3 * (attempt + 1))
+    if last_exc is not None:
+        raise last_exc
+
+
 def _print_delete_summary(canon: str, profile_dir: Path, gw_running: bool, wrapper_path: Optional[Path]) -> None:
     """Show what ``delete_profile`` is about to remove."""
     model, provider = _read_config_model(profile_dir)
@@ -1818,6 +1974,7 @@ def delete_profile(name: str, yes: bool = False) -> Path:
 
     # 4. Remove profile directory
     remove_error: Exception | None = None
+    from hermes_cli.profiles_remove import wait_profile_unowned
     try:
         # A multiplexer still tearing the profile down holds its gateway.lock: never remove a home
         # a live runtime owns (its writers would recreate the tree under the tombstone).
@@ -1945,7 +2102,7 @@ def _cleanup_gateway_service(name: str, profile_dir: Path) -> bool:
 
 def _stop_gateway_process(profile_dir: Path) -> None:
     """Stop a running gateway process via its PID file."""
-    pid_file = profile_dir / "gateway.pid"
+    pid_file = get_hermes_home_path("gateway.pid", category="runtime", home=profile_dir)
     if not pid_file.exists():
         return
     try:
@@ -2119,31 +2276,6 @@ def get_profile_export_path(name: str, *, timestamp: Optional[str] = None) -> Pa
     return export_dir / f"{canon}-{stamp}.tar.gz"
 
 
-def _default_export_ignore(root_dir: Path):
-    """copytree ignore for the default-profile export: root-level allow-list
-    (``_DEFAULT_EXPORT_INCLUDE_ROOT``) plus universal exclusions. Surviving text files are
-    then force-redacted by :func:`_scrub_export_secrets`.
-
-    * **Root-level allow-list** — only entries whose name appears in ``_DEFAULT_EXPORT_INCLUDE_ROOT``
-    survive. Everything else (such as an unrelated ``x11-dev/`` directory in a Docker deployment where
-    HERMES_HOME equals the cwd) is excluded. Blacklisting was tried first and proved unable to anticipate
-    every non-Hermes file the user may have lying alongside HERMES_HOME (#58394). * **Universal exclusions
-    at any depth** — ``__pycache__``, sockets and other special files, temp files
-    (:func:`_non_exportable_entries`); plus npm lockfiles, which may appear at the root.
-    """
-
-    def _ignore(directory: str, contents: list) -> set:
-        # Universal exclusions and credential names (any depth) plus npm lockfiles that can appear at root.
-        ignored = _non_exportable_entries(directory, contents)
-        ignored.update({"package.json", "package-lock.json"} & set(contents))
-        ignored.update(_export_credential_entries(directory, contents))
-        if Path(directory) == root_dir:
-            ignored.update(entry for entry in contents if entry not in _DEFAULT_EXPORT_INCLUDE_ROOT)
-        return ignored
-
-    return _ignore
-
-
 # Credential names dropped at ANY depth of every profile export, on top of the root-relative
 # PROFILE_CREDENTIAL_PATHS. ``bot-desktop`` is the screen's runtime state:
 # its persistent Chromium profile (Cookies, Login Data — the bot's live web sessions), Xauthority, sockets.
@@ -2287,7 +2419,7 @@ def import_profile(archive_path: str, name: Optional[str] = None) -> Path:
         for child in final_source.iterdir():
             if child.name in PM_RUNTIME_ROOT_DIRS:
                 if child.is_dir():
-                    shutil.rmtree(child)
+                    remove_tree_unless_link(child)
                 else:
                     child.unlink()
         shutil.move(str(final_source), str(profile_dir))
@@ -2363,6 +2495,7 @@ def rename_profile(old_name: str, new_name: str) -> Path:
 
     # 2. Rename directory. If the move fails (cross-device EXDEV, permissions, a racing writer),
     # undo the unroute so the profile is never stranded tombstoned-but-present.
+    from hermes_cli.profiles_remove import wait_profile_unowned
     try:
         if live_mux and not wait_profile_unowned(old_dir):  # same owner wait as delete_profile
             raise RuntimeError("a running gateway still owns this profile; retry the rename once it settles")
@@ -2452,3 +2585,15 @@ def resolve_profile_env(profile_name: str) -> str:
     if not named_profile_is_live(profile_dir):
         raise _missing_profile_error(canon)
     return str(profile_dir)
+
+# ---- BEGIN PLUGIN-COMPAT (revert-scheduled; see COMPAT_MANIFEST.md) ----
+# Names external plugins imported from this module before the decomposition.
+# Internal code MUST NOT use these (scripts/check_compat_pointers.py fails CI if it does).
+
+def has_bundled_skills_opt_out(profile_dir: Path) -> bool:
+    """Return True if the profile opted out of bundled-skill seeding."""
+    try:
+        return no_bundled_skills_marker_path(profile_dir).exists()
+    except OSError:
+        return False
+# ---- END PLUGIN-COMPAT ----

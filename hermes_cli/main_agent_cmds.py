@@ -6,6 +6,7 @@ are imported lazily inside the functions that use them (avoids an import cycle).
 
 from pm import install_hint
 import sys
+from hermes_constants import get_hermes_category_path
 
 
 def _cmd_memory_off():
@@ -21,7 +22,7 @@ def _cmd_memory_off():
 
 def _cmd_memory_reset(args):
     from hermes_constants import get_hermes_home, display_hermes_home
-    mem_dir = get_hermes_home() / "memories"
+    mem_dir = get_hermes_category_path("memories")
     target = getattr(args, "target", "all")
     files_to_reset = []
     if target in {"all", "memory"}:
@@ -120,10 +121,10 @@ def cmd_tools(args):
 def cmd_insights(args):
     db = None
     try:
-        from hermes_state import SessionDB
+        from hermes_constants import get_hermes_home
+        from hermes_state import SessionDB, default_db_path_for
         from agent.insights import InsightsEngine
-        from hermes_cli.config import get_hermes_home
-        path = get_hermes_home() / "state.db"
+        path = default_db_path_for(get_hermes_home())
         if not path.exists():
             from agent.i18n import t
             print(f"  {t('cli.insights.no_session_data')}")

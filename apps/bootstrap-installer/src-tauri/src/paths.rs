@@ -15,13 +15,16 @@
 //! IMPORTANT: this must match exactly. Drift here means install.ps1
 //! writes to one place and the installer reads from another, breaking
 //! the bootstrap-complete check.
+//!
+//! Two roots: [`hermes_home`] is the DATA root (or a profile), [`install_root`] is the
+//! machine payload; payload never follows HERMES_HOME, as in get_install_root_dir().
 
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use std::process::Command;
 use tracing_appender::non_blocking::WorkerGuard;
 
-/// Returns the canonical Hermes home directory, respecting $HERMES_HOME if set.
+/// Returns the canonical Hermes DATA home directory, respecting $HERMES_HOME if set.
 pub fn hermes_home() -> PathBuf {
     if let Ok(override_path) = std::env::var("HERMES_HOME") {
         if !override_path.trim().is_empty() {
@@ -61,15 +64,13 @@ fn hermes_root_from(env_home: Option<&str>, native_home: &Path) -> PathBuf {
     }
 }
 
-fn platform_default_home() -> PathBuf {
-    platform_default_home_with(&std::env::var("HERMES_DATA_DIR_SUFFIX").unwrap_or_default())
+    default_hermes_tree()
 }
 
-/// `suffix` is HERMES_DATA_DIR_SUFFIX, appended literally to the leaf exactly as
-/// `hermes_constants._get_platform_default_hermes_home()` and the desktop's
-/// `platformDefaultHermesHome()` do: channel builds keep their own data dir,
-/// and with it their own update marker.
-fn platform_default_home_with(suffix: &str) -> PathBuf {
+/// Platform default for the Hermes tree, ignoring $HERMES_HOME: %LOCALAPPDATA%\hermes
+/// on Windows, ~/.hermes elsewhere. This is the fallback `install_root()` uses, so
+/// a machine that never sets HERMES_INSTALL_DIR keeps one single tree.
+fn default_hermes_tree() -> PathBuf {
     #[cfg(target_os = "windows")]
     {
         // %LOCALAPPDATA%\hermes — matches scripts/install.ps1's $HermesHome.
@@ -89,6 +90,29 @@ fn platform_default_home_with(suffix: &str) -> PathBuf {
     PathBuf::from(format!(".hermes{suffix}"))
 }
 
+/// The INSTALL root (machine payload; checkout at `<install root>/hermes-agent`):
+/// `$HERMES_INSTALL_DIR` first, else the platform default — deliberately NOT `hermes_home()`
+/// (data, or a profile). Unset, this matches `hermes_home()` so single-tree installs are unchanged.
+pub fn install_root() -> PathBuf {
+    if let Ok(raw) = std::env::var("HERMES_INSTALL_DIR") {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            let declared = PathBuf::from(trimmed);
+            // install.sh has long spelled HERMES_INSTALL_DIR as the checkout
+            // itself; accept that shape rather than resolving payload to
+            // <checkout>/hermes-setup, the in-checkout dir git can sweep.
+            let is_checkout = declared.join("hermes_constants.py").is_file()
+                && declared.join("hermes_cli").is_dir();
+            return match (is_checkout, declared.parent()) {
+                (true, Some(parent)) => parent.to_path_buf(),
+                _ => declared,
+            };
+        }
+    }
+
+    default_hermes_tree()
+}
+
 pub fn log_dir() -> PathBuf {
     hermes_home().join("logs")
 }
@@ -103,9 +127,10 @@ pub fn bootstrap_cache_dir() -> PathBuf {
 
 /// Stable location the installer copies itself to after a successful install.
 /// The desktop app re-invokes this with `--update`, and the start-menu /
-/// desktop shortcuts can point users back to it. Lives directly under
-/// HERMES_HOME so it survives repo checkout deletion (unlike anything under
-/// hermes-agent/).
+/// desktop shortcuts can point users back to it. Lives directly under the INSTALL
+/// root (not HERMES_HOME, which is the data root or a profile) so it survives
+/// repo checkout deletion (unlike anything under hermes-agent/) and stays machine
+/// payload rather than user data.
 ///
 /// On Windows this is `%LOCALAPPDATA%\hermes\hermes-setup.exe`; on other
 /// platforms the extension differs but the directory is the same.
@@ -115,7 +140,7 @@ pub fn installer_dest() -> PathBuf {
     } else {
         "hermes-setup"
     };
-    hermes_home().join(name)
+    install_root().join(name)
 }
 
 /// Marker the updater writes for the duration of an in-app update and removes
@@ -124,16 +149,16 @@ pub fn installer_dest() -> PathBuf {
 /// mid-update re-locks the venv shim and triggers `force_kill_other_hermes`,
 /// which then kills that legitimate backend in a respawn loop (#50238).
 ///
-/// Lives directly under the profile-tree ROOT (`hermes_root`), never a
-/// `profiles/<name>` home: it is one host-wide lock shared with
-/// `hermes_cli/update_lock.py` and the Electron gate, so a profile-scoped
-/// HERMES_HOME must not split it into a second, unguarded file.
+/// Lives directly under HERMES_HOME (the DATA root), like the marker the shell
+/// hand-off writes — it has no per-profile dependency, it is one signal for the
+/// whole user-data model, so the Electron desktop (which resolves HERMES_HOME
+/// identically and pins it into the updater's env) agrees on the exact path.
 pub fn update_in_progress_marker() -> PathBuf {
     hermes_root().join(".hermes-update-in-progress")
 }
 
-/// Copy the currently-running installer binary to `installer_dest()` so it's
-/// available for future `--update` runs and shortcut launches.
+/// Copy the currently-running installer binary to `installer_dest()` (the INSTALL
+/// root) so it's available for future `--update` runs and shortcut launches.
 ///
 /// No-ops (returns Ok) when the running exe is ALREADY the destination — which
 /// is exactly the case during an `--update` run (the desktop launched us FROM
@@ -167,7 +192,7 @@ pub fn copy_self_to_hermes_home() -> std::io::Result<()> {
     }
     std::fs::copy(&src, &dest)?;
     repair_macos_installer_helper(&dest);
-    tracing::info!(?src, ?dest, "copied installer to HERMES_HOME");
+    tracing::info!(?src, ?dest, "copied installer to the install root");
     Ok(())
 }
 

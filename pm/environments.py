@@ -14,7 +14,7 @@ import re
 import shlex
 from pathlib import Path
 
-from hermes_constants import get_default_hermes_root, project_venv_dir
+from hermes_constants import get_install_root_dir, project_venv_dir
 
 
 def install_key(project_root: Path) -> str:
@@ -22,16 +22,35 @@ def install_key(project_root: Path) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 
 
-def dependency_home_root() -> Path:
-    """Scope dependency state like a process launched in the active home."""
+def _scoped_data_root() -> Path:
+    """The data root the current process is scoped to, or the install root unscoped."""
     from hermes_constants import get_default_hermes_root, get_hermes_home_override
 
     override = get_hermes_home_override()
-    return get_default_hermes_root(home=override) if override else get_default_hermes_root()
+    return get_default_hermes_root(home=override) if override else get_install_root_dir()
+
+
+def plugin_profiles_root() -> Path:
+    """Root holding the profile homes whose plugin/memory selection PM resolves for.
+    Plugin discovery and dependency publication must agree on this root (a bound profile scope redirects)."""
+    return _scoped_data_root() / "profiles"
+
+
+def dependency_home_boundary() -> Path:
+    """Root under which a home counts as PM-managed, for ownership/containment checks.
+
+    Machine payload must NOT ride this resolver: ``installs`` anchors on the install root."""
+    return _scoped_data_root()
+
+
+def dependency_home_root() -> Path:
+    """Compat alias for :func:`dependency_home_boundary`; frozen in old_updater_surface.json."""
+    return dependency_home_boundary()
 
 
 def installs_root() -> Path:
-    return dependency_home_root() / "installs"
+    """Per-install dependency payload, on the INSTALL root (machine payload, not per-profile)."""
+    return get_install_root_dir() / "installs"
 
 
 def install_state_dir(project_root: Path) -> Path:
@@ -233,10 +252,10 @@ def store_root(project_root: Path, *, honor_runtime_override: bool = True) -> Pa
             try:
                 data = json.loads(stamp.read_text(encoding="utf-8-sig"))
             except (OSError, ValueError):
-                return _unstamped_store(root)
+                return get_install_root_dir() / "tools"
             value = data.get("runtimeDir") if isinstance(data, dict) else None
-            return Path(value).resolve() if value else _unstamped_store(root)
-    return get_default_hermes_root() / "tools"
+            return Path(value).resolve() if value else get_install_root_dir() / "tools"
+    return get_install_root_dir() / "tools"
 
 
 def _unstamped_store(project_root: Path) -> Path:

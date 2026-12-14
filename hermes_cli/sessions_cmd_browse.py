@@ -5,6 +5,7 @@ from typing import Optional
 
 from hermes_cli.timefmt import relative_time as _relative_time
 from hermes_state_errors import SessionActiveWriteGuardError
+from hermes_constants import get_hermes_category_path
 
 
 def _session_status_tag(status: Optional[str]) -> str:
@@ -256,7 +257,7 @@ def _session_browse_picker(sessions: list, session_db=None) -> Optional[str]:
     def _delete_session(session_id: str) -> bool:
         try:
             from hermes_cli.sessions_cmd import get_hermes_home
-            sessions_dir = get_hermes_home() / "sessions"
+            sessions_dir = get_hermes_category_path("sessions")
         except Exception:
             sessions_dir = None
         try:

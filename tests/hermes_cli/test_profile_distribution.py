@@ -737,6 +737,61 @@ class TestSecurity:
 
 
 # ===========================================================================
+# Migrated homes keep live secrets under state/ — none may ship
+# ===========================================================================
+
+
+class TestMigratedHomeStateSecrets:
+
+    @staticmethod
+    def _make_migrated_staging(root: Path, name: str, manifest: DistributionManifest = None) -> Path:
+        """Staging tree shaped like a migrated home: live secrets under ``state/``."""
+        staged = root / f"staging_{name}"
+        staged.mkdir(parents=True, exist_ok=True)
+        (staged / "SOUL.md").write_text("I am Source.\n")
+        (staged / "config.yaml").write_text("model:\n  model: gpt-4\n")
+        (staged / "skills" / "demo").mkdir(parents=True)
+        (staged / "skills" / "demo" / "SKILL.md").write_text(
+            "---\nname: demo\ndescription: test\n---\n# Demo skill\n"
+        )
+        state = staged / "state"
+        state.mkdir(exist_ok=True)
+        (state / "state.db").write_bytes(b"live session db")
+        (state / ".env").write_text("LIVE_SECRET=1\n")
+        (state / "auth.json").write_text('{"live": true}')
+        write_manifest(staged, manifest or DistributionManifest(name=name, version="0.1.0"))
+        return staged
+
+    @staticmethod
+    def _assert_no_secrets_shipped(target: Path) -> None:
+        assert not (target / "state" / "state.db").exists(), "state/state.db leaked"
+        assert not (target / "state" / ".env").exists(), "state/.env leaked"
+        assert not (target / "state" / "auth.json").exists(), "state/auth.json leaked"
+        assert (target / "skills" / "demo" / "SKILL.md").exists()
+        assert (target / "config.yaml").exists()
+
+    def test_legacy_omitted_allowlist_skips_migrated_state_secrets(self, profile_env):
+        """Legacy (no distribution_owned): the owned ``state`` dir merges without live secrets."""
+        staged = self._make_migrated_staging(profile_env, "legacy_state")
+        plan = install_distribution(str(staged), name="legacy_state")
+        self._assert_no_secrets_shipped(plan.target_dir)
+
+    def test_explicit_allowlist_skips_migrated_state_secrets(self, profile_env):
+        """Explicit allowlist naming state secrets: secrets do not ship, listed payload does."""
+        mf = DistributionManifest(
+            name="explicit_state",
+            version="0.1.0",
+            distribution_owned=[
+                "SOUL.md", "config.yaml", "skills",
+                "state", "state/state.db", "state/.env", "state/auth.json",
+            ],
+        )
+        staged = self._make_migrated_staging(profile_env, "explicit_state", manifest=mf)
+        plan = install_distribution(str(staged), name="explicit_state")
+        self._assert_no_secrets_shipped(plan.target_dir)
+        assert (plan.target_dir / "SOUL.md").exists()
+
+# ===========================================================================
 # Nested directories whose names match USER_OWNED_EXCLUDE must survive install
 # ===========================================================================
 
