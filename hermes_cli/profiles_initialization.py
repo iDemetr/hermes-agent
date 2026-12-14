@@ -8,8 +8,8 @@ def finish_profile_layout(profile_dir: Path, *, no_skills: bool, clone_all: bool
                            description: Optional[str], soul: Optional[str] = None) -> None:
     """Seed files a fresh profile owns from day one; runs on the staging tree before publish."""
     from hermes_cli.profiles import (
-        _seed_file_if_missing, _PLACEHOLDER_ENV, NO_BUNDLED_SKILLS_MARKER,
-        _migrate_profile_config_if_outdated, write_profile_meta,
+        _seed_file_if_missing, _PLACEHOLDER_ENV, _migrate_profile_config_if_outdated,
+        no_bundled_skills_marker_path, write_profile_meta,
     )
     from hermes_constants import get_hermes_home_path
     if soul is not None:
@@ -32,7 +32,7 @@ def finish_profile_layout(profile_dir: Path, *, no_skills: bool, clone_all: bool
     # (the feature still works via the empty skills/ dir if this fails).
     if no_skills:
         _seed_file_if_missing(
-            profile_dir / NO_BUNDLED_SKILLS_MARKER,
+            no_bundled_skills_marker_path(profile_dir),
             "This profile opted out of bundled-skill seeding (`hermes profile create --no-skills`).\n"
             "Delete this file to re-enable sync on the next `hermes update`.\n",
         )
