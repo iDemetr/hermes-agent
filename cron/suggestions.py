@@ -17,7 +17,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from hermes_constants import get_hermes_home
+from hermes_constants import get_hermes_deep_path, get_hermes_home
 from hermes_time import now as _hermes_now
 from utils import atomic_json_write
 
@@ -43,7 +43,8 @@ _STATUS_DISMISSED = "dismissed"
 
 
 def _current_suggestions_file() -> Path:
-    return SUGGESTIONS_FILE or (get_hermes_home().resolve() / "cron" / "suggestions.json")
+    return SUGGESTIONS_FILE or get_hermes_deep_path(
+        "cron/suggestions.json", home=get_hermes_home()).resolve()
 
 
 def _ensure_dir() -> None:

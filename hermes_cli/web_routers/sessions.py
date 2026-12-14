@@ -27,6 +27,7 @@ from hermes_cli.web_models import (
 from hermes_cli.web_routers._common import (
     CORRUPT_STORE_DETAIL, corrupt_store_as_status, log as _log, destructive_profile, http_failure,
 )
+from hermes_constants import profile_home_for_store, get_hermes_category_path
 from hermes_state import is_malformed_db_error
 from hermes_state_errors import SessionActiveWriteGuardError, StateDbReplacedError, is_transient_sqlite_error
 from hermes_state_health import STORAGE_CORRUPT, note_storage_error, storage_state
@@ -112,7 +113,7 @@ def _prune_sessions(body: SessionPrune):
                 "oldest_started_at": min(r["started_at"] for r in rows) if rows else None,
                 "newest_started_at": max(r["started_at"] for r in rows) if rows else None,
                 "sessions": [{k: r.get(k) for k in _PRUNE_ROW_KEYS} for r in rows]}
-        sessions_dir = profile_home / "sessions"
+        sessions_dir = get_hermes_category_path("sessions", home=profile_home)
         removed = db.prune_sessions(
             sessions_dir=sessions_dir if sessions_dir.exists() else None,
             exclude_active_write_guards=True, **filters)
@@ -206,8 +207,9 @@ def get_sessions(
             # Source scoping: the desktop splits recents (exclude=cron) from
             # the cron-jobs section (source=cron) into two independent lists.
             source_list = _csv(sources)
+            # ``profile_home_for_store``, not ``.parent``: the parent is the ``state`` category.
             include_subagents, exclude_list = subagent_listing_scope(
-                Path(db.db_path).parent, source=source or None, sources=source_list or None,
+                profile_home_for_store(Path(db.db_path)), source=source or None, sources=source_list or None,
                 exclude_sources=_csv(exclude_sources) or None)
             scope = dict(
                 source=source or None, sources=source_list or None,
