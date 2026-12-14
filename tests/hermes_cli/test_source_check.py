@@ -511,7 +511,7 @@ def two_profiles(installation, tmp_path, monkeypatch):
     Named and not loose directories: ``get_default_hermes_root`` only normalises a
     ``profiles/<name>`` path up to its root.
     """
-    root, linked, home, base, head, responses, requests, git = installation
+    root, linked, _home, base, head, responses, requests, git = installation
     data = tmp_path / "data"
     first, second = data / "profiles" / "alpha", data / "profiles" / "beta"
     first.mkdir(parents=True)
@@ -528,7 +528,7 @@ def test_profiles_that_configure_the_same_thing_share_one_memo(two_profiles):
     """
     from hermes_cli.source_check import check_for_updates
 
-    root, linked, first, second, base, head, responses, requests, git = two_profiles
+    root, _linked, first, second, _base, head, responses, requests, _git = two_profiles
     responses["/repos/fixture/fork/commits/main"] = (200, head)
 
     assert check_for_updates(install_root=root, home=first)["behind"] == 0
@@ -551,7 +551,7 @@ def test_profiles_on_different_channels_do_not_share_a_memo(two_profiles):
     """
     from hermes_cli.source_check import check_for_updates
 
-    root, linked, first, second, base, head, responses, requests, git = two_profiles
+    root, _linked, first, second, _base, head, responses, requests, _git = two_profiles
     mine, theirs = "mine-" + uuid4().hex[:12], "theirs-" + uuid4().hex[:12]
     for name in (mine, theirs):
         responses[f"/releases/channels/{name}.json"] = (200, source_channel(name, "fixture/fork"))
