@@ -18,6 +18,7 @@ from unittest.mock import patch, MagicMock
 
 import hermes_yaml as yaml
 import pytest
+import tui_gateway.server as srv
 
 from hermes_cli import profiles
 from hermes_cli.profiles import (
@@ -141,6 +142,7 @@ class TestCreateProfile:
     """Tests for create_profile()."""
 
 
+    @pytest.mark.platforms("posix")
     def test_seeds_placeholder_env_file(self, profile_env):
         """Fresh profiles get their own .env (owner-only) so channel/env
         writes are profile-scoped from day one instead of falling through
@@ -514,6 +516,7 @@ class TestBackfillProfileEnvs:
     gives pre-#44792 profiles (created before .env seeding) their own
     .env, copied from the default install so credentials don't break."""
 
+    @pytest.mark.platforms("posix")
     def test_copies_default_env_into_envless_profiles(self, profile_env):
         import stat
         tmp_path = profile_env
@@ -878,7 +881,6 @@ class TestListProfiles:
         from one background refresh per profile per recheck window (#114041). Control: the
         synchronous ``list_profiles()`` still walks and reports the fresh number."""
         import threading
-        import tui_gateway.server as srv
 
         skills = profile_env / ".hermes" / "profiles" / "default" / "skills" / "cat"
         for i in range(3):
@@ -1074,6 +1076,7 @@ class TestAliasCollision:
 class TestWrapperScript:
     """Tests for create_wrapper_script() and remove_wrapper_script()."""
 
+    @pytest.mark.platforms("posix")
     def test_creates_sh_on_posix(self, profile_env, monkeypatch):
         monkeypatch.setattr("hermes_cli.profiles.shutil.which", lambda name: "/opt/hermes/bin/hermes")
         from hermes_cli.profiles import create_wrapper_script
@@ -1155,11 +1158,11 @@ class TestFindAliasForProfile:
             list_profiles,
         )
         create_profile("steve", no_alias=True)
-        create_wrapper_script("qiaobusi", target="steve")
+        wrapper = create_wrapper_script("qiaobusi", target="steve")
+        assert wrapper is not None
         info = next(p for p in list_profiles() if p.name == "steve")
         assert info.alias_name == "qiaobusi"
-        assert info.alias_path is not None
-        assert info.alias_path.name == "qiaobusi"
+        assert info.alias_path == wrapper
 
 
 # ===================================================================
