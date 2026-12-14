@@ -58,7 +58,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, Future
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 # The CI lane selector owns the platforms() spec resolver; share it so the
 # "skipped on this host" note and the lanes can never disagree.
@@ -464,7 +464,6 @@ def _kill_tree(proc: subprocess.Popen, pgid: int | None = None) -> None:
 
     if sys.platform == "win32":
         try:
-            
             subprocess.run(
                 ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
                 stdout=subprocess.DEVNULL,
@@ -958,7 +957,7 @@ def _load_durations(repo_root: Path) -> dict[str, float]:
 
 
 def _estimated_seconds(
-    files: List[Path], durations: dict[str, float], repo_root: Path
+    files: list[Path], durations: dict[str, float], repo_root: Path
 ) -> float:
     """Summed serial seconds this file set is expected to take.
 
@@ -1366,11 +1365,7 @@ def main() -> int:
     OUR_FLAGS = {
         "-h", "--help", "-j", "--jobs", "--paths", "--include-integration",
         "--file-timeout", "--file-retries", "--slice", "--generate-slices", "--files",
-
         "--files-from", "--fail-on-skip", "--allow-big-suite", "--time-budget",
-
-        "--files-from", "--fail-on-skip", "--allow-big-suite", "--time-budget",
-
     }
     # pytest short flags that consume the NEXT token as their value.
     PYTEST_VALUE_FLAGS = {"-k", "-m", "-p", "-o", "-c", "-r", "-W"}
