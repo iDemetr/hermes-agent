@@ -436,12 +436,12 @@ def _resolve_profile_db(profile: str):
     if profile is None or not str(profile).strip():
         return None
     from hermes_cli import profiles as profiles_mod
-    from hermes_state import SessionDB
+    from hermes_state import SessionDB, default_db_path_for
     canon = profiles_mod.normalize_profile_name(profile)
     profiles_mod.validate_profile_name(canon)
     if not profiles_mod.profile_exists(canon):
         raise ValueError(f"profile '{canon}' does not exist")
-    return SessionDB(db_path=profiles_mod.get_profile_dir(canon) / "state.db", read_only=True)
+    return SessionDB(db_path=default_db_path_for(profiles_mod.get_profile_dir(canon)), read_only=True)
 
 
 def _read_session(db, session_id: str, head: int = 20, tail: int = 10, link_profile: str | None = None) -> str:
@@ -605,7 +605,7 @@ def session_search(query: str = "", role_filter: str | None = None, limit: int =
     """Run session search, closing DBs opened here. Positional order is frozen for old callers;
     new parameters are appended after ``detail``."""
     from hermes_constants import get_hermes_home
-    from hermes_state import SessionDB, format_session_db_unavailable
+    from hermes_state import SessionDB, default_db_path_for, format_session_db_unavailable
     from hermes_state_registry import release_or_close
     owned_dbs: list[Any] = []
     # A raw `@session:<profile>/<id>` link as session_id: ids never contain "/", so
@@ -628,7 +628,7 @@ def session_search(query: str = "", role_filter: str | None = None, limit: int =
         owned_dbs.append(profile_db)
     if db is None:
         db = _quiet(
-            lambda: SessionDB(db_path=get_hermes_home() / "state.db", read_only=True),
+            lambda: SessionDB(db_path=default_db_path_for(get_hermes_home()), read_only=True),
             None, "SessionDB unavailable for session_search",
         )
         if db is None:

@@ -87,7 +87,7 @@ def detect_capabilities(env: dict | None = None) -> dict:
     env = os.environ if env is None else env
     home = paths.hermes_home()
     google = (
-        (home / "google_token.json").exists()
+        paths.google_token_path(home).exists()
         or (home / "skills" / "productivity" / "google-workspace").exists()
         or (home / "skills" / "google-workspace").exists()
     )

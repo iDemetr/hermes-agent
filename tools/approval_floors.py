@@ -16,6 +16,7 @@ import uuid
 from tools import approval_context as _ctx
 from tools.approval_detection import (
     _MALFORMED_EXEC_DESCRIPTION, _PARSER_LIMIT_DESCRIPTION, _deny_command_variants)
+from hermes_constants import get_hermes_category_path
 
 logger = logging.getLogger("tools.approval")
 
@@ -61,7 +62,7 @@ def _save_blocked_payload(command: str) -> str | None:
     back to write_file)."""
     try:
         from hermes_constants import get_hermes_home
-        script_dir = get_hermes_home() / "cache" / "blocked-scripts"
+        script_dir = get_hermes_category_path("cache") / "blocked-scripts"
         script_dir.mkdir(parents=True, exist_ok=True)
         # Opportunistic cleanup: blocked payloads older than 7 days.
         cutoff = time.time() - 7 * 86400

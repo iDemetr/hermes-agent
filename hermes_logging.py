@@ -21,7 +21,8 @@ from time import monotonic as _monotonic
 from typing import Optional, Sequence
 
 from hermes_constants import (
-    get_config_path, get_hermes_home, mkdir_under_hermes_home, named_profile_is_deleted,
+    get_config_path, get_hermes_home, get_hermes_home_path, mkdir_under_hermes_home, named_profile_is_deleted,
+    get_hermes_category_path,
 )
 
 # setup_logging() is idempotent: a second call is a no-op unless ``force=True``.
@@ -366,7 +367,7 @@ def setup_logging(
     global _logging_initialized
     global _fallback_warned
     home = hermes_home or get_hermes_home()
-    log_dir = mkdir_under_hermes_home(home / "logs")
+    log_dir = mkdir_under_hermes_home(get_hermes_category_path("logs", home=home))
 
     # Stdout is block-buffered when piped (no TTY); line-buffer it so a
     # headless supervisor's log stream tracks the agent loop incrementally
@@ -399,11 +400,14 @@ def setup_logging(
         ("gateway.log", logging.INFO, 5 * 1024 * 1024, 3, "gateway"),
         ("gui.log", logging.INFO, 10 * 1024 * 1024, 5, "gui"),
     )
+    # ``gateway.log`` is a declared ``logs``-category entry; the other three are bare names.
+    gateway_log = get_hermes_home_path("gateway.log", category="logs", home=home)
     for filename, lvl, size, count, component in handler_specs:
         if component is not None and mode != component:
             continue
         _add_rotating_handler(
-            log_dir / filename, level=lvl, max_bytes=size, backup_count=count,
+            gateway_log if filename == "gateway.log" else log_dir / filename,
+            level=lvl, max_bytes=size, backup_count=count,
             formatter=RedactingFormatter(_LOG_FORMAT),
             log_filter=_ComponentFilter(COMPONENT_PREFIXES[component]) if component else None,
         )
@@ -707,7 +711,7 @@ class _ProfileRoutingFileHandler(logging.Handler):
         # handler's lock and closes it (``close`` takes ``_profile_handlers_lock``). Holding
         # either router lock here deadlocked the QueueListener against ``dictConfig`` (T23).
         built = _new_file_handler(
-            home / "logs" / self._filename, level=self.level, max_bytes=self._max_bytes,
+            get_hermes_category_path("logs", home=home) / self._filename, level=self.level, max_bytes=self._max_bytes,
             backup_count=self._backup_count, formatter=self.formatter,
         )
         built._skip_write_when_dir_missing = home != self._default_home

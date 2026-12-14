@@ -84,7 +84,14 @@ _HANDLE_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
 
 
 def relay_root(root: Path | str) -> Path:
-    return Path(root) / RELAY_DIR_NAME
+    """The one place this module's directory name is spelled.
+
+    ``bot_relay`` is a DATA-root entry the contract places at ``platforms/relay``; a *root* that
+    is not the data root keeps the plain join.
+    """
+    from hermes_constants import get_data_root_path
+
+    return get_data_root_path(RELAY_DIR_NAME, category="platforms", root=Path(root))
 
 
 def _ensure_dirs(root: Path | str) -> Path:

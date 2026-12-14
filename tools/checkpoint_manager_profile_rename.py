@@ -1,7 +1,6 @@
 """Rekey profile-local checkpoint projects after a named profile directory moves (#112973).
 
-The checkpoint store lives under ``HERMES_HOME/checkpoints`` and therefore moves with a renamed
-profile, but project identity inside it (ref, ``projects/<hash>.json``, agent-write ledger) is a
+The checkpoint store lives under ``HERMES_HOME/backups/checkpoints``; project identity inside it is a
 hash of the absolute workdir. Every workdir beneath the profile home gets a new hash after the
 rename, so its history stays on disk yet unreachable from the new path until it is rekeyed here.
 """
@@ -16,6 +15,7 @@ from typing import Dict
 
 from tools import checkpoint_manager as cm
 from tools import checkpoint_maintenance as maintenance
+from hermes_constants import get_hermes_home_path
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +85,7 @@ def migrate_profile_checkpoint_projects(old_profile_dir: Path, new_profile_dir: 
     """
     old_root = cm._normalize_path(str(old_profile_dir))
     new_root = cm._normalize_path(str(new_profile_dir))
-    store = cm._store_path(new_root / "checkpoints")
+    store = cm._store_path(get_hermes_home_path("checkpoints", category="backups", home=new_profile_dir))
     result = {"scanned": 0, "migrated": 0, "errors": 0}
     if not cm._store_has_head(store):
         return result

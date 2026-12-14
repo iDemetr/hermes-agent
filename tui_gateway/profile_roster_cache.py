@@ -41,7 +41,13 @@ _UI_META_CACHE: dict[str, tuple[tuple, dict]] = {}
 _READER_SESSION_CACHE: dict[tuple, tuple[tuple, dict]] = {}
 _MAX_ENTRIES = 512
 
-_STORE_FILES = ("state.db", "state.db-wal")
+
+def _store_paths(profile_path: "str | Path") -> tuple[Path, Path]:
+    """The profile's session store plus its ``-wal``, both from ONE ladder answer (sidecar adjacent)."""
+    from hermes_state import default_db_path_for
+
+    db = default_db_path_for(profile_path)
+    return db, db.with_name(db.name + "-wal")
 
 
 def _file_parts(path: Path, *, with_inode: bool = False) -> Optional[tuple]:
@@ -54,13 +60,18 @@ def _file_parts(path: Path, *, with_inode: bool = False) -> Optional[tuple]:
 
 def _cached(cache: dict, key: str, signature: Optional[tuple], compute: Callable[[], dict],
             copier: Callable[[dict], dict]) -> dict[str, Any]:
-    """``compute()``'s fields, reused while *signature* holds. No signature means no cache."""
+    """``compute()``'s fields reused while *signature* holds; None = no cacheable (degraded) answer.
+
+    No signature means no cache; a degraded result drops any memo so it does not pin a blank row."""
     if signature is None:
         return compute()
     hit = cache.get(key)
     if hit is not None and hit[0] == signature:
         return copier(hit[1])
     fields = compute()
+    if fields is None:
+        cache.pop(key, None)
+        return None
     if len(cache) >= _MAX_ENTRIES:
         cache.clear()
     cache[key] = (signature, copier(fields))
@@ -74,7 +85,7 @@ def store_signature(profile_path: str | Path) -> Optional[tuple]:
     mtime is fresh enough that a same-tick, same-size WAL rewrite could still hide behind it.
     """
     base = Path(profile_path)
-    parts = [p for p in (_file_parts(base / name) for name in _STORE_FILES) if p is not None]
+    parts = [p for p in (_file_parts(path) for path in _store_paths(base)) if p is not None]
     # Our own read-only open creates an EMPTY -wal sidecar on a store that never had one; it
     # carries no frames, so it must not read as "the store moved" on the very next poll.
     parts = [p for p in parts if not (p[0].endswith("-wal") and p[2] == 0)]
@@ -88,8 +99,10 @@ def profile_yaml_signature(profile_dir: str | Path) -> Optional[tuple]:
     return _file_parts(Path(profile_dir) / "profile.yaml", with_inode=True)
 
 
-def cached_session_fields(profile_path: str | Path, compute: Callable[[], dict]) -> dict[str, Any]:
-    """``compute()``'s fields, reused while the profile's session store has not moved."""
+def cached_session_fields(profile_path: "str | Path", compute: Callable[[], dict]) -> Optional[dict]:
+    """``compute()``'s fields, reused while the profile's session store has not moved.
+
+    None when compute() reports a degraded read (see :func:`_cached`)."""
     return _cached(_SESSION_CACHE, str(profile_path), store_signature(profile_path), compute, dict)
 
 

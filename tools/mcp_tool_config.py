@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 from hermes_cli.stderr_timestamp import stamp_line, timestamp
 from tools.mcp_tool_common import _env_ref_name, _prepend_path
+from hermes_constants import get_hermes_category_path
 
 logger = logging.getLogger("tools.mcp_tool")
 
@@ -33,7 +34,7 @@ def _get_mcp_stderr_log() -> Any:
         fh = _mcp_stderr_log_fh.get(home_key)
         if fh is None or fh.closed:
             try:
-                log_dir = get_hermes_home() / "logs"
+                log_dir = get_hermes_category_path("logs")
                 mkdir_under_hermes_home(log_dir)
                 # Line-buffered so output lands promptly; errors="replace" tolerates garbled binary.
                 fh = open(log_dir / "mcp-stderr.log", "a", encoding="utf-8", errors="replace", buffering=1)
@@ -523,7 +524,7 @@ def _packaged_npx_entry(command: str, args: list) -> Optional[tuple]:
     name = (f"{scope}/" if scope else "") + base
     from hermes_constants import get_hermes_home
 
-    prefix = Path(get_hermes_home()) / "cache" / "mcp-npx" / hashlib.sha256(spec.encode()).hexdigest()[:16]
+    prefix = get_hermes_category_path("cache") / "mcp-npx" / hashlib.sha256(spec.encode()).hexdigest()[:16]
     manifest = prefix / "node_modules" / name / "package.json"
     exact = re.fullmatch(r"\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?", version) is not None
     if not (exact and manifest.is_file()):

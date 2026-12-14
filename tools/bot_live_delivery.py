@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from hermes_cli.active_sessions import _FileLock
+from hermes_constants import get_hermes_category_path
 
 log = logging.getLogger(__name__)
 
@@ -31,11 +32,12 @@ _TERMINAL = frozenset({"settled", "failed", "cancelled", "ambiguous"})
 
 def _bot_chat_tip(home: Path) -> str | None:
     """Current Bot Chat tip id, or None when the profile has no store or no Bot Chat yet."""
-    from hermes_state import SessionDB
+    from hermes_state import SessionDB, default_db_path_for  # ladder follows state.db across the relocation
 
-    if not (home / 'state.db').is_file():
+    db_path = default_db_path_for(home)
+    if not db_path.is_file():
         return None
-    db = SessionDB(db_path=home / 'state.db', read_only=True)
+    db = SessionDB(db_path=db_path, read_only=True)
     try:
         row = db.get_session_by_title('Bot Chat')
         return db.get_compression_tip(row['id']) if row else None
@@ -55,7 +57,7 @@ def find_canonical_live_owner(profile_home: Path | str) -> dict[str, Any] | None
     discovery = discover_gateway_endpoint(home, timeout=5)
     if discovery.state != 'ready' or discovery.endpoint is None:
         raise ValueError('profile authority is not ready')
-    if not (home / 'state.db').is_file():
+    if not default_db_path_for(home).is_file():
         return None
     tip = _bot_chat_tip(home)
     return dict(profile_home=str(home), session_id=tip or '', canonical=True,
@@ -116,7 +118,7 @@ def _delivery_id(value: str) -> str:
 
 
 def _root(home: Path | str) -> Path:
-    return Path(home).resolve() / "runtime" / DELIVERY_DIR_NAME
+    return get_hermes_category_path("runtime", home=Path(home).resolve()) / DELIVERY_DIR_NAME
 
 
 def has_mailbox(profile_home: Path | str) -> bool:

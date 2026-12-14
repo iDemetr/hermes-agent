@@ -48,6 +48,7 @@ from pathlib import Path
 from typing import Any
 
 from providers.base import ProviderProfile
+from hermes_constants import get_hermes_category_path
 
 logger = logging.getLogger(__name__)
 
@@ -359,7 +360,7 @@ def _plugin_dir_stamps(home: Path) -> tuple:
             return os.stat(path).st_mtime_ns
         except OSError:
             return None
-    return (stamp(home / "plugins"), stamp(home / "plugins" / "model-providers"))
+    return (stamp(get_hermes_category_path("plugins", home=home)), stamp(get_hermes_category_path("plugins", home=home) / "model-providers"))
 
 
 def _user_plugins_dir() -> Path | None:
@@ -367,7 +368,7 @@ def _user_plugins_dir() -> Path | None:
     try:
         from hermes_constants import get_hermes_home
 
-        d = get_hermes_home() / "plugins" / "model-providers"
+        d = get_hermes_category_path("plugins") / "model-providers"
         return d if d.is_dir() else None
     except Exception:
         return None
@@ -383,7 +384,7 @@ def _installed_plugins_dir() -> Path | None:
     try:
         from hermes_constants import get_hermes_home
 
-        d = get_hermes_home() / "plugins"
+        d = get_hermes_category_path("plugins")
         return d if d.is_dir() else None
     except Exception:
         return None
