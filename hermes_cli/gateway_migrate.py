@@ -822,7 +822,12 @@ def format_update_warning(plan: MigrationPlan, auto_blockers: list[str]) -> list
 
 
 def _manifest_path(default_home: Path) -> Path:
-    return default_home / MANIFEST_NAME
+    """Where an in-flight migration is recorded: ``<default home>/state/`` per the contract.
+
+    Not disposable: a re-run resumes from this manifest; losing it restarts the migration."""
+    from hermes_constants import get_hermes_home_path
+
+    return get_hermes_home_path(MANIFEST_NAME, category="state", home=default_home)
 
 
 def _read_manifest(default_home: Path) -> Optional[dict]:
@@ -860,9 +865,10 @@ def _write_manifest(default_home: Path, data: dict) -> None:
 def _reconcile_standalone_runtime(default_home: Path, secondary_names: set[str]) -> None:
     """Remove only status owned by multiplexing, without re-stamping gateway identity."""
     from gateway.status import read_runtime_status
+    from hermes_constants import get_hermes_home_path
     from utils import atomic_json_write
 
-    path = default_home / "gateway_state.json"
+    path = get_hermes_home_path("gateway_state.json", category="state", home=default_home)
     runtime = read_runtime_status(path)
     if runtime is None:
         return

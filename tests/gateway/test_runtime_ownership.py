@@ -7,6 +7,34 @@ import sys
 import pytest
 
 
+def test_live_runtime_owner_reads_gateway_pid_under_runtime_on_a_migrated_home(
+    tmp_path, monkeypatch,
+):
+    """The owner probe asks the contract by NAME and validates the record against the HOME,
+    not the file's parent: ``<home>/runtime`` is not a profile."""
+    import json
+
+    from gateway import runtime_ownership, status
+
+    home = tmp_path / "home"
+    (home / "runtime").mkdir(parents=True)
+    (home / "runtime" / "gateway.pid").write_text(json.dumps({
+        "pid": os.getpid(),
+        "kind": "hermes-gateway",
+        "argv": ["python", "-m", "hermes_cli.main", "gateway"],
+        "start_time": 123,
+        "hermes_home": str(home),
+    }), encoding="utf-8")
+    assert not (home / "gateway.pid").exists()
+
+    monkeypatch.setattr(status, "is_gateway_runtime_lock_active", lambda lock_path=None: True)
+    monkeypatch.setattr(status, "_pid_exists", lambda pid: True)
+    monkeypatch.setattr(status, "_get_process_start_time", lambda pid: 123)
+    monkeypatch.setattr(status, "_read_process_cmdline", lambda pid: None)
+
+    assert runtime_ownership.live_runtime_owner(home) == os.getpid()
+
+
 @pytest.mark.platforms("linux")
 def test_losing_start_never_constructs_writable_runner(tmp_path):
     from gateway.status import acquire_gateway_runtime_lock, release_gateway_runtime_lock

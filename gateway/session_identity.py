@@ -73,7 +73,8 @@ class RoutingIdentity:
 
     @property
     def store_path(self) -> Path:
-        return self.runtime_home / "state.db"
+        from hermes_state import default_db_path_for
+        return default_db_path_for(self.runtime_home)
 
     @property
     def session_key_profile(self) -> Optional[str]:

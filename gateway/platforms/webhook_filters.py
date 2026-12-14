@@ -11,6 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Callable, Optional
+from hermes_constants import get_hermes_category_path
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +43,7 @@ def _resolve_script_path(script_value: Any) -> tuple[Optional[Path], Optional[st
     if not isinstance(script_value, str) or not script_value.strip():
         return None, "script path is empty"
     from hermes_constants import get_hermes_home
-    scripts_root = (get_hermes_home() / "scripts").resolve()
+    scripts_root = (get_hermes_category_path("scripts")).resolve()
     raw_text = os.path.expandvars(script_value.strip())
     if raw_text == "~/.hermes" or raw_text.startswith("~/.hermes/"):
         mapped = _resolve_profile_path(raw_text)

@@ -73,7 +73,13 @@ def multiplexer_serves_home(home: Path) -> Path | None:
         return gateway_home if verdict else None
     from gateway.status import read_runtime_status
     from hermes_cli.profiles import normalize_profile_name
-    served = (read_runtime_status(gateway_home / "gateway_state.json") or {}).get("served_profiles")
+    from hermes_constants import get_hermes_home_path
+    served = (
+        read_runtime_status(
+            get_hermes_home_path("gateway_state.json", category="state", home=gateway_home)
+        )
+        or {}
+    ).get("served_profiles")
     if not isinstance(served, list):
         return None
     names = {normalize_profile_name(str(p)) for p in served if p}

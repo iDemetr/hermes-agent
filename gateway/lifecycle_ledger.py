@@ -36,9 +36,23 @@ def _home_path(home: Optional[Path], *relative: str) -> Path:
     return (_process_hermes_home() if home is None else home).joinpath(*relative)
 
 
+def _state_db_path(home: Optional[Path]) -> Path:
+    """The session store a ``state.db`` OWNER opens: the store's own ladder, never a root join (HX014/D11).
+
+    Late import: gateway boot imports this module before ``hermes_state``."""
+    from hermes_state import default_db_path_for
+
+    return default_db_path_for(_process_hermes_home() if home is None else home)
+
+
 def get_lifecycle_sentinel_path(home: Optional[Path] = None) -> Path:
-    """Return ``<HERMES_HOME>/state/gateway.lifecycle.json``."""
-    return _home_path(home, "state", "gateway.lifecycle.json")
+    """The contract's path for the sentinel: ``<HERMES_HOME>/state/gateway.lifecycle.json``,
+    resolved by NAME through ``hermes_home_layout`` so relocation reaches all readers."""
+    from hermes_constants import get_hermes_home_path
+
+    return get_hermes_home_path(
+        "gateway.lifecycle.json", category="state", home=_home_path(home)
+    )
 
 
 def _now_iso() -> str:
@@ -98,7 +112,11 @@ def _write_sentinel(payload: dict[str, Any], home: Optional[Path]) -> None:
 def _append_exit_diag(record: dict[str, Any], home: Optional[Path]) -> None:
     """Append a JSON line to gateway-exit-diag.log (same format as the CLI's ``_exit_diag``)."""
     try:
-        path = _home_path(home, "logs", "gateway-exit-diag.log")
+        from hermes_constants import get_hermes_home_path
+
+        path = get_hermes_home_path(
+            "gateway-exit-diag.log", category="logs", home=_home_path(home)
+        )
         from hermes_constants import mkdir_under_hermes_home
 
         mkdir_under_hermes_home(path.parent)
@@ -245,7 +263,7 @@ def check_state_db_integrity(home: Optional[Path] = None, *, deadline_s: Optiona
     return ``"check-incomplete: exceeded <N>s"``.  ``deadline_s=None`` (default) is the
     historic unbounded behaviour -- the progress handler never aborts the PRAGMA.
     """
-    path = _home_path(home, "state.db")
+    path = _state_db_path(home)
     if not path.exists():
         return "absent"
     deadline_at: Optional[float] = None
@@ -370,7 +388,7 @@ def run_deferred_integrity_check(
     on-disk mode decides, not config; an undeterminable mode is skipped too.
     """
     try:
-        path = _home_path(home, "state.db")
+        path = _state_db_path(home)
         mode = _state_db_journal_mode(path) if path.exists() else "wal"
         if mode != "wal":
             verdict = (f"skipped: rollback-journal store (journal_mode={mode or 'unknown'}), "

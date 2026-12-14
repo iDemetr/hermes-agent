@@ -14,6 +14,8 @@ import sys
 import time
 from pathlib import Path
 
+from hermes_constants import get_hermes_home_path
+
 # A custom KeepAlive supervisor keeps its own respawn interval (launchd's is ~once per 10s,
 # per LAUNCHD_SUPERVISION_VERIFY_TIMEOUT); 15s matches _wait_for_launchd_service_pid's budget.
 SUPERVISED_REPLACEMENT_VERIFY_TIMEOUT = 15.0
@@ -43,7 +45,9 @@ def gateway_declares_external_supervisor(pid: int, home: Path | None = None) -> 
         return True
     argv = _capture_gateway_argv(pid)
     if argv is None:
-        record = read_runtime_status(home / "gateway_state.json") or {}
+        record = read_runtime_status(
+        get_hermes_home_path("gateway_state.json", category="state", home=home)
+    ) or {}
         argv = record.get("argv") if record.get("pid") == pid else None
     return bool(argv) and "--external-supervisor" in argv
 

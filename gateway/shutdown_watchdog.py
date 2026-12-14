@@ -41,8 +41,6 @@ DEFAULT_LOOP_WATCHDOG_TIMEOUT_S = 10.0
 # the loop it monitors) is fixed at the root by the off-loop heartbeat write + two-witness probe (#90502),
 # so the default stays tight for genuine wedges.
 DEFAULT_LOOP_WATCHDOG_MAX_STRIKES = 3
-_HEARTBEAT_RELATIVE = ("state", "gateway.heartbeat")
-_WATCHDOG_DUMP_RELATIVE = ("logs", "gateway-shutdown-watchdog.log")
 
 
 def _coerce_float(value: Any, default: float, floor: float = 0.0) -> float:
@@ -187,7 +185,11 @@ def _home(home: Optional[Path]) -> Path:
 
 
 def get_loop_heartbeat_path(home: Optional[Path] = None) -> Path:
-    return _home(home).joinpath(*_HEARTBEAT_RELATIVE)
+    """The contract's path for the heartbeat: ``<HERMES_HOME>/state/gateway.heartbeat``,
+    resolved by NAME through ``hermes_home_layout``."""
+    from hermes_constants import get_hermes_home_path
+
+    return get_hermes_home_path("gateway.heartbeat", category="state", home=_home(home))
 
 
 def get_loop_tick_socket_path(home: Optional[Path] = None, pid: Optional[int] = None) -> Path:
@@ -198,13 +200,24 @@ def get_loop_tick_socket_path(home: Optional[Path] = None, pid: Optional[int] = 
     Served by the gateway loop itself (see ``_tick_socket_handler``): an answer is direct proof that the
     loop is dispatching, which is exactly the property the heartbeat file lost when its write moved off-loop
     (#90502).
+
+    Spelled as a join, and deliberately NOT a ``hermes_home_layout`` row: it is a name
+    INSIDE a declared category rather than a home-root entry, and the contract's derived
+    table matches the home root only (see the note above ``_DERIVED_ENTRIES``). A
+    ``DerivedEntry`` cannot express ``<pid>`` varying inside a second-level path without a
+    mechanism the validator has no way to check, so there is nothing to declare here.
     """
     pid = int(pid if pid is not None else os.getpid())
     return _home(home) / "state" / f"gateway.loop-tick.{pid}.sock"
 
 
 def get_shutdown_watchdog_dump_path(home: Optional[Path] = None) -> Path:
-    return _home(home).joinpath(*_WATCHDOG_DUMP_RELATIVE)
+    """The contract's path for the dump: ``<HERMES_HOME>/logs/gateway-shutdown-watchdog.log``."""
+    from hermes_constants import get_hermes_home_path
+
+    return get_hermes_home_path(
+        "gateway-shutdown-watchdog.log", category="logs", home=_home(home)
+    )
 
 
 def write_loop_heartbeat(

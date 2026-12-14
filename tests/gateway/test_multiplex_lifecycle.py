@@ -92,8 +92,10 @@ class TestNamedProfileMultiplexerGuard:
         default_home.mkdir(parents=True, exist_ok=True)
         # Liveness is a verified identity (live PID + gateway command line + home), so this pytest
         # process stands in for the gateway by wearing a gateway command line.
-        (default_home / "gateway.pid").write_text(str(os.getpid()), encoding="utf-8")
-        (default_home / "gateway_state.json").write_text(json.dumps(
+        (default_home / "runtime").mkdir(exist_ok=True)
+        (default_home / "state").mkdir(exist_ok=True)
+        (default_home / "runtime" / "gateway.pid").write_text(str(os.getpid()), encoding="utf-8")
+        (default_home / "state" / "gateway_state.json").write_text(json.dumps(
             {"pid": os.getpid(), "hermes_home": str(default_home), "gateway_state": "running"}))
         monkeypatch.setattr(status, "_read_process_cmdline", lambda pid: "hermes gateway run")
 
@@ -121,7 +123,7 @@ class TestNamedProfileMultiplexerGuard:
         )
         import json
         import os
-        (default_home / "gateway_state.json").write_text(json.dumps({
+        (default_home / "state" / "gateway_state.json").write_text(json.dumps({
             "pid": os.getpid(), "hermes_home": str(default_home), "gateway_state": "running",
             "served_profiles": ["default", "worker"]}))
 
@@ -154,5 +156,3 @@ class TestNamedProfileMultiplexerGuard:
 
         monkeypatch.setattr(gw, "_profile_suffix", lambda: "")
         assert gw.named_profile_served_by_running_multiplexer() is False
-
-
