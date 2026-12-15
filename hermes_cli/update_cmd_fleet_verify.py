@@ -429,9 +429,15 @@ def _verify_fleet_after_update(restart, *, _pre_update_plan, _windows_gateway_re
         return
     # Fleet is healthy on the new code: fold per-profile gateways into one multiplexer when nothing
     # blocks it (deterministic; never prompts), else print the blockers and the one-liner to run later.
-    try:
+    # The fold installs and starts the default gateway from the code just pulled; on an
+    # install whose data root was re-homed (update_cmd_fleet_localpatch.py) that gateway
+    # rebuilds the old layout, so defer while the marker file is present.
+    with _best_effort('Multiplex auto-migration after update failed: %s'):
         from hermes_cli.gateway_migrate import maybe_auto_migrate_after_update
-        maybe_auto_migrate_after_update()
-    except (Exception, SystemExit) as exc:  # health: allow BLE001 -- a SystemExit here must not fail a committed update
-        logger.warning('Multiplex auto-migration after update failed: %s', exc)
-        print(f"  ⚠ Gateway multiplex migration did not finish: {exc} (run `hermes gateway migrate` later)")
+        from hermes_cli.update_cmd_fleet_localpatch import DEFERRED_HINT, RECEIPT_STEP, local_patches_present
+        if local_patches_present():
+            from hermes_cli.update_cmd import _record_update_skip
+            _record_update_skip(RECEIPT_STEP, "local patches present in this install; deferred to restore")
+            print(DEFERRED_HINT)
+        else:
+            maybe_auto_migrate_after_update()

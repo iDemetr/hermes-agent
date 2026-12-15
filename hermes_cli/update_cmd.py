@@ -1781,6 +1781,8 @@ def _apply_pulled_update(
 
 def _pause_gateways_for_update(opts):
     """Windows pauses here (venv locks); Linux/macOS only arm a pause the commit point performs."""
+    if opts.no_gateway_restart:
+        return None
     try:
         return _m()._pause_windows_gateways_for_update() or _posix_pause.arm_pause(
             no_gateway_restart=opts.no_gateway_restart)

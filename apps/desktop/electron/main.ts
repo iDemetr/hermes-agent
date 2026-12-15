@@ -1353,6 +1353,37 @@ const VENV_ROOT = path.join(ACTIVE_HERMES_ROOT, 'venv')
 const BOOTSTRAP_COMPLETE_MARKER = path.join(ACTIVE_HERMES_ROOT, '.hermes-bootstrap-complete')
 const BOOTSTRAP_MARKER_SCHEMA_VERSION = 1
 
+// resolveRuntimeRoot: HERMES_HOME may be re-homed away from the install, so
+// ACTIVE_HERMES_ROOT need not exist. Prefer HERMES_INSTALL_DIR, then the classic
+// path, then the Windows LOCALAPPDATA default.
+function resolveRuntimeRoot() {
+  const installOverride = process.env.HERMES_INSTALL_DIR
+
+  if (installOverride) {
+    const installRoot = path.join(installOverride, 'hermes-agent')
+
+    if (isHermesSourceRoot(installRoot)) {
+      return installRoot
+    }
+  }
+
+  if (isHermesSourceRoot(ACTIVE_HERMES_ROOT)) {
+    return ACTIVE_HERMES_ROOT
+  }
+
+  if (IS_WINDOWS && process.env.LOCALAPPDATA) {
+    const localDefault = path.join(process.env.LOCALAPPDATA, 'hermes', 'hermes-agent')
+
+    if (isHermesSourceRoot(localDefault) && localDefault !== ACTIVE_HERMES_ROOT) {
+      return localDefault
+    }
+  }
+
+  return ACTIVE_HERMES_ROOT
+}
+
+const RUNTIME_ROOT = resolveRuntimeRoot()
+
 const DESKTOP_CONNECTION_CONFIG_PATH = path.join(app.getPath('userData'), 'connection.json')
 // v2 multi-connection registry (named agent sources). Lives BESIDE
 // connection.json — v1 stays on disk untouched so older builds sharing the
@@ -2616,7 +2647,7 @@ function promptFirstRunSetupChoice(backend) {
     type: 'setup-choice',
     active: true,
     platform: backend.platform || process.platform,
-    activeRoot: backend.activeRoot || ACTIVE_HERMES_ROOT,
+    activeRoot: backend.activeRoot || RUNTIME_ROOT,
     local: backend.local || 'none',
     bundled: installShape() === 'bundled'
   })
@@ -3482,16 +3513,17 @@ function writeZoomState(zoomLevel) {
 }
 
 // Match the backend's source resolution but bias toward a real git checkout.
-// Dev → SOURCE_REPO_ROOT. Packaged/CLI install → ACTIVE_HERMES_ROOT.
+// Dev → SOURCE_REPO_ROOT. Packaged/CLI install → RUNTIME_ROOT.
 // HERMES_DESKTOP_HERMES_ROOT always wins so devs can pin a worktree.
 function resolveUpdateRoot() {
   const candidates = [
     process.env.HERMES_DESKTOP_HERMES_ROOT && path.resolve(process.env.HERMES_DESKTOP_HERMES_ROOT),
     !IS_PACKAGED && isHermesSourceRoot(SOURCE_REPO_ROOT) ? SOURCE_REPO_ROOT : null,
+    isHermesSourceRoot(RUNTIME_ROOT) ? RUNTIME_ROOT : null,
     isHermesSourceRoot(ACTIVE_HERMES_ROOT) ? ACTIVE_HERMES_ROOT : null
   ].filter(Boolean)
 
-  return candidates.find(isGitCheckout) || candidates[0] || ACTIVE_HERMES_ROOT
+  return candidates.find(isGitCheckout) || candidates[0] || RUNTIME_ROOT
 }
 
 function emitUpdateProgress(payload) {
@@ -4700,13 +4732,17 @@ function readBootstrapMarker() {
   return readJson(BOOTSTRAP_COMPLETE_MARKER)
 }
 
-// Marker-independent: is the canonical install at ACTIVE_HERMES_ROOT actually
+// Marker-independent: is the canonical install at RUNTIME_ROOT actually
 // runnable right now? A complete CLI install (`install.sh --include-desktop`)
 // or a DMG launch over a prior CLI install satisfies this WITHOUT the desktop
 // ever having written the bootstrap marker -- so we must be able to recognise
 // "already installed" off the filesystem alone, not just the marker.
 async function isSourceRuntimeUsable(root: string): Promise<boolean> {
   return (await resolveSourceInstallationBackend(root, [], { hermesHome: HERMES_HOME })) !== null
+}
+
+function isActiveRuntimeUsable(): Promise<boolean> {
+  return isSourceRuntimeUsable(RUNTIME_ROOT)
 }
 
 function activeRuntimeState(backend: SourceBackend | null): ActiveRuntimeState {
@@ -4730,11 +4766,11 @@ function activeRuntimeState(backend: SourceBackend | null): ActiveRuntimeState {
 }
 
 /** Read the checkout-owned install stamp in the canonical runtime root
- *  (`ACTIVE_HERMES_ROOT/install-stamp.json`), written by the Python
+ *  (`RUNTIME_ROOT/install-stamp.json`), written by the Python
  *  completion tail. Returns null when absent or unreadable. */
 function readCanonicalInstallStamp() {
   try {
-    const raw = fs.readFileSync(path.join(ACTIVE_HERMES_ROOT, 'install-stamp.json'), 'utf8')
+    const raw = fs.readFileSync(path.join(RUNTIME_ROOT, 'install-stamp.json'), 'utf8')
     const parsed = JSON.parse(raw)
 
     if (parsed && typeof parsed === 'object' && typeof parsed.source === 'string') {
@@ -5113,8 +5149,9 @@ async function resolveHermesBackend(backendArgs: string[]): Promise<ResolvedHerm
     }
   }
 
-  // 4. ACTIVE_HERMES_ROOT — the canonical install at
-  //    %LOCALAPPDATA%\\hermes\\hermes-agent (Windows) or ~/.hermes/hermes-agent.
+  // 4. RUNTIME_ROOT - the canonical install at HERMES_HOME/hermes-agent, or at
+  //    HERMES_INSTALL_DIR / %LOCALAPPDATA%\hermes\hermes-agent when HERMES_HOME
+  //    is redirected to keep user data separate from the app install.
   //    A valid bootstrap marker proves Desktop finished the first-run install
   //    flow, but marker provenance is NOT the same thing as runtime usability:
   //    the CLI can publish the same installation launcher, and older desktop
@@ -5122,8 +5159,8 @@ async function resolveHermesBackend(backendArgs: string[]): Promise<ResolvedHerm
   //    active runtime is usable, launch it directly; only fall through to
   //    bootstrap when the runtime itself is unusable.
   //    HERMES_DESKTOP_IGNORE_EXISTING=1 skips this rung (see backend-resolution).
-  const activeBackend: SourceBackend | null = await installedRuntimeGate.resolve(ACTIVE_HERMES_ROOT, () =>
-    resolveSourceInstallationBackend(ACTIVE_HERMES_ROOT, backendArgs, { hermesHome: HERMES_HOME })
+  const activeBackend: SourceBackend | null = await installedRuntimeGate.resolve(RUNTIME_ROOT, () =>
+    resolveSourceInstallationBackend(RUNTIME_ROOT, backendArgs, { hermesHome: HERMES_HOME })
   )
 
   const activeRuntime: ActiveRuntimeState = activeRuntimeState(activeBackend)
@@ -5131,7 +5168,7 @@ async function resolveHermesBackend(backendArgs: string[]): Promise<ResolvedHerm
   if (activeBackend && !bootstrapRepairRequested) {
     if (!activeRuntime.hasValidMarker) {
       rememberLog(
-        `[bootstrap] Active Hermes runtime at ${ACTIVE_HERMES_ROOT} is usable but the bootstrap marker is missing or stale; skipping first-run bootstrap.`
+        `[bootstrap] Active Hermes runtime at ${RUNTIME_ROOT} is usable but the bootstrap marker is missing or stale; skipping first-run bootstrap.`
       )
     }
 
@@ -5184,7 +5221,7 @@ async function resolveHermesBackend(backendArgs: string[]): Promise<ResolvedHerm
     env: {},
     shell: false,
     // Hints for the bootstrap runner / UI layer:
-    activeRoot: ACTIVE_HERMES_ROOT,
+    activeRoot: RUNTIME_ROOT,
     installStamp: INSTALL_STAMP, // may be null in dev
     isPackaged: IS_PACKAGED,
     platform: process.platform,
@@ -17507,7 +17544,7 @@ function canonicalizeInstallPath(p: string): string {
  *  `hermes update` preserves the file, so a manual clone never grows one. A
  *  missing checkout (sealed bundled payloads, remote backends) is not
  *  installer-created. */
-export function isInstallerCreatedCheckout(root: string | null = ACTIVE_HERMES_ROOT): boolean {
+export function isInstallerCreatedCheckout(root: string | null = RUNTIME_ROOT): boolean {
   if (!root) {
     return false
   }
@@ -17576,13 +17613,13 @@ function resolveHermesRuntime() {
 // Only self-managed installs use the Python summary or the cleanup script.
 
 function uninstallVenvPython(): string {
-  return getVenvPython(VENV_ROOT)
+  return getVenvPython(path.join(RUNTIME_ROOT, 'venv'))
 }
 
 function fallbackUninstallSummary(): UninstallSummaryDetails {
   return {
     hermes_home: HERMES_HOME,
-    agent_installed: isHermesSourceRoot(ACTIVE_HERMES_ROOT) && fileExists(uninstallVenvPython()),
+    agent_installed: isHermesSourceRoot(RUNTIME_ROOT) && fileExists(uninstallVenvPython()),
     gui_installed: true,
     source_built_artifacts: [],
     packaged_app_paths: [],
@@ -17595,7 +17632,7 @@ function fallbackUninstallSummary(): UninstallSummaryDetails {
 
 async function probeUninstallSummary(): Promise<UninstallSummaryDetails> {
   const py: string = uninstallVenvPython()
-  const agentRoot: string = ACTIVE_HERMES_ROOT
+  const agentRoot: string = RUNTIME_ROOT
 
   if (!fileExists(py)) {
     return fallbackUninstallSummary()
@@ -17668,7 +17705,7 @@ async function runDesktopUninstall(mode: string): Promise<DesktopUninstallResult
     return {
       ok: false,
       error: 'agent-missing',
-      message: `Can't run the uninstaller: no Hermes agent venv at ${VENV_ROOT}.`
+      message: `Can't run the uninstaller: no Hermes agent venv at ${path.join(RUNTIME_ROOT, 'venv')}.`
     }
   }
 
@@ -17688,7 +17725,7 @@ async function runDesktopUninstall(mode: string): Promise<DesktopUninstallResult
 
     if (sysPy) {
       py = sysPy
-      pythonPath = ACTIVE_HERMES_ROOT
+      pythonPath = RUNTIME_ROOT
     } else if (IS_WINDOWS) {
       rememberLog(
         '[uninstall] no system Python found for lite/full on Windows; falling back ' +
@@ -17708,7 +17745,7 @@ async function runDesktopUninstall(mode: string): Promise<DesktopUninstallResult
   // lock would make the script's rmdir half-fail (#37532 for the update path).
   // Reuses the incident-hardened update teardown; no-op on macOS/Linux.
   try {
-    await releaseBackendLock(ACTIVE_HERMES_ROOT, 'uninstall')
+    await releaseBackendLock(RUNTIME_ROOT, 'uninstall')
   } catch (error) {
     rememberLog(`[uninstall] backend teardown errored (continuing): ${error.message}`)
   }
@@ -17717,7 +17754,7 @@ async function runDesktopUninstall(mode: string): Promise<DesktopUninstallResult
     desktopPid: process.pid,
     pythonExe: py,
     pythonPath,
-    agentRoot: ACTIVE_HERMES_ROOT,
+    agentRoot: RUNTIME_ROOT,
     uninstallArgs,
     appPath: removeBundle,
     hermesHome: HERMES_HOME

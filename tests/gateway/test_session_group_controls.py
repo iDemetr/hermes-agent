@@ -8,6 +8,10 @@ import pytest
 from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus
 
+# profiles.list imports the gateway chain inside the test body; that chain reaches
+# hermes_bootstrap, whose module body probes this worktree's .git under the live root,
+# so collection imports it before the autouse real-home guard installs.
+import hermes_bootstrap
 from gateway.session_controls import AuthorityConnection
 from hermes_state import SessionDB
 from tests.gateway.fixtures.local_recovery_probe import child_env, daemon, rpc, websocket
@@ -225,6 +229,11 @@ def test_profiles_list_reuses_its_disk_scan_until_a_profile_changes(tmp_path, mo
     from hermes_cli import profiles
     import hermes_yaml
     home = _roster_home(tmp_path, monkeypatch)
+    # Windows refreshes a directory's mtime lazily, so the scan cache can see two values for
+    # the same tree across two calls; pin the tree both calls share.
+    pinned = 1_600_000_000_000_000_000
+    for directory in (home / 'profiles', home / 'profiles' / 'helper', home / 'profiles' / 'writer'):
+        os.utime(directory, ns=(pinned, pinned))
     scans, parses = [], []
     real_iter, real_load = profiles._iter_named_profile_dirs, hermes_yaml.safe_load
     monkeypatch.setattr(profiles, '_iter_named_profile_dirs',

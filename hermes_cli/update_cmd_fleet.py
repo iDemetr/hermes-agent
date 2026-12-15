@@ -1834,3 +1834,7 @@ def _wait_for_service_active(scope_cmd_: list, svc_name_: str, timeout: float = 
         if _time.monotonic() >= deadline:
             return False
         _time.sleep(0.5)
+from hermes_cli.update_cmd_fleet_verify import (
+    _print_legacy_units_warning,
+    _verify_fleet_after_update,
+)

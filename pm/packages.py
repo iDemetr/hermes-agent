@@ -48,6 +48,7 @@ _RUST_TRIPLE = {
     "linux-arm64-musl": "aarch64-unknown-linux-musl",
     "darwin-x64": "x86_64-apple-darwin",
     "darwin-arm64": "aarch64-apple-darwin",
+    "linux-arm64-bionic": "aarch64-unknown-linux-gnu",
 }
 
 _NODE_PLAT = {
@@ -907,6 +908,24 @@ class Ripgrep(BinaryPackage):
 
     def latest_versions(self, target: str, locked=None) -> list[str]:
         return github_release_tags("BurntSushi/ripgrep")
+
+
+@register
+class Ruff(BinaryPackage):
+    name = "ruff"
+    binary_rel = {"win32": "ruff.exe", "posix": "ruff"}
+    probe_version = True
+
+    def fetch_url(self, version: str, target: str) -> str:
+        triple = _RUST_TRIPLE[target]
+        ext = "zip" if target.startswith("win32") else "tar.gz"
+        return (
+            f"https://github.com/astral-sh/ruff/releases/download/{version}/"
+            f"ruff-{triple}.{ext}"
+        )
+
+    def latest_versions(self, target: str, locked=None) -> list[str]:
+        return github_release_tags("astral-sh/ruff")
 
 
 @register
