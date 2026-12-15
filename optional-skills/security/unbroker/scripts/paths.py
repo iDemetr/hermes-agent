@@ -13,6 +13,20 @@ def hermes_home() -> Path:
     return Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes"))
 
 
+def google_token_path(home: Path | None = None) -> Path:
+    """Where the Google Workspace skill's OAuth token lives.
+
+    The contract places ``google_token.json`` under ``platforms/google_chat/``; asked by NAME,
+    falling back to the root spelling when the contract is not importable (outside the checkout).
+    """
+    base = home or hermes_home()
+    try:
+        from hermes_constants import get_hermes_home_path
+    except ImportError:
+        return base / "google_token.json"
+    return get_hermes_home_path("google_token.json", category="platforms", home=base)
+
+
 def data_dir() -> Path:
     override = os.environ.get("PDD_DATA_DIR")
     return Path(override) if override else hermes_home() / "unbroker"

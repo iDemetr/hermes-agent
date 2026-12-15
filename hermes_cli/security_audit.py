@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Optional
 
-from hermes_constants import get_hermes_home
+from hermes_constants import get_hermes_home, get_hermes_category_path
 
 OSV_BATCH_URL = "https://api.osv.dev/v1/querybatch"
 OSV_VULN_URL = "https://api.osv.dev/v1/vulns/{vid}"
@@ -114,7 +114,7 @@ def _discover_plugins(hermes_home: Path) -> list[Component]:
     """Python deps declared by plugins under ``~/.hermes/plugins``. Plugins typically don't install
     into the venv, so their stated requirements are audit surface the venv scan misses.
     """
-    plugins_dir = hermes_home / "plugins"
+    plugins_dir = get_hermes_category_path("plugins", home=hermes_home)
     if not plugins_dir.is_dir():
         return []
     out: list[Component] = []

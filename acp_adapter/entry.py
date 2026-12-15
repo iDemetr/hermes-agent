@@ -33,7 +33,7 @@ import logging
 import os
 import sys
 from pathlib import Path
-from hermes_constants import get_hermes_home
+from hermes_constants import get_env_path, get_hermes_home
 
 
 # Liveness-probe methods outside the ACP schema. The router correctly answers JSON-RPC -32601
@@ -88,7 +88,7 @@ def _load_env() -> None:
     for env_file in loaded or ():
         log.info("Loaded env from %s", env_file)
     if not loaded:
-        log.info("No .env found at %s, using system env", hermes_home / ".env")
+        log.info("No .env found at %s, using system env", get_env_path())
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:

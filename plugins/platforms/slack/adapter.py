@@ -6520,8 +6520,9 @@ def _load_slack_bot_tokens(raw_token: str, *, quiet: bool) -> list[str]:
     order). ``quiet`` (standalone): no permission warning / per-token INFO; failures swallowed."""
     tokens = [t.strip() for t in raw_token.split(",") if t.strip()]
     try:
-        from hermes_constants import get_hermes_home
-        tokens_file = get_hermes_home() / "slack_tokens.json"
+        from hermes_constants import get_hermes_home_path
+        # By NAME, not by spelling: the contract places the store under platforms/slack/.
+        tokens_file = get_hermes_home_path("slack_tokens.json", category="platforms")
         present = tokens_file.exists()
     except Exception:
         if quiet:

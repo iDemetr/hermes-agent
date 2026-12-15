@@ -18,6 +18,7 @@ from unittest.mock import patch, MagicMock
 
 import hermes_yaml as yaml
 import pytest
+import tui_gateway.server as srv
 
 from hermes_cli import profiles
 from hermes_cli.profiles import (
@@ -38,11 +39,12 @@ from hermes_cli.profiles import (
     rename_profile,
     export_profile,
     _get_default_hermes_home,
-    NO_BUNDLED_SKILLS_MARKER,
+    NO_BUNDLED_SKILLS_MARKER, no_bundled_skills_marker_path,
     backfill_profile_envs,
     profiles_to_serve,
 )
 from hermes_cli.config import DEFAULT_CONFIG
+from hermes_constants import get_hermes_home_path
 
 
 # ---------------------------------------------------------------------------
@@ -140,13 +142,14 @@ class TestCreateProfile:
     """Tests for create_profile()."""
 
 
+    @pytest.mark.platforms("posix")
     def test_seeds_placeholder_env_file(self, profile_env):
         """Fresh profiles get their own .env (owner-only) so channel/env
         writes are profile-scoped from day one instead of falling through
         to the shell environment / root install."""
         import stat
         profile_dir = create_profile("coder", no_alias=True)
-        env_path = profile_dir / ".env"
+        env_path = get_hermes_home_path(".env", category="state", home=profile_dir)
         assert env_path.exists()
         content = env_path.read_text(encoding="utf-8-sig")
         # Placeholder only — no credentials leak in from anywhere.
@@ -481,15 +484,23 @@ class TestNoSkillsOptOut:
     def test_no_skills_writes_marker_and_skips_seeding(self, profile_env):
         profile_dir = create_profile("orchestrator", no_alias=True, no_skills=True)
 
-        # Marker file is present
-        marker = profile_dir / NO_BUNDLED_SKILLS_MARKER
-        assert marker.is_file(), "expected .no-bundled-skills marker in profile root"
+        marker = no_bundled_skills_marker_path(profile_dir)
+        assert marker == profile_dir / "skills" / NO_BUNDLED_SKILLS_MARKER
+        assert marker.is_file(), "expected .no-bundled-skills marker under profile skills/"
         assert "--no-skills" in marker.read_text(encoding="utf-8-sig")
 
-        # skills/ dir exists (profile bootstrapping still creates the dir) but
-        # contains nothing yet because create_profile itself doesn't seed.
         assert (profile_dir / "skills").is_dir()
-        assert list((profile_dir / "skills").iterdir()) == []
+        assert list((profile_dir / "skills").iterdir()) == [marker]
+
+    def test_root_spelling_marker_still_honoured(self, tmp_path, monkeypatch):
+        from hermes_cli.profiles import has_bundled_skills_opt_out
+
+        home = tmp_path / "profile"
+        home.mkdir()
+        (home / NO_BUNDLED_SKILLS_MARKER).write_text("opted out\n", encoding="utf-8")
+
+        assert no_bundled_skills_marker_path(home) == home / NO_BUNDLED_SKILLS_MARKER
+        assert has_bundled_skills_opt_out(home) is True
 
 
 
@@ -505,32 +516,39 @@ class TestBackfillProfileEnvs:
     gives pre-#44792 profiles (created before .env seeding) their own
     .env, copied from the default install so credentials don't break."""
 
+    @pytest.mark.platforms("posix")
     def test_copies_default_env_into_envless_profiles(self, profile_env):
         import stat
         tmp_path = profile_env
-        (tmp_path / ".hermes" / "profiles" / "default" / ".env").write_text("OPENROUTER_API_KEY=root-key\n", encoding="utf-8")
+        default_env = get_hermes_home_path(
+            ".env", category="state", home=tmp_path / ".hermes" / "profiles" / "default")
+        default_env.parent.mkdir(parents=True, exist_ok=True)
+        default_env.write_text("OPENROUTER_API_KEY=root-key\n", encoding="utf-8")
         p1 = create_profile("old1", no_alias=True)
         p2 = create_profile("old2", no_alias=True)
         # Simulate pre-#44792 profiles: no .env
-        (p1 / ".env").unlink()
-        (p2 / ".env").unlink()
+        env1 = get_hermes_home_path(".env", category="state", home=p1)
+        env2 = get_hermes_home_path(".env", category="state", home=p2)
+        env1.unlink()
+        env2.unlink()
 
         backfilled = backfill_profile_envs(quiet=True)
 
         assert sorted(backfilled) == ["old1", "old2"]
-        for p in (p1, p2):
-            assert (p / ".env").read_text(encoding="utf-8-sig") == "OPENROUTER_API_KEY=root-key\n"
-            assert stat.S_IMODE((p / ".env").stat().st_mode) == 0o600
+        for env_path in (env1, env2):
+            assert env_path.read_text(encoding="utf-8-sig") == "OPENROUTER_API_KEY=root-key\n"
+            assert stat.S_IMODE(env_path.stat().st_mode) == 0o600
 
 
     def test_placeholder_when_default_has_no_env(self, profile_env):
         p = create_profile("noroot", no_alias=True)
-        (p / ".env").unlink()
+        env_path = get_hermes_home_path(".env", category="state", home=p)
+        env_path.unlink()
 
         backfilled = backfill_profile_envs(quiet=True)
 
         assert backfilled == ["noroot"]
-        content = (p / ".env").read_text(encoding="utf-8-sig")
+        content = env_path.read_text(encoding="utf-8-sig")
         assert all(
             line.startswith("#") or not line.strip()
             for line in content.splitlines()
@@ -863,7 +881,6 @@ class TestListProfiles:
         from one background refresh per profile per recheck window (#114041). Control: the
         synchronous ``list_profiles()`` still walks and reports the fresh number."""
         import threading
-        import tui_gateway.server as srv
 
         skills = profile_env / ".hermes" / "profiles" / "default" / "skills" / "cat"
         for i in range(3):
@@ -1059,6 +1076,7 @@ class TestAliasCollision:
 class TestWrapperScript:
     """Tests for create_wrapper_script() and remove_wrapper_script()."""
 
+    @pytest.mark.platforms("posix")
     def test_creates_sh_on_posix(self, profile_env, monkeypatch):
         monkeypatch.setattr("hermes_cli.profiles.shutil.which", lambda name: "/opt/hermes/bin/hermes")
         from hermes_cli.profiles import create_wrapper_script
@@ -1140,11 +1158,11 @@ class TestFindAliasForProfile:
             list_profiles,
         )
         create_profile("steve", no_alias=True)
-        create_wrapper_script("qiaobusi", target="steve")
+        wrapper = create_wrapper_script("qiaobusi", target="steve")
+        assert wrapper is not None
         info = next(p for p in list_profiles() if p.name == "steve")
         assert info.alias_name == "qiaobusi"
-        assert info.alias_path is not None
-        assert info.alias_path.name == "qiaobusi"
+        assert info.alias_path == wrapper
 
 
 # ===================================================================

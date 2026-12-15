@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
 from hermes_cli.urllib_security import url_origin
+from hermes_constants import get_hermes_category_path
 
 
 class ProviderNotSignedIn(RuntimeError):
@@ -77,7 +78,7 @@ def _plugin_roots() -> set[Path]:
     from hermes_cli.plugins import get_bundled_plugins_dir
     from hermes_constants import get_default_hermes_root, get_hermes_home, get_process_hermes_home
 
-    bases = (get_hermes_home() / "plugins", get_process_hermes_home() / "plugins",
+    bases = (get_hermes_category_path("plugins"), get_hermes_category_path("plugins", home=get_process_hermes_home()),
              get_default_hermes_root() / "plugins", get_bundled_plugins_dir())
     return {r for base in bases for r in (base.absolute(), base.resolve())}
 

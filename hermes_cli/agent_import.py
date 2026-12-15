@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 import hermes_yaml as yaml
 
 from utils import atomic_write_text, atomic_yaml_write
+from hermes_constants import get_hermes_category_path
 
 logger = logging.getLogger(__name__)
 
@@ -364,7 +365,9 @@ class AgentImporter:
         """Extract entries from ``files`` (None = source missing) and merge into memories/MEMORY.md.
         An unreadable file records an error; a directory import then still reports "no entries"
         when nothing was extracted, while a single-file import stops at the error."""
-        destination = self.target_root / "memories" / "MEMORY.md"
+        from hermes_constants import get_hermes_deep_path
+
+        destination = get_hermes_deep_path("memories/MEMORY.md", home=self.target_root)
         if files is None:
             self.record(kind, None, destination, "skipped", missing_reason)
             return
@@ -489,7 +492,7 @@ class AgentImporter:
 
     def import_skills(self, source_root: Path) -> None:
         """skills/<name>/SKILL.md dirs → HERMES_HOME/skills/<category>/<name>."""
-        destination_root = self.target_root / "skills" / _SKILL_CATEGORY[self.agent]
+        destination_root = get_hermes_category_path("skills", home=self.target_root) / _SKILL_CATEGORY[self.agent]
         if not source_root.is_dir():
             self.record("skills", None, destination_root, "skipped", "No skills directory found")
             return

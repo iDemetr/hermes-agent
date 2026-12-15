@@ -272,6 +272,88 @@ class TestScopedGatewayPidQuery:
         assert (profile_dir / "gateway.lock").exists()
 
 
+class TestScopedPidQueryContractPath:
+    """Scoped probes on a MIGRATED home: gateway.pid/gateway.lock live under <home>/runtime/,
+    so queries must pass expected_home (the record is stamped with <home>)."""
+
+    def _write_scoped_profile_runtime(self, tmp_path):
+        profile_dir = tmp_path / "profiles" / "wiki"
+        (profile_dir / "runtime").mkdir(parents=True)
+        record = {
+            "pid": 4242,
+            "kind": "hermes-gateway",
+            "argv": ["python", "-m", "hermes_cli.main", "gateway", "--profile", "wiki"],
+            "start_time": 123,
+            "hermes_home": str(profile_dir.resolve()),
+        }
+        pid_path = profile_dir / "runtime" / "gateway.pid"
+        pid_path.write_text(json.dumps(record))
+        (profile_dir / "runtime" / "gateway.lock").write_text(json.dumps(record))
+        return profile_dir, pid_path, record
+
+    def _patch_live_process(self, monkeypatch):
+        monkeypatch.setattr(status, "is_gateway_runtime_lock_active", lambda lock: True)
+        monkeypatch.setattr(status, "_pid_exists", lambda pid: True)
+        monkeypatch.setattr(status, "_get_process_start_time", lambda pid: 123)
+        monkeypatch.setattr(
+            status, "_read_process_cmdline",
+            lambda pid: "python -m hermes_cli.main gateway --profile wiki",
+        )
+
+    def test_scoped_query_with_expected_home_accepts_contract_path(self, tmp_path, monkeypatch):
+        # expected_home makes <home>/runtime/gateway.pid match its stamped <home> (#106406).
+        monkeypatch.setenv("HERMES_HOME", str(tmp_path / "default-home"))
+        profile_dir, pid_path, _ = self._write_scoped_profile_runtime(tmp_path)
+        self._patch_live_process(monkeypatch)
+        assert status.get_running_pid(pid_path, expected_home=profile_dir) == 4242
+        assert pid_path.exists()
+        assert (profile_dir / "runtime" / "gateway.lock").exists()
+
+    def test_scoped_query_with_other_home_rejects_and_never_unlinks(self, tmp_path, monkeypatch):
+        # A scoped poll naming a DIFFERENT home must not adopt (nor clean up) this one's files.
+        monkeypatch.setenv("HERMES_HOME", str(tmp_path / "default-home"))
+        profile_dir, pid_path, _ = self._write_scoped_profile_runtime(tmp_path)
+        self._patch_live_process(monkeypatch)
+        assert status.get_running_pid(
+            pid_path, expected_home=tmp_path / "profiles" / "other"
+        ) is None
+        assert pid_path.exists()
+        assert (profile_dir / "runtime" / "gateway.lock").exists()
+
+    def test_cached_scope_keys_expected_home_into_the_cache(self, tmp_path, monkeypatch):
+        # Two homes polled through the same PID path must not share a cache entry.
+        monkeypatch.setenv("HERMES_HOME", str(tmp_path / "default-home"))
+        profile_dir, pid_path, _ = self._write_scoped_profile_runtime(tmp_path)
+        other_dir = tmp_path / "profiles" / "other"
+        self._patch_live_process(monkeypatch)
+        status._clear_running_pid_cache()
+        try:
+            assert status.get_running_pid_cached(
+                pid_path, cleanup_stale=False, expected_home=profile_dir,
+            ) == 4242
+            assert status.get_running_pid_cached(
+                pid_path, cleanup_stale=False, expected_home=other_dir,
+            ) is None
+        finally:
+            status._clear_running_pid_cache()
+
+    def test_live_gateway_pid_for_home_reads_migrated_home(self, tmp_path, monkeypatch):
+        # live_gateway_pid_for_home resolves <home>/runtime/gateway.pid and passes that home (#106406).
+        monkeypatch.setenv("HERMES_HOME", str(tmp_path / "default-home"))
+        profile_dir, _, _ = self._write_scoped_profile_runtime(tmp_path)
+        self._patch_live_process(monkeypatch)
+        monkeypatch.setattr(status, "read_runtime_status", lambda _path=None: None)
+        monkeypatch.setattr(
+            status, "get_runtime_status_running_pid",
+            lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("fallback rung reached")),
+        )
+        status._clear_running_pid_cache()
+        try:
+            assert status.live_gateway_pid_for_home(profile_dir) == 4242
+        finally:
+            status._clear_running_pid_cache()
+
+
 class TestGatewayRuntimeStatus:
     def test_clear_profile_platforms_preserves_primary_entries(self, tmp_path, monkeypatch):
         monkeypatch.setenv("HERMES_HOME", str(tmp_path))
@@ -1705,6 +1787,12 @@ class TestResolveGatewayLiveness:
         ignore the HERMES_HOME contextvar override (#56986), so the profile
         directory must be threaded through explicitly or a scoped request
         silently reports a DIFFERENT profile's gateway (#71211).
+
+        Both paths come from the layout contract: a fresh profile dir resolves
+        the destination spellings (``runtime/``, ``state/``). The root copy is
+        only the migration fallback ``get_hermes_home_path`` serves while it
+        has content, which is why the assertion names the destination rather
+        than pinning the legacy shape.
         """
         profile_dir = tmp_path / "profiles" / "worker"
         profile_dir.mkdir(parents=True)
@@ -1727,8 +1815,8 @@ class TestResolveGatewayLiveness:
             runtime_pid_probe=_runtime_pid,
         )
 
-        assert seen["pid_path"] == profile_dir / "gateway.pid"
-        assert seen["status_path"] == profile_dir / "gateway_state.json"
+        assert seen["pid_path"] == profile_dir / "runtime" / "gateway.pid"
+        assert seen["status_path"] == profile_dir / "state" / "gateway_state.json"
         # expected_home is what stops a recycled PID belonging to another
         # profile's live gateway from being reported as this profile's.
         assert seen["expected_home"] == profile_dir

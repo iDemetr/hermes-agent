@@ -64,7 +64,8 @@ class SetupFlow:
 
 
 def markers_dir(home: Path) -> Path:
-    return home / "telemetry" / "shared_metrics" / MARKER_DIRNAME
+    from hermes_constants import get_hermes_home_path
+    return get_hermes_home_path("telemetry", category="state", home=home) / "shared_metrics" / MARKER_DIRNAME
 
 
 @contextlib.contextmanager

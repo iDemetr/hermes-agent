@@ -280,7 +280,7 @@ class ChannelReader:
         self.repository = validate_repository(repository) if repository is not None else None
         self.opener = opener or build_opener(_NoRedirect()).open
 
-    def read_bytes(self, key: str, sha256: str | None = None) -> bytes:
+    def read_bytes(self, key: str, sha256: str | None = None, timeout: float = 30) -> bytes:
         url = self.base_url + "/" + artifact_key(key)
         if sha256 is not None:
             require_sha256(sha256)
@@ -290,7 +290,7 @@ class ChannelReader:
         from pm.network import edge_block, retry_network
 
         def read() -> bytes:
-            with self.opener(Request(url, headers={"Cache-Control": "no-cache"}), timeout=30) as response:
+            with self.opener(Request(url, headers={"Cache-Control": "no-cache"}), timeout=timeout) as response:
                 if response.geturl() != url:
                     raise ChannelError("Channel archive redirects are not permitted")
                 return response.read(MAX_METADATA + 1)
@@ -310,16 +310,16 @@ class ChannelReader:
             raise ChannelError("Channel metadata SHA256 mismatch")
         return body
 
-    def read_record(self, name: str) -> dict:
-        return validate_record(decode_json(self.read_bytes(channel_key(name))), name=name, repository=self.repository)
+    def read_record(self, name: str, timeout: float = 30) -> dict:
+        return validate_record(decode_json(self.read_bytes(channel_key(name), timeout=timeout)), name=name, repository=self.repository)
 
-    def resolve(self, name: str) -> ChannelResolution:
-        requested = record = self.read_record(name)
+    def resolve(self, name: str, timeout: float = 30) -> ChannelResolution:
+        requested = record = self.read_record(name, timeout=timeout)
 
         if record["state"] == "retired":
             if record["destination"] == name:
                 raise ChannelError("Channel retirement cycle")
-            record = self.read_record(record["destination"])
+            record = self.read_record(record["destination"], timeout=timeout)
             if record["repository"].casefold() != requested["repository"].casefold():
                 raise ChannelError("Retirement repository authority mismatch")
             if record["state"] != "active" or record["policy"] != "stable-release":
@@ -331,7 +331,7 @@ class ChannelReader:
             if head is None or record["head"] is None or head["sequence"] > record["head"]["sequence"]:
                 raise ChannelError("Invalid retirement destination head")
         manifest = None if head is None else validate_manifest(
-            decode_json(self.read_bytes(head["manifestKey"], head["sha256"])), {**record, "head": head}, self.base_url)
+            decode_json(self.read_bytes(head["manifestKey"], head["sha256"], timeout=timeout)), {**record, "head": head}, self.base_url)
         if requested["state"] == "retired":
             assert manifest is not None
             if manifest.get("receiverProtocol") != requested["receiverProtocol"]:

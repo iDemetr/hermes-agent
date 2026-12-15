@@ -1,13 +1,20 @@
-"""Tests for hermes_cli.process_identity — spawn tags, the machine spawn
+"""Tests for hermes_cli.process_identity — spawn tags, the install-wide spawn
 ledger, and the updater's ledger-identified reap rung.
 
 Layer context (Aug 2026, after the 12-minute Windows update hang): reapers
 previously inferred process lineage from PPIDs and cmdline shape. These
 primitives make identity positive instead: spawners stamp children
 (HERMES_SPAWN), long-lived processes self-register (pid, create_time,
-purpose, spawner) in spawn-ledger.json, and `hermes update` reaps holders the
-ledger PROVES are orphaned backends — in any update context, no hand-off
-contract needed.
+purpose, spawner) in ``<data root>/state/spawn-ledger.json``, and
+`hermes update` reaps holders the ledger PROVES are orphaned backends — in any
+update context, no hand-off contract needed.
+
+The ledger is a DATA-root artifact: ``_ledger_path`` joins ``state/`` onto
+``get_default_hermes_root()``, and the placement is asserted directly below rather
+than left to the patching tests, every one of which stubs ``_ledger_path`` and so
+cannot see it. Those tests are about the pruning and filtering RULES; this one is
+about where the file is, and it is the only assertion that would notice the
+resolver being repointed at a different root.
 
 Runs on any host: psutil interactions go through a fake module.
 """
@@ -99,6 +106,46 @@ def test_install_id_stable_and_path_scoped():
     assert a == pi.install_id(Path("/opt/hermes"))
     assert a != pi.install_id(Path("/opt/other"))
     assert len(a) == 12
+
+
+def test_the_ledger_lives_under_the_data_roots_state_not_a_profile_or_the_install_root(tmp_path, monkeypatch):
+    import hermes_constants as hc
+
+    root = tmp_path / ".hermes"
+    default = root / "profiles" / "default"
+    default.mkdir(parents=True)
+    (default / "config.yaml").write_text("telemetry: {}\n", encoding="utf-8")
+    profile = root / "profiles" / "research"
+    profile.mkdir()
+    install = tmp_path / "install"
+    install.mkdir()
+
+    monkeypatch.setenv("HERMES_HOME", str(root))
+    monkeypatch.setenv("HERMES_INSTALL_DIR", str(install))
+
+    assert hc.get_hermes_home() == default
+    assert hc.get_default_hermes_root() == root
+    assert hc.get_install_root_dir() == install
+    assert len({default, root, install}) == 3
+
+    assert pi._ledger_path() == root / "state" / "spawn-ledger.json"
+
+    monkeypatch.setenv("HERMES_HOME", str(profile))
+    assert hc.get_hermes_home() == profile
+    assert pi._ledger_path() == root / "state" / "spawn-ledger.json"
+    assert not pi._ledger_path().is_relative_to(profile)
+    assert not pi._ledger_path().is_relative_to(install)
+
+
+def test_a_populated_data_root_copy_is_not_served_over_the_canonical_state_path(tmp_path, monkeypatch):
+    """The writer mints the canonical state path rather than serving a populated root copy."""
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / ".hermes"))
+    (tmp_path / ".hermes").mkdir()
+    assert pi._ledger_path() == tmp_path / ".hermes" / "state" / "spawn-ledger.json"
+
+    legacy = tmp_path / ".hermes" / "spawn-ledger.json"
+    legacy.write_text("[]", encoding="utf-8")
+    assert pi._ledger_path() == tmp_path / ".hermes" / "state" / "spawn-ledger.json"
 
 
 # ---------------------------------------------------------------------------

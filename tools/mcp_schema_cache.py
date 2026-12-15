@@ -12,6 +12,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from hermes_constants import get_hermes_category_path
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +22,7 @@ _cache_lock = threading.Lock()
 
 def _cache_path() -> Path:
     from hermes_constants import get_hermes_home
-    return get_hermes_home() / "cache" / _CACHE_FILENAME
+    return get_hermes_category_path("cache") / _CACHE_FILENAME
 
 
 def config_fingerprint(config: dict) -> str:

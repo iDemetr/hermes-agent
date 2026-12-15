@@ -13,7 +13,7 @@ from contextlib import contextmanager, suppress
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Dict, List, Optional, Tuple
 
-from hermes_constants import get_hermes_home
+from hermes_constants import default_env_path_for, get_hermes_home, get_hermes_category_path
 from tools.registry import registry, tool_error
 from hermes_cli.config import cfg_get
 from agent.skill_utils import (
@@ -94,7 +94,7 @@ def _skills_dir() -> Path:
     """Active profile's skills dir at call time: the patched ``SKILLS_DIR`` when a patcher changed
     it, else live profile-scoped HERMES_HOME (long-lived runtimes may import before profile set)."""
     configured = Path(SKILLS_DIR)
-    return configured if configured != _SKILLS_DIR_AT_IMPORT else get_hermes_home() / "skills"
+    return configured if configured != _SKILLS_DIR_AT_IMPORT else get_hermes_category_path("skills")
 
 
 _secret_capture_callback = None
@@ -125,7 +125,7 @@ def load_env() -> dict[str, str]:
         return {}
     from agent.secret_scope import load_env_file
 
-    return load_env_file(get_hermes_home() / ".env")
+    return load_env_file(default_env_path_for(get_hermes_home()))
 
 
 def set_secret_capture_callback(callback) -> None:

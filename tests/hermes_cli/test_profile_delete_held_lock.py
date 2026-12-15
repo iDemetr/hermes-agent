@@ -89,4 +89,7 @@ def test_profile_home_waits_for_the_live_owner_to_release_it(profile, monkeypatc
     if released:
         assert outcome == {"ok": True} and not profile.exists()
     else:
-        assert "still owns" in outcome["error"] and (profile / "gateway.lock").is_file()
+        from hermes_constants import get_gateway_lock_path
+
+        # The contract keeps gateway.lock in runtime/; a root join would check the wrong file.
+        assert "still owns" in outcome["error"] and get_gateway_lock_path(profile).is_file()

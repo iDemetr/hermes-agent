@@ -793,7 +793,14 @@ _ROOT_CREDENTIAL_PATHS = (
     # Whole conversation history (every secret ever pasted into a chat) and the copied browser
     # cookie/login store; sessions/ is the legacy transcript dir. SQLite sidecars are listed
     # too: WAL mode touches state.db-wal on every write, so recency trust alone would leak them.
-    "sessions", "browser-profile", *_sqlite_files("state.db"), *_sqlite_files("kanban.db"))
+    "sessions", "browser-profile", *_sqlite_files("state.db"), *_sqlite_files("kanban.db"),
+    # state/ spellings of pinned identity files, declared ahead of their relocation.
+    os.path.join("state", ".env"), os.path.join("state", "auth.json"),
+    *_sqlite_files(os.path.join("state", "state.db")),
+    # platforms/ spelling of a root-credential row whose contract row moves it; spelled as a
+    # destination because this list is built at import. slack_tokens.json stays out: with no root
+    # rung, a destination-only entry would make unmigrated homes deliverable.
+    os.path.join("platforms", "google_chat", "token.json"))
 
 
 def _profile_cache_roots() -> list[Path]:
@@ -869,10 +876,15 @@ def _media_delivery_recency_seconds() -> float:
     return _or_default(lambda: max(0.0, float(custom)) if custom else default, default)
 
 
-def _kanban_board_db_paths() -> list[Path]:
-    """Named-board ``kanban.db`` stores (+ sidecars): they sit beside the ATTACHMENTS dir
-    ``_kanban_attachment_roots`` allowlists and hold every task, comment and run transcript."""
-    return [board / name for board in _kanban_board_dirs() for name in _sqlite_files("kanban.db")]
+def _kanban_board_db_paths() -> List[Path]:
+    """Every board's ``kanban.db`` (+ sidecars), the denylist side of the attachment allowlist.
+
+    The default board resolves via ``get_data_root_path``; leaving it off lets non-strict delivery read it."""
+    from hermes_constants import get_data_root_path
+
+    default = get_data_root_path("kanban.db", category="kanban", root=_kanban_root())
+    return [*(default.parent / name for name in _sqlite_files(default.name)),
+            *(board / name for board in _kanban_board_dirs() for name in _sqlite_files("kanban.db"))]
 
 
 def _media_delivery_denied_paths() -> list[Path]:

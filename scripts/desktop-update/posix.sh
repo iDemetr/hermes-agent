@@ -95,9 +95,22 @@ TARGET_ARGS=(--branch "$BRANCH")
 [ -z "$CHANNEL" ] || TARGET_ARGS=(--channel "$CHANNEL")
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# DATA-side facts (receipt store path, profiles/<name> -> root) are generated into
+# home-layout.sh beside this script and committed with it; a missing file means a damaged checkout.
+HERMES_LAYOUT_INCLUDE="$SCRIPT_DIR/home-layout.sh"
+[ -r "$HERMES_LAYOUT_INCLUDE" ] || {
+  echo "desktop-update: $HERMES_LAYOUT_INCLUDE is missing; this checkout is incomplete (regenerate with scripts/generate_home_layout_contract.py). Nothing was changed." >&2
+  exit 3
+}
+. "$HERMES_LAYOUT_INCLUDE"
+# HERMES_HOME is the DATA root (or a profile) and the update marker is machine-wide,
+# profile-independent, so it belongs THERE, deliberately NOT on the install root.
 HERMES_HOME="${HERMES_HOME:-${INSTALL_ROOT:+$(dirname "$INSTALL_ROOT")}}"
 HERMES_HOME="${HERMES_HOME:-${TMPDIR:-/tmp}}"
 export HERMES_HOME
+# The INSTALL root is the parent of the checkout (<install root>/hermes-agent), also what
+# HERMES_INSTALL_DIR names; launchers live there, not in a data root.
+INSTALL_ROOT_PARENT="${INSTALL_ROOT:+$(dirname "$INSTALL_ROOT")}"
 MARKER="$HERMES_HOME/.hermes-update-in-progress"
 LOG_DIR="$HERMES_HOME/logs"; mkdir -p "$LOG_DIR" 2>/dev/null || true
 LOG="$LOG_DIR/desktop-update-handoff.log"
@@ -277,10 +290,11 @@ receipt_json_field() { # file key -> the top-level string value (json.dumps inde
   sed -n "s/^  \"$2\": \"\([A-Za-z0-9._:+-]*\)\",\{0,1\}\$/\1/p" "$1" 2>/dev/null | head -n 1
 }
 update_committed_after_exit() { # -> 0 iff this run's receipt shows the commit point passed
-  local root="$HERMES_HOME" f outcome
-  # hermes_constants.get_default_hermes_root: a <root>/profiles/<name> home files under <root>
-  [ "$(basename "$(dirname "$root")")" != profiles ] || root="$(dirname "$(dirname "$root")")"
-  f="$root/logs/update_receipts/latest.json"
+  local root f outcome
+  # hermes_constants.get_default_hermes_root, from the generated include: a
+  # <root>/profiles/<name> home files under <root>.
+  root="$(hermes_contract_data_root "$HERMES_HOME")" || return 1
+  f="$root/$HERMES_CONTRACT_UPDATE_RECEIPTS_REL/latest.json"
   [ -f "$f" ] && [ -n "$UPDATE_CORRELATION" ] || return 1
   [ "$(receipt_json_field "$f" correlation_id)" = "$UPDATE_CORRELATION" ] || return 1
   [ -n "$(receipt_json_field "$f" finished_at)" ] || return 1
@@ -1118,7 +1132,9 @@ select_update_invoke() {
   if [ -f "$INSTALL_ROOT/hermes_cli/_launchers.py" ]; then
     local candidate version reported expected
     expected="$(cd "$INSTALL_ROOT" && pwd -P)" || return 1
-    for candidate in "$HOME/.local/bin/hermes" "$HERMES_HOME/bin/hermes"; do
+    local -a published=("$HOME/.local/bin/hermes")
+    [ -n "$INSTALL_ROOT_PARENT" ] && published+=("$INSTALL_ROOT_PARENT/bin/hermes")
+    for candidate in "${published[@]}"; do
       [ -x "$candidate" ] || continue
       version="$(run_bounded 60 "$candidate" --version)" || continue
       reported="$(printf '%s\n' "$version" | sed -n 's/^Install directory: //p')"

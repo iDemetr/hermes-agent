@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts.code_health import gitio, replay
+from scripts.code_health import gitio, replay, ruff_runner
 from scripts.code_health.cli import run
 from scripts.code_health.compare import compare
 from scripts.code_health.measure import Measurer
@@ -237,3 +237,24 @@ def test_crlf_blob_measures_like_lf(tmp_path, monkeypatch):
         results[name] = sorted((f.rule, f.scope, f.line, f.allowed_reason) for f in findings)
     assert results["lf"] == [("BLE001", "other", 4, "boundary"), ("S110", "other", 4, "boundary")]
     assert results["crlf"] == results["lf"]
+
+# --- ruff resolution: the Hermes tool store's uvx is the third source ---
+
+
+def test_resolve_ruff_uses_the_store_uvx_when_path_has_none(tmp_path, monkeypatch):
+    """A sealed install keeps uv off PATH, so the store's uvx must still satisfy the gate."""
+    (tmp_path / "pyproject.toml").write_text(
+        '[dependency-groups]\ndev = ["ruff==0.15.10"]\n', encoding="utf-8")
+    store_uvx = tmp_path / "store" / "uvx.exe"
+    monkeypatch.setattr(ruff_runner.shutil, "which", lambda *args, **kwargs: None)
+    monkeypatch.setattr(ruff_runner.sys, "prefix", str(tmp_path / "no-venv"))
+    monkeypatch.setattr(ruff_runner, "_store_uvx", lambda: str(store_uvx))
+    probes: list[list[str]] = []
+
+    def version_of(cmd):
+        probes.append(cmd)
+        return "0.15.10" if cmd[-1] == "ruff@0.15.10" else None
+
+    monkeypatch.setattr(ruff_runner, "_version_of", version_of)
+    assert resolve_ruff(tmp_path) == [str(store_uvx), "ruff@0.15.10"]
+    assert probes == [[str(store_uvx), "ruff@0.15.10"]]

@@ -3,6 +3,7 @@ import asyncio
 import logging
 import os
 from pathlib import Path
+from hermes_constants import profile_home_for_store, get_hermes_category_path
 import weakref
 
 from hermes_state_runtime import RuntimeStoreError
@@ -57,7 +58,7 @@ async def dispatch_group_control(connection, method, params):
         raise RuntimeStoreError('invalid_params')
     home = Path(authority.profile_id)
     db_path = await asyncio.to_thread(Path(authority.db.db_path).resolve)
-    if db_path.parent != await asyncio.to_thread(home.resolve):
+    if profile_home_for_store(db_path) != await asyncio.to_thread(home.resolve):
         raise RuntimeStoreError('profile_mismatch')
     from hermes_cli.profiles import profile_matches_home
     profile = params.get('profile')
@@ -393,7 +394,7 @@ def _profiles(authority, actor, home, params, siblings=()):
                               if type(v) is int} if isinstance(revisions, dict) else {}
     if isinstance(meta.get('ui_meta'), dict):
         row['ui_meta'] = meta['ui_meta']
-    row['has_avatar'] = any((home / 'assets' / f'avatar.{ext}').is_file() for ext in ('png', 'jpg', 'webp'))
+    row['has_avatar'] = any((get_hermes_category_path("assets", home=home) / f'avatar.{ext}').is_file() for ext in ('png', 'jpg', 'webp'))
     if include_sessions:
         row.update(_bot_sessions(authority, actor))
     profiles = [row]

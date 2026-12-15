@@ -34,11 +34,16 @@ MARKER_NAME = ".hermes-update-in-progress"
 
 
 def _process_home() -> Path:
-    """The marker and the shim's log live in the PROCESS home (update_lock.update_marker_path):
-    the shim resolved ``$HERMES_HOME`` or the platform default, never a profile override, and
-    the platform default (sudo invoker, data-dir suffix) is not ``~/.hermes`` everywhere."""
-    from hermes_constants import get_process_hermes_home
-    return get_process_hermes_home()
+    """The DATA root, where the update marker and the shim's log live.
+
+    ``$HERMES_HOME`` is what every owner of the marker reads (Electron normalises a
+    ``profiles/<name>`` spelling back up to the root). The marker is pinned to
+    ``<data root>/.hermes-update-in-progress`` by ``DATA_ROOT_IDENTITY_FILES``; nine non-Python
+    owners look there."""
+
+    from hermes_constants import get_default_hermes_root
+
+    return get_default_hermes_root()
 
 
 def status_file() -> Path | None:

@@ -12,6 +12,7 @@ import functools
 import logging
 import re
 from pathlib import Path
+from hermes_constants import get_hermes_category_path
 
 logger = logging.getLogger(__name__)
 
@@ -175,7 +176,7 @@ def _catalog_platform_owner(home: str, platform: str) -> str | None:
         entry = platform_registry.get(platform)
         if entry is None or getattr(entry, "source", "") != "plugin":
             return None
-        plugins_dir = (Path(home) / "plugins").resolve()
+        plugins_dir = (get_hermes_category_path("plugins", home=Path(home))).resolve()
         code_path = Path(inspect.getfile(entry.adapter_factory)).resolve()
         if not code_path.is_relative_to(plugins_dir) or code_path.parent == plugins_dir:
             return None

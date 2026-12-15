@@ -8,6 +8,7 @@ import sys
 
 from hermes_cli._subprocess_compat import windows_detach_popen_kwargs, _WINDOWS_GATEWAY_BREAKAWAY_ENV
 from hermes_cli.gateway_runtime_service import RuntimeStartError, remaining
+from hermes_constants import get_hermes_category_path
 
 
 # One launch's policy and pins, never the shared daemon's: hook consent would become daemon-lifetime
@@ -64,7 +65,7 @@ def spawn_unmanaged_gateway(profile_home: Path, *, deadline: float, idle_exit: b
     for key in (*DAEMON_STRIPPED_ENV, *_VAR_MAP):
         env.pop(key, None)
     remaining(deadline)
-    logs = home / "logs"
+    logs = get_hermes_category_path("logs", home=home)
     logs.mkdir(parents=True, exist_ok=True)
     try:
         with (logs / "gateway-stdio.log").open("ab", buffering=0) as output:
@@ -78,7 +79,7 @@ def spawn_unmanaged_gateway(profile_home: Path, *, deadline: float, idle_exit: b
 
 
 def stdio_log_path(profile_home: Path) -> Path:
-    return profile_home / "logs" / "gateway-stdio.log"
+    return get_hermes_category_path("logs", home=profile_home) / "gateway-stdio.log"
 
 
 def stdio_log_size(profile_home: Path) -> int:
@@ -111,10 +112,11 @@ def startup_failure_report(profile_home: Path, offset: int, status: int, pid: in
         # A clean refusal (config/credential verdict, exit 78) is logged, not printed: the runtime
         # status file names it.
         from gateway.status import read_runtime_status
-        status_file = read_runtime_status(profile_home / "gateway_state.json") or {}
+        from hermes_constants import get_hermes_home_path
+        status_file = read_runtime_status(get_hermes_home_path("gateway_state.json", category="state", home=profile_home)) or {}
         if status_file.get("exit_reason") and pid is not None and status_file.get("pid") == pid:
             lines = [str(status_file["exit_reason"])[:2000]]
-            path = profile_home / "logs" / "gateway.log"
+            path = get_hermes_category_path("logs", home=profile_home) / "gateway.log"
     from agent.redact import redact_sensitive_text
     tail = redact_sensitive_text("\n".join(lines), force=True, redact_url_credentials=True)
     see = f'type "{path}"' if sys.platform == "win32" else f"tail -n 200 '{path}'"

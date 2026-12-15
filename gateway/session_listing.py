@@ -35,7 +35,9 @@ def stored_picker_sessions(authority, actor, *, limit, include_hidden=False):
             or not {'session:read', 'session:create'} <= actor.capabilities):
         return {'sessions': [], 'scope': 'stored'}
     db = authority.db
-    own_profile = db._own_profile_name() or 'default'
+    # No fabricated ``default``: a store the profile tree does not own lists only unstamped rows,
+    # instead of hiding its own profile's rows behind a substituted owner.
+    own_profile = db._own_profile_name()
     sessions, offset, seen = [], 0, set()
     while len(sessions) < limit:
         rows = db.list_sessions_rich(exclude_sources=_excluded_sources(), limit=200, offset=offset,

@@ -24,7 +24,7 @@ from datetime import datetime, timezone, UTC
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from hermes_constants import get_hermes_home
+from hermes_constants import get_hermes_home, get_hermes_category_path
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +78,7 @@ def derive_actor() -> str:
 
 
 def _skills_dir() -> Path:
-    return get_hermes_home() / "skills"
+    return get_hermes_category_path("skills")
 
 
 def ledger_path() -> Path:
@@ -86,7 +86,7 @@ def ledger_path() -> Path:
 
 
 def blobs_dir() -> Path:
-    return get_hermes_home() / ".curator_backups" / "blobs"
+    return get_hermes_category_path(".curator_backups") / "blobs"
 
 
 def _ledger_lock():

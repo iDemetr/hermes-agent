@@ -883,11 +883,18 @@ class GatewayStartupMixin:
                 self._track_task_in(_bg, task)
 
     def _open_faulthandler_log(self):
-        """Open (append) ``<log_dir>/gateway_faulthandler.log``, creating the directory."""
+        """Open (append) ``<log_dir>/gateway_faulthandler.log``, creating the directory.
+
+        The explicit ``log_dir`` from the runner config wins over the contract name.
+        """
         from gateway.run import get_hermes_home
-        log_dir = getattr(self.config, "log_dir", None) or os.path.join(str(get_hermes_home()), "logs")
-        os.makedirs(log_dir, exist_ok=True)
-        return open(os.path.join(log_dir, "gateway_faulthandler.log"), "a", encoding="utf-8")  # windows-footgun: ok (append log writer, not a read)
+        from hermes_constants import get_hermes_home_path
+        log_dir = getattr(self.config, "log_dir", None)
+        path = get_hermes_home_path("gateway_faulthandler.log", category="logs", home=get_hermes_home())
+        if log_dir:
+            path = os.path.join(str(log_dir), "gateway_faulthandler.log")
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        return open(path, "a", encoding="utf-8")  # windows-footgun: ok (append log writer, not a read)
 
     def _start_install_faulthandler(self) -> None:
         """Enable faulthandler (stderr or a log file) plus the SIGUSR2 stack-dump hook."""

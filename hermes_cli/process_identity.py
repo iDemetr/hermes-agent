@@ -158,15 +158,34 @@ class LedgerEntry:
 
 
 def _ledger_path() -> Path:
-    """Machine-root ledger path (shared by every profile of this install)."""
-    try:
-        from hermes_constants import get_default_hermes_root
+    """DATA-root spawn ledger path: ``<data root>/state/spawn-ledger.json``.
 
-        return Path(get_default_hermes_root()) / LEDGER_FILENAME
-    except Exception:
-        from hermes_cli.config import get_hermes_home
+    ONE spelling, joined off ``get_default_hermes_root()``: the explicit join rather than
+    ``get_data_root_path(LEDGER_FILENAME, category="state")``, deliberately. The contract helper
+    would answer this path for an empty legacy copy, but it also honours a root-while-populated
+    legacy spelling -- so it would answer ``<data root>/spawn-ledger.json`` on a machine whose
+    copy has not been moved yet, and that is precisely the two-spellings state this function
+    exists to prevent: one writer, two destinations, whichever branch happened to find data.
+    The contract still OWNS the placement -- ``spawn-ledger.json`` is a
+    ``DATA_ROOT_ENTRIES`` row with the ``state/spawn-ledger.json`` destination, the validator
+    reports a copy left at a root as ``misplaced``, and the data-root category pass moves it --
+    but the resolver does not adopt the legacy ladder, because the ledger is a roster of LIVE
+    processes keyed on ``(pid, create_time)``: serving a stale root copy forever would let a
+    reaper keep proving liveness against entries whose file nothing else maintains.
 
-        return Path(get_hermes_home()) / LEDGER_FILENAME
+    Why the DATA root at all, when each entry names the profile that spawned the process: the
+    roster is what Desktop's attach-first discovery and the updater's orphan-proof read, and
+    both resolve a single data-root file (the Electron resolver normalises a ``profiles/<name>``
+    home back UP to the root holding it). One file per install is what those readers already
+    assume; per-profile files would need a reader that enumerates them.
+
+    Every writer and reader inherits this one function -- ``register_self`` /
+    ``register_child`` / ``_append_entry`` write through it, ``ledger_entries`` reads through
+    it -- so there is no second call site to keep in step.
+    """
+    from hermes_constants import get_default_hermes_root
+
+    return get_default_hermes_root() / "state" / LEDGER_FILENAME
 
 
 def _read_ledger(path: Path) -> Optional[list[dict]]:
@@ -231,7 +250,7 @@ def _pid_alive_matches(pid: int, create_time: Optional[float], *, strict: bool =
 
 
 def register_self(purpose: str, *, project_root: Optional[Path] = None, detail: Optional[dict] = None) -> bool:
-    """Record this process in the machine spawn ledger. Best-effort.
+    """Record this process in the install's spawn ledger; best-effort.
 
     Called at the top of every long-lived entry point; dead ``(pid, create_time)`` entries are
     pruned on every write. ``detail`` may carry ``host``/``port``/``profile`` so the update

@@ -23,6 +23,7 @@ from tools.delegate_tool_registry import (
 from tools.delegate_tool_results import (
     _extract_output_tail, _looks_like_error_output, _stringify_tool_content, _summarize_tool_arguments,
 )
+from hermes_constants import get_hermes_category_path
 
 logger = logging.getLogger("tools.delegate_tool")  # log-record parity with the origin module
 
@@ -176,7 +177,7 @@ def _dump_subagent_timeout_diagnostic(
     try:
         from hermes_constants import get_hermes_home
         import datetime as _dt
-        logs_dir = get_hermes_home() / "logs"
+        logs_dir = get_hermes_category_path("logs")
         try:
             logs_dir.mkdir(parents=True, exist_ok=True)
         except Exception:

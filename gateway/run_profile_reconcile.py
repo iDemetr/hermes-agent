@@ -595,7 +595,10 @@ def migrate_profile_identity_verb(runner):
             if routing_db is not None and hasattr(routing_db, "rekey_profile_state"):
                 db_counts["routing"] = routing_db.rekey_profile_state(old, new)
             routing_home = getattr(store, "_routing_home", None)
-            profile_path = Path(routing_home) / "profiles" / new / "state.db" if routing_home else None
+            profile_path = None
+            if routing_home:
+                from hermes_state import default_db_path_for
+                profile_path = default_db_path_for(Path(routing_home) / "profiles" / new)
             if profile_path is not None and profile_path.exists():
                 profile_db = acquire(profile_path)
                 acquired.append(profile_db)

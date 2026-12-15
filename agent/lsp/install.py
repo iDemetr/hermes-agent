@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
 from hermes_cli._subprocess_compat import windows_hide_flags
-from hermes_constants import find_node_executable, with_hermes_node_path
+from hermes_constants import find_node_executable, with_hermes_node_path, get_hermes_category_path
 
 logger = logging.getLogger("agent.lsp.install")
 
@@ -86,7 +86,7 @@ def hermes_lsp_bin_dir() -> Path:
     """Return the Hermes-owned bin staging dir for LSP servers."""
     from hermes_constants import get_hermes_home
 
-    p = get_hermes_home() / "lsp" / "bin"
+    p = get_hermes_category_path("lsp") / "bin"
     p.mkdir(parents=True, exist_ok=True)
     return p
 
