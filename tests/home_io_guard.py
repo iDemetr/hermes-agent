@@ -12,6 +12,17 @@ import sys
 import threading
 
 
+def _both_spellings(paths) -> set[Path]:
+    """Each path as spelled and as resolved: a PM runtime links the short and long names,
+    while check() refuses on the lexical spelling before it resolves."""
+    found = set()
+    for path in paths:
+        candidate = Path(path)
+        found.add(candidate.absolute())
+        found.add(candidate.resolve())
+    return found
+
+
 def _pm_generation_dirs(prefixes) -> set[Path]:
     """The PM generation dir (``<installs>/<key>/{environments,test-environment}/<gen>``) around
     each prefix that is a generation's ``venv``."""
@@ -23,26 +34,26 @@ def _pm_generation_dirs(prefixes) -> set[Path]:
     return found
 
 
-_INTERPRETER_PREFIXES = tuple({
-    Path(p).resolve() for p in (sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix)
-} | {
-    # A PM-activated developer shell runs sys.prefix's python against a dependency generation
-    # whose site-packages sits under the (real) Hermes home; third-party imports from it are the
-    # interpreter's installation, not Hermes state.
-    Path(p).resolve() for p in sys.path if p and Path(p).name in ("site-packages", "dist-packages")
-} | {
-    # scripts/run_tests.sh runs a PM generation venv (<installs>/<key>/{environments,test-environment}
-    # /<gen>/venv) that sits under the home whenever HOME is the run's fake home. The generation dir
-    # around the venv is that interpreter's installation too: `hermes update` probes
-    # <venv>/../hermes_cli/main.py to find the checkout owning its venv (update_owning_install).
-    *_pm_generation_dirs((sys.prefix, sys.exec_prefix)),
-} | {
-    # The default install checks the repo out INSIDE the home (install.sh:
-    # INSTALL_DIR=$HERMES_HOME/hermes-agent). Reading test data, sources for tracebacks, or the
-    # checkout's own .venv is not Hermes state; without this every run from a default install
-    # trips on its first traceback.
-    Path(__file__).resolve().parent.parent,
-})
+_INTERPRETER_PREFIXES = tuple(
+    _both_spellings((sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix))
+    | {
+        # A PM-activated developer shell runs sys.prefix's python against a dependency generation
+        # whose site-packages sits under the (real) Hermes home; third-party imports from it are the
+        # interpreter's installation, not Hermes state.
+        *_both_spellings(p for p in sys.path if p and Path(p).name in ("site-packages", "dist-packages")),
+    } | {
+        # scripts/run_tests.sh runs a PM generation venv (<installs>/<key>/{environments,test-environment}
+        # /<gen>/venv) that sits under the home whenever HOME is the run's fake home. The generation dir
+        # around the venv is that interpreter's installation too: `hermes update` probes
+        # <venv>/../hermes_cli/main.py to find the checkout owning its venv (update_owning_install).
+        *_pm_generation_dirs((sys.prefix, sys.exec_prefix)),
+    } | {
+        # The default install checks the repo out INSIDE the home (install.sh:
+        # INSTALL_DIR=$HERMES_HOME/hermes-agent). Reading test data, sources for tracebacks, or the
+        # checkout's own .venv is not Hermes state; without this every run from a default install
+        # trips on its first traceback.
+        Path(__file__).resolve().parent.parent,
+    })
 # The same prefixes as plain strings for the check() fast path. PurePath comparison folds case on
 # Windows; ``os.path.normcase`` (identity on POSIX) reproduces that for string compares. Prefixes
 # resolve once at import, as before: they are fixed for the process lifetime.
