@@ -53,7 +53,6 @@ def test_committed_json_matches_the_tables():
 
 def test_check_flags_a_stale_json(tmp_path, monkeypatch):
     module = _load()
-    monkeypatch.setattr(module, "target_path", lambda: tmp_path / "home-layout-contract.md")
     monkeypatch.setattr(module, "json_target_path", lambda: tmp_path / "home-layout.contract.json")
     monkeypatch.setattr(module, "EXTRA_TARGETS", {})
 

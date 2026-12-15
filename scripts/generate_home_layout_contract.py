@@ -428,13 +428,14 @@ def _relocation_section() -> str:
         "## Relocated entries",
         "Entries that once sat at a home root and now live inside a category. Rows are "
         "ordered by canonical path, so the table groups by where things ended up and reads "
-        "as a layout rather than as an alphabet. A home that still has one at the old path "
-        "keeps working through the legacy fallback below — retiring it is the migration's "
-        "job, not a hand edit.",
+        "as a layout rather than as an alphabet. The last column names the destination "
+        "category; its purpose is stated once in the category table above, not repeated on "
+        "every row that lands there. A home that still has one at the old path keeps working "
+        "through the legacy fallback below — retiring it is the migration's job, not a hand "
+        "edit.",
     ]
     for side in _SIDES:
         relocations = _relocations(side)
-        purposes = _destinations(side)
         skipped = sorted(
             name for name, target in layout.root_entries(side).items() if target == name
         )
@@ -447,15 +448,13 @@ def _relocation_section() -> str:
             blocks.append(f"{_identity_rows_sentence(side, skipped)}")
             continue
         rows = [
-            (
-                f"`{name}`",
-                f"`{target}`",
-                purposes.get(target.split("/", 1)[0], "Relocated."),
-            )
+            (f"`{name}`", f"`{target}`", f"`{target.split('/', 1)[0]}`")
             for name, target in relocations
         ]
         blocks.append(f"{_identity_rows_sentence(side, skipped)}")
-        blocks.append(_table(["At the home root", "Canonical path", "What it is"], rows))
+        blocks.append(
+            _table(["At the home root", "Canonical path", "Destination category"], rows)
+        )
     return "\n\n".join(blocks)
 
 
