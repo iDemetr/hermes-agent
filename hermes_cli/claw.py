@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from typing import Callable, Optional
 
 from hermes_cli.config import get_hermes_home, get_config_path, load_config, save_config
-from hermes_constants import get_optional_skills_dir
+from hermes_constants import get_optional_skills_dir, get_hermes_category_path
 from hermes_cli.setup import (Colors, color, print_header, print_info, print_success, print_error,
                               print_warning, prompt_yes_no)
 
@@ -23,7 +23,7 @@ PROJECT_ROOT = Path(__file__).parent.parent.resolve()
 _SCRIPT_REL = Path("migration", "openclaw-migration", "scripts", "openclaw_to_hermes.py")
 _OPENCLAW_SCRIPT = get_optional_skills_dir(PROJECT_ROOT / "optional-skills") / _SCRIPT_REL
 # Fallback: user may have installed the skill from the Hub
-_OPENCLAW_SCRIPT_INSTALLED = get_hermes_home() / "skills" / _SCRIPT_REL
+_OPENCLAW_SCRIPT_INSTALLED = get_hermes_category_path("skills") / _SCRIPT_REL
 
 # Known OpenClaw directory names (current + legacy)
 _OPENCLAW_DIR_NAMES = (".openclaw", ".clawdbot", ".moltbot")

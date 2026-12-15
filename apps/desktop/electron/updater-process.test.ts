@@ -133,11 +133,13 @@ test('spawnUpdaterProcess preserves updater options off Windows', () => {
 })
 
 test('resolveStagedUpdaterBinary hands Windows the staged installer it finds', () => {
-  const home = 'C:\\Users\\hermes\\AppData\\Local\\hermes'
-  const staged = path.join(home, 'hermes-setup.exe')
+  // The INSTALL root, never HERMES_HOME: on a split install the two differ and
+  // the staged binary only ever exists on the install side.
+  const installRoot = 'C:\\Users\\hermes\\AppData\\Local\\hermes'
+  const staged = path.join(installRoot, 'hermes-setup.exe')
   const probed: string[] = []
 
-  const resolved = resolveStagedUpdaterBinary(home, {
+  const resolved = resolveStagedUpdaterBinary(installRoot, {
     fileExists: candidate => {
       probed.push(candidate)
 
@@ -151,10 +153,10 @@ test('resolveStagedUpdaterBinary hands Windows the staged installer it finds', (
 })
 
 test('resolveStagedUpdaterBinary returns null off Windows even when hermes-setup is staged (#74836)', () => {
-  const home = '/Users/hermes/.hermes'
+  const installRoot = '/Users/hermes/.hermes'
   let probes = 0
 
-  const resolved = resolveStagedUpdaterBinary(home, {
+  const resolved = resolveStagedUpdaterBinary(installRoot, {
     // The installer stages hermes-setup on macOS/Linux too, so "it exists" is
     // the normal case — and precisely the one that must not win.
     fileExists: () => {

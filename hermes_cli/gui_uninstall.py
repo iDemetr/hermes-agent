@@ -6,7 +6,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from hermes_constants import get_hermes_home
+from hermes_constants import get_hermes_home, get_install_root_dir
 
 from hermes_cli.colors import Colors, color
 
@@ -34,14 +34,15 @@ def desktop_userdata_dir() -> Path:
     return _env_dir("XDG_CONFIG_HOME", home / ".config") / "Hermes"
 
 
-def source_built_gui_artifacts(hermes_home: Path) -> list[Path]:
+def source_built_gui_artifacts() -> "list[Path]":
     """GUI build artifacts produced by ``hermes desktop`` inside the checkout (same ``hermes-agent/`` layout
-    install.sh uses). The workspace-root node_modules is shared with the TUI, dashboard and other
-    workspaces, so only the desktop workspace's own dependencies belong to GUI removal."""
-    agent_root = hermes_home / "hermes-agent"
+    install.sh uses). Paths resolve off the INSTALL root, never a profile home."""
+    install_root = get_install_root_dir()
+    agent_root = install_root / "hermes-agent"
     desktop_dir = agent_root / "apps" / "desktop"
     return [desktop_dir / "dist", desktop_dir / "release", desktop_dir / "node_modules",
-            hermes_home / "desktop-build-stamp.json"]
+            agent_root / "node_modules",
+            install_root / "cache" / "desktop-build-stamp.json"]
 
 
 def desktop_install_record() -> Path:
@@ -86,11 +87,8 @@ def agent_is_installed(hermes_home: Path) -> bool:
 
 
 def gui_is_installed(hermes_home: Path) -> bool:
-    """Return True when any desktop GUI artifact or install record exists."""
-    return any(p.exists() for p in (
-        *source_built_gui_artifacts(hermes_home), *packaged_gui_app_paths(),
-        desktop_userdata_dir(), desktop_install_record(),
-    ))
+    """Return True when any desktop GUI artifact exists (built or packaged)."""
+    return any(p.exists() for p in (*source_built_gui_artifacts(), *packaged_gui_app_paths(), desktop_userdata_dir()))
 
 
 def gui_install_summary(hermes_home: Path | None = None) -> dict:
@@ -108,7 +106,7 @@ def gui_install_summary(hermes_home: Path | None = None) -> dict:
         "hermes_home": str(home),
         "agent_installed": agent_is_installed(home),
         "gui_installed": gui_is_installed(home),
-        "source_built_artifacts": [str(p) for p in source_built_gui_artifacts(home) if p.exists()],
+        "source_built_artifacts": [str(p) for p in source_built_gui_artifacts() if p.exists()],
         "packaged_app_paths": [str(p) for p in packaged_gui_app_paths() if p.exists()],
         "userdata_dir": str(userdata),
         "userdata_exists": userdata.exists(),
@@ -148,7 +146,7 @@ def uninstall_gui(hermes_home: Path | None = None, *, remove_userdata: bool = Tr
                 removed.append(path)
         return found
     log_info("Removing built GUI artifacts (renderer, release, node_modules)...")
-    _remove_existing([*source_built_gui_artifacts(home), desktop_install_record()])
+    _remove_existing(source_built_gui_artifacts())
     log_info("Removing installed desktop app...")
     if not _remove_existing(packaged_gui_app_paths()):
         log_info("No packaged desktop app found in standard locations")

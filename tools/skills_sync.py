@@ -23,7 +23,9 @@ for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
         with suppress(ValueError, TypeError):
             _stream.reconfigure(encoding="utf-8", errors="replace")
-from hermes_constants import get_bundled_skills_dir, get_hermes_home, get_optional_skills_dir
+from hermes_constants import (
+    get_bundled_skills_dir, get_hermes_home, get_hermes_home_path, get_optional_skills_dir,
+)
 from agent.skill_utils import ESSENTIAL_SKILLS, is_excluded_skill_path
 from tools.skill_usage import read_skill_name
 from tools.skills_sync_optional import (
@@ -82,8 +84,13 @@ def _manifest_file() -> Path:
 
 
 # Written by `hermes profile create --no-skills` / installer `--no-skills`: sync seeds only
-# essential skills. Mirrors hermes_cli.profiles.NO_BUNDLED_SKILLS_MARKER (no CLI import here).
+# essential skills; resolve via ``_no_bundled_skills_marker()`` (contract places it under ``skills/``).
 NO_BUNDLED_SKILLS_MARKER = ".no-bundled-skills"
+
+
+def _no_bundled_skills_marker(home: Path | None = None) -> Path:
+    """The opt-out marker for *home* (ambient profile when omitted), per the layout contract."""
+    return get_hermes_home_path(NO_BUNDLED_SKILLS_MARKER, category="skills", home=home)
 
 
 def _get_bundled_dir() -> Path:  # HERMES_BUNDLED_SKILLS env first, then repo-relative
@@ -414,7 +421,7 @@ def _seed_category_descriptions(bundled_dir: Path, only_dirs: Optional[set[Path]
             logger.debug("Could not copy %s: %s", desc_md, e)
 
 
-def _cleanup_local_tree(bundled_dir: Path, bundled_skills: List[Tuple[str, Path]], quiet: bool) -> None:
+def _cleanup_local_tree(bundled_dir: Path, bundled_skills: list[tuple[str, Path]], quiet: bool) -> None:
     """One-time cleanup of the PROFILE-LOCAL skills tree once ``skills.bundled_dest`` owns
     bundled writes; runs only when the key is set and the marker
     ``<local>/.bundled_dest_cleanup.json`` is missing or names another target.
@@ -513,7 +520,7 @@ def sync_skills(quiet: bool = False) -> dict:
     """Sync bundled skills into ~/.hermes/skills/ using the manifest; returns the per-category
     result dict. Opted-out profiles seed ONLY ESSENTIAL_SKILLS (the system prompt always
     points at ``hermes-agent``)."""
-    essential_only = (_hermes_home() / NO_BUNDLED_SKILLS_MARKER).exists()
+    essential_only = _no_bundled_skills_marker(_hermes_home()).exists()
     if essential_only and not quiet:
         print("  (profile opted out of bundled skills via .no-bundled-skills — seeding essential skills only)")
     from agent.skill_utils import bundled_dest_validation  # lazy, like _bundled_dest
@@ -649,3 +656,36 @@ if __name__ == "__main__":
     if backfilled := result.get("optional_provenance_backfilled"):
         parts.append(f"{len(backfilled)} official optional backfilled")
     print(f"\nDone: {', '.join(parts)}. {result['total_bundled']} total bundled.")
+
+# ---- BEGIN PLUGIN-COMPAT (revert-scheduled; see COMPAT_MANIFEST.md) ----
+# External plugins' pre-decomposition imports; internal code must not use these (CI checks).
+from pathlib import PurePosixPath
+from datetime import datetime
+import json
+from datetime import timezone
+
+def is_bundled_skills_opt_out() -> bool:
+    """Return True if the active profile carries the opt-out marker."""
+    return _no_bundled_skills_marker(_hermes_home()).exists()
+
+
+_PLUGIN_COMPAT_LAZY = {
+    'atomic_replace': ('utils', 'atomic_replace'),
+    'diff_bundled_skill': ('tools.skills_sync_bundled_ops', 'diff_bundled_skill'),
+    'list_user_modified_bundled_skills': ('tools.skills_sync_bundled_ops', 'list_user_modified_bundled_skills'),
+    'remove_pristine_bundled_skills': ('tools.skills_sync_bundled_ops', 'remove_pristine_bundled_skills'),
+    'reset_bundled_skill': ('tools.skills_sync_bundled_ops', 'reset_bundled_skill'),
+    'restore_official_optional_skill': ('tools.skills_sync_optional', 'restore_official_optional_skill'),
+    'set_bundled_skills_opt_out': ('tools.skills_sync_bundled_ops', 'set_bundled_skills_opt_out'),
+}
+
+
+def __getattr__(name):  # PEP 562 — lazy so no import cycles
+    target = _PLUGIN_COMPAT_LAZY.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    import importlib
+    from hermes_cli.plugin_compat import warn_once
+    warn_once(__name__, name, *target)
+    return getattr(importlib.import_module(target[0]), target[1])
+# ---- END PLUGIN-COMPAT ----

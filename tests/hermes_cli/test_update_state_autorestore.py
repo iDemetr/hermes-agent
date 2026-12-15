@@ -59,7 +59,7 @@ def snapshot_db(tmp_path):
     """A consistent, checkpointed image owning no WAL — what
     ``backup._safe_copy_db`` produces through ``sqlite3.backup()``."""
     source_path = tmp_path / "_snapshot_source.db"
-    snapshot = tmp_path / "state-snapshots" / "20260804-pre-update" / "state.db"
+    snapshot = tmp_path / "backups" / "20260804-pre-update" / "state.db"
     snapshot.parent.mkdir(parents=True)
 
     source = sqlite3.connect(source_path)
@@ -166,7 +166,7 @@ def _make_valid_db(path: Path, rows: int) -> None:
 
 
 def _make_valid_snapshot(home: Path, snap_id: str, rows: int) -> None:
-    snap_dir = home / "state-snapshots" / snap_id
+    snap_dir = home / "backups" / snap_id
     snap_dir.mkdir(parents=True)
     _make_valid_db(snap_dir / "state.db", rows)
 

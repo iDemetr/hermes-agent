@@ -79,7 +79,8 @@ def _overlay_owner_home(home: Path) -> Path:
     if os.name == "nt":
         return home
     from hermes_cli.gateway_runtime_discovery import DiscoveryError, _private_lock, _private_node
-    lock = home / "gateway.lock"
+    from hermes_constants import get_gateway_lock_path
+    lock = get_gateway_lock_path(home)
     try:
         # An overlay home intentionally shares only the owner's lock.  Do not turn an arbitrary
         # link into a profile alias: both homes and the target lock must meet ordinary discovery's
@@ -185,7 +186,8 @@ def _standalone_multiplexer_reason(root: Path) -> str | None:
     with the same liveness rules as ``hermes gateway status``'s standalone box.
     """
     from hermes_cli.gateway_multiplex_mode import recorded_standalone_reason
-    reason = recorded_standalone_reason(root / "gateway_state.json")
+    from hermes_constants import get_hermes_home_path
+    reason = recorded_standalone_reason(get_hermes_home_path("gateway_state.json", category="state", home=root))
     return reason[:500] if reason else None
 
 
@@ -312,7 +314,8 @@ def discover_gateway_endpoint(profile_home: str | Path, *, timeout: float = 2.0)
         state = missing_owner_state(home)
         if state == "inaccessible" and os.name != "nt":
             from gateway.runtime_ownership import unreadable_lock_recovery
-            if detail := unreadable_lock_recovery(home / "gateway.lock"):
+            from hermes_constants import get_gateway_lock_path
+            if detail := unreadable_lock_recovery(get_gateway_lock_path(home)):
                 return GatewayDiscovery(state, reason_code="foreign_stale_lock", detail=detail)
         return GatewayDiscovery(state)
     except TimeoutError:
@@ -397,10 +400,7 @@ def ensure_gateway_runtime(profile_home: str | Path, *, timeout: float = DEFAULT
                            idle_exit: bool = False) -> GatewayDiscovery:
     """Ensure once; pending remains pending at deadline.
 
-    Never installs anything. The one owner it replaces is a gateway an older Hermes left running on
-    this install's own home (``incompatible``/``runtime_protocol``, the upgrade case): it is stopped
-    the way ``hermes gateway stop`` stops it, once, and the current one started like any absent
-    owner. Another install's or a newer Hermes's gateway stays refused, with the reason in ``detail``
+    Another install's or a newer Hermes's gateway stays refused, with the reason in ``detail``
     (``hermes_cli.gateway_runtime_replace``).
 
     A successful service command or Popen is not session readiness. After an

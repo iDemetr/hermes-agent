@@ -28,7 +28,12 @@ def runtime_environment() -> dict[str, str]:
 
     env = _base_environment()
     env["HERMES_HOME"] = str(get_hermes_home())
-    env["HERMES_RUNTIME_DIR"] = native(store_root())
+    env["HERMES_RUNTIME_DIR"] = str(store_root())
+    # Forward the inherited install location so a child PM resolves the same store;
+    # never invented: unset means the single-tree layout (data root is install root).
+    install_dir = os.environ.get("HERMES_INSTALL_DIR", "").strip()
+    if install_dir:
+        env["HERMES_INSTALL_DIR"] = install_dir
     return env
 
 

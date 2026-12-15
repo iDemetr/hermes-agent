@@ -139,9 +139,17 @@ def grandfather_existing_guest() -> bool:
     if not anon_auth.is_guest_state(state) or anon_auth.WELCOME_CLAIM_FLAG in state:
         return False
     from hermes_constants import get_default_hermes_root, get_hermes_home
+    from hermes_state import default_db_path_for
 
-    homes = dict.fromkeys((get_hermes_home(), get_default_hermes_root()))
-    if not any(_chatted_on_welcome(home / "state.db") for home in homes):
+    # Profile home uses the session store's own ladder. The second entry is the DATA root, a home
+    # only in the pre-profiles/default layout (no DATA_ROOT_ENTRIES row), so probe its two spellings.
+    root = get_default_hermes_root()
+    legacy_home_db = next(
+        (p for p in (root / "state" / "state.db", root / "state.db") if p.is_file()),  # health: allow HX014, HX015 -- the pre-profiles DATA root has no contract row; both spellings are probed deliberately
+        root / "state.db",  # health: allow HX014, HX015 -- same legacy home, fallback spelling
+    )
+    candidates = (default_db_path_for(get_hermes_home()), legacy_home_db)
+    if not any(_chatted_on_welcome(path) for path in dict.fromkeys(candidates)):
         return False
     from hermes_cli.install_state import mark_machine_used
 

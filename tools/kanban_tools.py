@@ -1078,10 +1078,9 @@ def _persisted_session_id(session_id: Optional[str]) -> Optional[str]:
     if not session_id:
         return None
     try:
-        from hermes_state import SessionDB
-        from hermes_constants import get_hermes_home
+        from hermes_state import SessionDB, _default_db_path
 
-        state = SessionDB(db_path=get_hermes_home() / "state.db", read_only=True)
+        state = SessionDB(db_path=_default_db_path(), read_only=True)
     except Exception:  # state.db may not exist for a CLI/dashboard invocation
         logger.debug("Could not open state.db to verify Kanban provenance", exc_info=True)
         return None
@@ -1163,10 +1162,10 @@ def _live_tui_session_key(session_key: str, profile: Optional[str]) -> str:
     db_path = None
     if profile and profile != "default":
         try:
-            from pathlib import Path
             from hermes_cli.profiles import get_profile_dir, profile_exists
+            from hermes_state import default_db_path_for
             if profile_exists(profile):
-                db_path = Path(get_profile_dir(profile)) / "state.db"
+                db_path = default_db_path_for(get_profile_dir(profile))
         except Exception:
             db_path = None
     try:

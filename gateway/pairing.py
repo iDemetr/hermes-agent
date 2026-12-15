@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Optional
 
 from gateway.whatsapp_identity import expand_whatsapp_aliases, normalize_whatsapp_identifier
-from hermes_constants import get_default_hermes_root, get_hermes_dir, get_hermes_home
+from hermes_constants import get_default_hermes_root, get_hermes_dir, get_hermes_home, get_hermes_category_path
 from utils import atomic_json_write, file_signature
 
 logger = logging.getLogger(__name__)
@@ -288,7 +288,7 @@ def _migrate_split_pairing_dirs(*, home: Optional[Path] = None, active: Optional
     home = home or get_hermes_home()
     old_dir = home / "pairing"
     active = active if active is not None else _default_pairing_dir()
-    alternate = home / "platforms" / "pairing" if active.resolve() == old_dir.resolve() else old_dir
+    alternate = get_hermes_category_path("platforms", home=home) / "pairing" if active.resolve() == old_dir.resolve() else old_dir
     if not alternate.exists() or active.resolve() == alternate.resolve():
         return
     active.mkdir(parents=True, exist_ok=True)

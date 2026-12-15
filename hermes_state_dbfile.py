@@ -654,9 +654,13 @@ def has_invalid_sqlite_header_preopen(path: Path, *, probe_bytes: int = 100, for
 
 @contextlib.contextmanager
 def quarantine_cross_process_lock(path: Path, timeout: float = 5.0):
-    """Acquire the cross-process lock for path.quarantine.lock."""
+    """Acquire the cross-process lock for path.quarantine.lock.
+
+    Through get_hermes_db_lock_path (state-category name; keeps two processes from holding two locks)."""
     import platform
-    lock_path = path.with_name(path.name + ".quarantine.lock")
+    from hermes_constants import get_hermes_db_lock_path
+
+    lock_path = get_hermes_db_lock_path(path, ".quarantine.lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     handle = lock_path.open("a+b")
     acquired = False
@@ -693,6 +697,25 @@ def quarantine_cross_process_lock(path: Path, timeout: float = 5.0):
             handle.close()
 
 
+def _quarantine_dest(db_path: Path, name: str) -> Path:
+    """Where the quarantined copy of *db_path* named *name* goes.
+
+    state.db.<kind>.bak is a backups-category derived name resolved against the DATABASE's own profile
+    home; sidecars follow it. Unplaced names stay beside the database."""
+    import hermes_home_layout as layout
+
+    derived = layout.classify_derived(layout.PROFILE, name)
+    if derived is None or derived[0] != "backups":
+        return db_path.parent / name
+    from hermes_constants import get_hermes_home_path, profile_home_for_store
+
+    dest = get_hermes_home_path(
+        name, category="backups", home=profile_home_for_store(db_path)
+    )
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    return dest
+
+
 def quarantine_invalid_state_db(path: Path, *, already_locked: bool = False) -> Optional[Path]:
     """Move a non-SQLite state.db (zeroed or clobbered page 0) aside with its -wal/-shm sidecars,
     preserving bytes; return the quarantine path.  A cross-process lock stops two concurrent
@@ -711,11 +734,11 @@ def quarantine_invalid_state_db(path: Path, *, already_locked: bool = False) -> 
         except Exception:
             ts = "unknown"
         stem = f"{path.name}.{kind}-{ts}-{os.getpid()}"
-        dest = path.with_name(f"{stem}.bak")
+        dest = _quarantine_dest(path, f"{stem}.bak")
         n = 0
         while dest.exists():
             n += 1
-            dest = path.with_name(f"{stem}-{n}.bak")
+            dest = _quarantine_dest(path, f"{stem}-{n}.bak")
         try:
             path.rename(dest)
         except OSError as exc:

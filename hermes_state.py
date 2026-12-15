@@ -24,8 +24,9 @@ from collections import deque
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from hermes_dir_acl import make_user_dir
+import hermes_home_layout as home_layout
 
-from hermes_constants import get_hermes_home, mkdir_under_hermes_home
+from hermes_constants import first_existing_home_entry, get_hermes_home, mkdir_under_hermes_home, get_hermes_category_path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, TypeVar, cast
 
 from hermes_state_common import (
@@ -175,10 +176,6 @@ _BARE_BILLING_PROVIDERS = frozenset({"auto", "custom"})
 
 T = TypeVar("T")
 
-# Import-time snapshot lets _default_db_path() detect a re-pointed DEFAULT_DB_PATH
-# (tests monkeypatch the constant directly).
-DEFAULT_DB_PATH = _IMPORT_DEFAULT_DB_PATH = get_hermes_home() / "state.db"
-
 # Back off from read-only opens after one fails: not per query, but short enough that
 # transient fd pressure doesn't strand the read pool.
 _READ_OPEN_RETRY_SECONDS = 60.0
@@ -197,10 +194,36 @@ _READ_ONLY_IOERR_RETRY_ATTEMPTS, _READ_ONLY_IOERR_RETRY_BACKOFF_S = 3, 0.05
 _READ_BUSY_TIMEOUT_S = 5.0
 
 
+# Session-store path ladder, destination spelling first (state.db is a PROFILE_ROOT_ENTRIES row, not
+# a pinned name). Read-first-new: an unmigrated home is served from the root spelling; the fallback
+# (neither exists) is the destination. Plain existence on purpose: a zeroed state.db is damage to quarantine.
+_STATE_DB_CANDIDATES: tuple[str, ...] = (
+    home_layout.classify(home_layout.PROFILE, "state.db")[1], "state.db",
+)
+
+
+def _resolve_db_path_for(home: Path) -> Path:
+    """``_STATE_DB_CANDIDATES`` ladder against an explicit home (shared with named-profile callers)."""
+    candidates = [home / rel for rel in _STATE_DB_CANDIDATES]
+    return first_existing_home_entry(candidates, fallback=candidates[0])
+
+# Import-time snapshot lets _default_db_path() detect a re-pointed DEFAULT_DB_PATH (tests monkeypatch it).
+# Its value is the ladder's answer at import (root rung for an unmigrated home, destination otherwise).
+DEFAULT_DB_PATH = _IMPORT_DEFAULT_DB_PATH = _resolve_db_path_for(get_hermes_home())
+
+
 def _default_db_path() -> Path:
     """Default state DB path at CALL time: a re-pointed ``DEFAULT_DB_PATH`` wins, else
-    ``get_hermes_home()`` is resolved fresh (a runtime HERMES_HOME redirect works regardless of import)."""
-    return DEFAULT_DB_PATH if DEFAULT_DB_PATH != _IMPORT_DEFAULT_DB_PATH else get_hermes_home() / "state.db"
+    ``_STATE_DB_CANDIDATES`` is resolved fresh against the home (a runtime HERMES_HOME redirect
+    works regardless of import)."""
+    if DEFAULT_DB_PATH != _IMPORT_DEFAULT_DB_PATH:
+        return DEFAULT_DB_PATH
+    return _resolve_db_path_for(get_hermes_home())
+
+
+def default_db_path_for(home: str | Path) -> Path:
+    """Same ladder for an EXPLICIT home instead of ambient; call-time, never from ``os.environ``."""
+    return _resolve_db_path_for(Path(home))
 
 
 # Live-DB guard knobs live HERE (not in hermes_state_guard): the hermetic conftest monkeypatches
@@ -436,7 +459,7 @@ def divert_session_transcript_jsonl(session_id: str, messages) -> Optional[Path]
     sid = str(session_id or "").strip()
     if not sid or not messages:
         return None
-    sessions_dir = get_hermes_home() / "sessions"
+    sessions_dir = get_hermes_category_path("sessions")
     make_user_dir(sessions_dir, parents=True, exist_ok=True)
     path = sessions_dir / f"{sid}.jsonl"
     with path.open("a", encoding="utf-8") as handle:

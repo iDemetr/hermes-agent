@@ -73,10 +73,13 @@ async def test_is_duplicate_flush_survives_default_executor_teardown(
         with pytest.raises(RuntimeError):
             await asyncio.to_thread(lambda: None)
 
-        # The dedup gate must still admit the message and flush it to disk.
+        # The invariant: the dedup gate admits the message and flushes it to disk.
+        from hermes_constants import get_hermes_home_path
+
         assert await adapter._is_duplicate("om_after_executor_teardown") is False
         state = json.loads(
-            (tmp_path / "feishu_seen_message_ids.json").read_text(encoding="utf-8")
+            get_hermes_home_path("feishu_seen_message_ids.json", category="platforms")
+            .read_text(encoding="utf-8")
         )
         assert "om_after_executor_teardown" in state["message_ids"]
     finally:

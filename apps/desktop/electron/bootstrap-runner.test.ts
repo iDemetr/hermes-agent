@@ -164,7 +164,7 @@ test('resolveInstallScript downloads fallback stamps by branch instead of zero c
     const result = await resolveInstallScript({
       installStamp: { commit: ZERO_COMMIT, branch: 'main' },
       sourceRepoRoot: null,
-      hermesHome: home,
+      installRoot: home,
       emit: () => {},
       _download: async (ref, destPath) => {
         refs.push(ref)
@@ -199,7 +199,7 @@ test('resolveInstallScript refreshes the live branch for an existing checkout', 
     const result = await resolveInstallScript({
       installStamp: { commit, branch: 'main' },
       sourceRepoRoot: null,
-      hermesHome: home,
+      installRoot: home,
       emit: () => {},
       pinCommit: false,
       _download: async (ref, destPath) => {
@@ -234,7 +234,7 @@ test('resolveInstallScript refreshes an immutable-pin cache on a fresh install',
     const result = await resolveInstallScript({
       installStamp: { commit, branch: 'main' },
       sourceRepoRoot: null,
-      hermesHome: home,
+      installRoot: home,
       emit: () => {},
       _download: async (ref, destPath) => {
         refs.push(ref)
@@ -267,7 +267,7 @@ test('resolveInstallScript fails closed instead of executing an installed stale 
       resolveInstallScript({
         installStamp: { commit, branch: 'main' },
         sourceRepoRoot: null,
-        hermesHome: home,
+        installRoot: home,
         emit: () => {},
         _download: async () => {
           throw new Error('Failed to download install script: HTTP 404')
@@ -311,6 +311,7 @@ test.skipIf(process.platform === 'win32')(
       activeRoot: home,
       sourceRepoRoot: home,
       hermesHome: home,
+      installRoot: home,
       logRoot: home,
       onEvent: () => {}
     })

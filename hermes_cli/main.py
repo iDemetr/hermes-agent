@@ -28,6 +28,8 @@ from hermes_cli import _early_recovery as _early_recovery_mod
 if _early_recovery_mod.restore_interrupted_pull():
     _early_recovery_mod.relaunch_after_restore()
 
+from hermes_constants import get_hermes_category_path
+
 # Windows: neutralize CPython's ``platform._syscmd_ver`` before anything else
 # imports — it shells out ``cmd /c ver`` and flashes a console when this
 # process is windowless (pythonw gateway, kanban workers). No-op on POSIX.
@@ -697,6 +699,20 @@ if sys.argv[1:2] == ["pm"]:
 # resolving in every new terminal (venv\Scripts itself must stay off PATH — it shadows the user's
 # ``python``, #83797). Costs a few stat calls when healthy; gates fail toward inaction so source checkouts
 # are untouched.
+# Converge a split layout before anything resolves against it: payload a machine
+# accumulated in user data moves to the install side, before the launcher heal so the
+# heal replaces relocated launchers instead of racing them. No-op on a single tree.
+try:
+    from hermes_cli.layout_migration import migrate_data_root, migrate_machine_root, migrate_profile_home
+
+    migrate_machine_root()
+    # Profile-home categories (cache, state, runtime, logs, backups) converge under this profile.
+    migrate_profile_home()
+    # Data root: kanban, shared state, relay, receipts (machine pass runs first; it owns two names).
+    migrate_data_root()
+except Exception:
+    pass  # never let a layout repair block a CLI start
+
 if sys.platform == "win32":
     try:
         from hermes_cli import _install_repair as _install_repair_mod
@@ -1007,7 +1023,7 @@ def _termux_bundled_skills_fingerprint() -> str:
 
 
 def _termux_bundled_skills_stamp_path() -> Path:
-    return get_hermes_home() / "skills" / ".termux_bundled_sync_stamp"
+    return get_hermes_category_path("skills") / ".termux_bundled_sync_stamp"
 
 
 def _termux_bundled_skills_sync_needed() -> bool:
@@ -1103,8 +1119,8 @@ def _has_any_provider_configured(*, strict_profile_scope: bool = False) -> bool:
     env and host-wide fallbacks (gh auth, Claude Code credentials) must not
     make it appear ready. Unscoped callers keep the legacy behavior.
     """
-    from hermes_cli.config import DEFAULT_CONFIG, get_env_path, get_hermes_home, load_config
-    from hermes_cli.auth import PROVIDER_REGISTRY, get_auth_status
+    from hermes_cli.config import DEFAULT_CONFIG, get_env_path, load_config
+    from hermes_cli.auth import PROVIDER_REGISTRY, _auth_file_path, get_auth_status
 
     cfg = load_config()
     model_cfg = cfg.get("model")
@@ -1145,7 +1161,7 @@ def _has_any_provider_configured(*, strict_profile_scope: bool = False) -> bool:
     # Cheap on-disk checks (auth.json, config.yaml) first: the PROVIDER_REGISTRY
     # sweep below spawns subprocesses (gh) and can take 15-20s — long enough
     # that desktop setup.status calls time out.
-    if _auth_store_logged_in(get_hermes_home() / "auth.json", PROVIDER_REGISTRY, strict_profile_scope):
+    if _auth_store_logged_in(_auth_file_path(), PROVIDER_REGISTRY, strict_profile_scope):
         return True
 
     # model as a dict with provider/base_url/api_key means setup ran (fresh
@@ -1303,9 +1319,10 @@ def _session_db():
     callers fall through to their ``return None``."""
     db = None
     try:
-        from hermes_state import SessionDB
+        from hermes_constants import get_hermes_home
+        from hermes_state import SessionDB, default_db_path_for
 
-        db = SessionDB(db_path=get_hermes_home() / "state.db", read_only=True)
+        db = SessionDB(db_path=default_db_path_for(get_hermes_home()), read_only=True)
     except Exception:
         pass
     try:
@@ -1610,7 +1627,7 @@ def _start_chat_background_prefetch() -> None:
     def _skills_dir_is_unseeded() -> bool:
         try:
             from hermes_cli.config import get_hermes_home
-            skills_dir = Path(get_hermes_home()) / "skills"
+            skills_dir = get_hermes_category_path("skills")
             if not skills_dir.is_dir():
                 return True
             return next(skills_dir.rglob("SKILL.md"), None) is None

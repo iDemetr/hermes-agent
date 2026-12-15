@@ -48,6 +48,24 @@ def test_store_resolution_follows_relocated_payload(tmp_path, monkeypatch):
     assert store_root(repo) == get_default_hermes_root() / "tools"
 
 
+def test_split_install_puts_the_store_on_the_install_side(tmp_path, monkeypatch):
+    """A re-homed HERMES_HOME must not become the machine root."""
+    monkeypatch.delenv("HERMES_RUNTIME_DIR", raising=False)
+    monkeypatch.delenv("HERMES_INSTALL_DIR", raising=False)
+    data_root = tmp_path / "userdata" / "current"
+    install_root = tmp_path / "appdata" / "hermes"
+    repo = install_root / "hermes-agent"
+    repo.mkdir(parents=True)
+    (data_root / "profiles" / "default").mkdir(parents=True)
+    monkeypatch.setenv("HERMES_HOME", str(data_root / "profiles" / "default"))
+
+    assert store_root(repo) == data_root / "tools"
+
+    monkeypatch.setenv("HERMES_INSTALL_DIR", str(install_root))
+    assert store_root(repo) == install_root / "tools"
+    assert get_default_hermes_root() == data_root
+
+
 @pytest.mark.parametrize("escape", ["relative", "absolute", "symlink"])
 def test_payload_store_cannot_escape_payload(tmp_path, monkeypatch, escape):
     monkeypatch.delenv("HERMES_RUNTIME_DIR", raising=False)

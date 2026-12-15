@@ -169,8 +169,8 @@ class TestCheckpointManagerPathResolution:
         a_seen = _under_override(prof_a, lambda: cm._resolve_checkpoint_base())
         b_seen = _under_override(prof_b, lambda: cm._resolve_checkpoint_base())
 
-        assert a_seen == prof_a / "checkpoints"
-        assert b_seen == prof_b / "checkpoints"
+        assert a_seen == prof_a / "backups" / "checkpoints"
+        assert b_seen == prof_b / "backups" / "checkpoints"
         assert a_seen != b_seen
 
     def test_store_path_follows_override(self, two_profiles):
@@ -178,7 +178,7 @@ class TestCheckpointManagerPathResolution:
         import tools.checkpoint_manager as cm
 
         b_seen = _under_override(prof_b, lambda: cm._store_path())
-        assert b_seen == prof_b / "checkpoints" / "store"
+        assert b_seen == prof_b / "backups" / "checkpoints" / "store"
 
 
 class TestStickerCachePathResolution:

@@ -23,6 +23,7 @@ from gateway.platforms._shared import (
     get_scoped_secret as _get_wsecret
 )
 from gateway.platforms.access_policy_mixin import OwnAccessPolicyMixin
+from hermes_constants import get_hermes_category_path
 
 
 logger = logging.getLogger(__name__)
@@ -292,7 +293,7 @@ def resolve_whatsapp_bridge_dir() -> Path:
     import shutil
     from hermes_constants import get_hermes_home
     install_bridge = Path(__file__).resolve().parents[2] / "scripts" / "whatsapp-bridge"
-    hermes_home_bridge = get_hermes_home() / "scripts" / "whatsapp-bridge"
+    hermes_home_bridge = get_hermes_category_path("scripts") / "whatsapp-bridge"
     try:
         (install_bridge / ".write_test").touch()
         (install_bridge / ".write_test").unlink()

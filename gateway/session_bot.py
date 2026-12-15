@@ -14,6 +14,7 @@ from agent.turn_author import parse_turn_author
 from gateway.session_contract import Principal, SessionRef
 from gateway.config import Platform
 from gateway.platforms.event import MessageEvent
+from hermes_constants import profile_home_for_store
 from hermes_state_runtime import RuntimeStoreError, get_session_admission
 from tools.bot_failure_reasons import HELD_NOT_SENT
 from tools.bot_live_delivery import _TERMINAL, _delivery_id, _read
@@ -170,7 +171,7 @@ def _legacy_order(path, record):
 
 def _home(authority, actor, profile):
     from gateway.session_authorities import served_profile_name
-    home = Path(authority.db.db_path).parent.resolve()
+    home = profile_home_for_store(Path(authority.db.db_path).resolve())
     name = served_profile_name(home)
     if actor.profile_id != authority.profile_id or profile not in (name, 'hermes' if name == 'default' else name):
         raise RuntimeStoreError('profile_mismatch')
@@ -558,7 +559,7 @@ def relay_operation(connection, operation, params):
     authority, actor = connection.authority, connection.actor
     from gateway.session_authorities import require_serving, served_profile_name
     require_serving(authority)  # the outbox/roster/replies belong to the home's next owner
-    home = Path(authority.db.db_path).parent.resolve()
+    home = profile_home_for_store(Path(authority.db.db_path).resolve())
     name = served_profile_name(home)
     _home(authority, actor, name)
     if 'session:control' not in actor.capabilities:
@@ -611,7 +612,7 @@ async def _migrate(authority, actor, home, root):
 
 async def recover_bot_deliveries(authority):
     """Rebuild derivative replies and queued legacy admissions at owner startup."""
-    home = Path(authority.db.db_path).parent.resolve()
+    home = profile_home_for_store(Path(authority.db.db_path).resolve())
     async with mailbox_lock(authority):
         root, records, _ = await _scan_owner_receipts(authority, home)
         for path, record in records:

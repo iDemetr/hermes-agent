@@ -80,7 +80,8 @@ class GatewaySessionStore:
         first start, after the CLI's startup maintenance probe) is retried on the next read."""
         if self._reader is None:
             from hermes_constants import get_hermes_home
-            path = get_hermes_home() / "state.db"
+            from hermes_state import default_db_path_for
+            path = default_db_path_for(get_hermes_home())
             if not path.exists():
                 return None
             try:

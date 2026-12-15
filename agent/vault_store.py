@@ -30,7 +30,7 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import urlsplit
 from hermes_dir_acl import make_user_dir
 
-from hermes_constants import get_hermes_home
+from hermes_constants import get_hermes_home, get_hermes_category_path
 from utils import atomic_write_bytes
 
 VAULT_KINDS = ("login", "payment", "address")
@@ -196,7 +196,7 @@ class VaultStore:
 
     def __init__(self, base_dir: Optional[Path] = None):
         self._base = Path(base_dir) if base_dir is not None else (
-            Path(get_hermes_home()) / "vault"
+            get_hermes_category_path("vault")
         )
         self._vault_path = self._base / "vault.json.enc"
         self._key_path = self._base / "vault.key"

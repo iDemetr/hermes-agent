@@ -17,6 +17,7 @@ from pathlib import Path
 from hermes_cli.cli_output import print_truncated
 from hermes_cli.sessions_cmd_browse import _relative_time, _session_browse_picker
 from hermes_state_errors import SessionActiveWriteGuardError
+from hermes_constants import get_hermes_category_path
 
 
 def get_hermes_home():
@@ -25,7 +26,7 @@ def get_hermes_home():
 
 
 def _sessions_dir() -> Path:
-    return get_hermes_home() / "sessions"
+    return get_hermes_category_path("sessions")
 
 
 def _size_mb(path) -> float:
@@ -100,8 +101,9 @@ def _write_output(output, text, summary) -> None:
 # -- handlers that must run BEFORE SessionDB() is opened ----------------------
 
 def _cmd_repair(args):
-    from hermes_state import DEFAULT_DB_PATH as db_path, SessionDB
+    from hermes_state import SessionDB, _default_db_path
     from hermes_state_repair import _db_opens_cleanly, repair_state_db_schema
+    db_path = _default_db_path()
     if not db_path.exists():
         print(f"No session database at {db_path} (nothing to repair).")
         return
@@ -1282,8 +1284,8 @@ def cmd_sessions(args, sessions_parser=None):
     pre = _PRE_DB_HANDLERS.get(action)
     if pre is not None:
         return pre(args)
-    from hermes_state import SessionDB
     from hermes_constants import get_hermes_home
+    from hermes_state import SessionDB, default_db_path_for
     # Verified deletion is an explicit mutation, not a read-only export.
     deleting_export = (
         action == "export" and getattr(args, "delete_after_verified", False)
@@ -1298,7 +1300,7 @@ def cmd_sessions(args, sessions_parser=None):
         args.owner_endpoint = live_owner()
         observational = args.owner_endpoint is not None
     # A served-profile process has no single default home: pass the store path explicitly.
-    path = get_hermes_home() / "state.db"
+    path = default_db_path_for(get_hermes_home())
     try:
         db = SessionDB(db_path=path, read_only=observational)
     except Exception as e:

@@ -129,6 +129,18 @@ function readTextOrEmpty(fsModule, file) {
 }
 
 /**
+ * Launch-profile dotenv files whose key NAMES the parent env must not hand a child for another
+ * profile, as home-relative paths in resolution order: the relocated `state/.env` spelling first,
+ * then the root `.env` a home the relocation pass has not run still uses, then the root-only
+ * `.op.env`. Order carries no precedence — the key names are UNIONED across every rung, because
+ * the hazard is a key that no longer appears in any of these files being left in the inherited
+ * env: that name then reaches a child that has no dotenv of its own to overwrite it, and the
+ * child talks to the launch profile's platform. A rung that drops out silently is what turns a
+ * moved `.env` into a cross-profile credential leak.
+ */
+const LAUNCH_PROFILE_DOTENV_FILES = ['state/.env', '.env', '.op.env']
+
+/**
  * Parent env for a local `hermes serve` child of `profile` (#68367).
  *
  * `hermes desktop` loads its launch profile's `.env`/`.op.env` into os.environ
@@ -169,7 +181,7 @@ function profileBackendParentEnv({
   }
 
   const launchOwned = new Set(
-    ['.env', '.op.env']
+    LAUNCH_PROFILE_DOTENV_FILES
       .flatMap(file => dotenvKeyNames(readTextOrEmpty(fsModule, pathModule.join(launchHome, file))))
       .filter(key => !PROCESS_ENV_NAMES.has(key.toUpperCase()))
       .map(fold)
@@ -185,8 +197,25 @@ function profileBackendParentEnv({
 }
 
 /**
+ * The install side of the layout, mirroring hermes_constants.get_install_root_dir:
+ * HERMES_INSTALL_DIR when the machine declared one, else the hermes home (the
+ * single-tree layout, where the data root IS the install root). The store lives
+ * here, not under the data root, once the two are split.
+ */
+function resolveInstallRootDir({
+  currentEnv = process.env,
+  platform = process.platform,
+  homedir = os.homedir()
+}: any = {}): string {
+  const pathModule = pathModuleForPlatform(platform)
+  const declared = currentEnv?.HERMES_INSTALL_DIR
+  if (declared) return pathModule.resolve(declared)
+  return resolveDesktopHermesHome({ home: homedir, env: currentEnv, platform })
+}
+
+/**
  * PATH with the entries under the PM store (HERMES_RUNTIME_DIR, else
- * <hermes home>/tools, as pm.environments.store_root resolves it) moved to the
+ * <install root>/tools, as pm.environments.store_root resolves it) moved to the
  * front, every other entry kept in order. Hermes's own children must run the
  * store's uv/node/npm, but shell-path.ts puts the user's login-shell entries
  * (nvm, Homebrew, ~/.local/bin) ahead of the inherited PATH, which is where
@@ -198,8 +227,8 @@ function storeFirstPath(
 ) {
   const pathModule = pathModuleForPlatform(platform)
   const delimiter = delimiterForPlatform(platform)
-  const hermesHome = resolveDesktopHermesHome({ home: homedir, env: currentEnv, platform })
-  const roots = [currentEnv?.HERMES_RUNTIME_DIR, pathModule.join(hermesHome, 'tools')].filter(Boolean)
+  const installRoot = resolveInstallRootDir({ currentEnv, platform, homedir })
+  const roots = [currentEnv?.HERMES_RUNTIME_DIR, pathModule.join(installRoot, 'tools')].filter(Boolean)
 
   const owned = (entry: string) =>
     roots.some(root => {
@@ -253,5 +282,6 @@ export {
   pathEnvKey,
   POSIX_SANE_PATH_ENTRIES,
   profileBackendParentEnv,
+  resolveInstallRootDir,
   storeFirstPath
 }

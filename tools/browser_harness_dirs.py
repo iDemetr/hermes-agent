@@ -68,7 +68,7 @@ def namespace_harness_dirs(env: dict, tag: str) -> None:
             Path(env.get("HOME") or Path.home()) / ".config" / "browser-harness")
     root = str(Path(root).expanduser())
     leaf = f"p-{hashlib.sha256(tag.encode()).hexdigest()[:12]}"
-    base = env.get("BH_RUNTIME_DIR") or env.get("BH_TMP_DIR") or str(Path(root) / "runtime")
+    base = env.get("BH_RUNTIME_DIR") or env.get("BH_TMP_DIR") or str(Path(root) / "runtime")  # health: allow HX015 -- root is the browser-harness temp root, not a Hermes home
     runtime = str(Path(base) / leaf)
     env["BH_RUNTIME_DIR"] = socket_fit_runtime_dir(runtime, base, tag)
     env["BH_RUNTIME_DIR_SHARED"] = "1"  # several BU_NAMEs share the dir: keep bu-<name> stems
