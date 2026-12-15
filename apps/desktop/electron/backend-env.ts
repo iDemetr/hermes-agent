@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { resolveDesktopHermesHome } from './data-paths'
+import { profileHomeInRoot } from './profile-home'
 
 // macOS apps launched from Finder/Dock inherit only /usr/bin:/bin:/usr/sbin:/sbin,
 // which misses Homebrew and user-installed CLI tools (codex, git credential
@@ -161,7 +162,7 @@ function profileBackendParentEnv({
   const inheritedHome = currentEnv?.HERMES_HOME ? resolveHermesHomePath(currentEnv.HERMES_HOME, { pathModule }) : null
   const launchHome = inheritedHome && isProfileHome(inheritedHome, pathModule) ? inheritedHome : hermesHome
   const name = profile || readTextOrEmpty(fsModule, pathModule.join(hermesHome, 'active_profile')).trim()
-  const targetHome = !name || name === 'default' ? hermesHome : pathModule.join(hermesHome, 'profiles', name)
+  const targetHome = profileHomeInRoot(hermesHome, name, { pathModule, fsModule })
 
   if (fold(pathModule.resolve(launchHome)) === fold(pathModule.resolve(targetHome))) {
     return env

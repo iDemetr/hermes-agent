@@ -464,9 +464,9 @@ def host_gateway_child_env(
     (desktop, fleet restart, detached watcher) must not donate its dotenv to the
     multiplexer that owns the primary adapter map.
     """
-    from hermes_constants import get_default_hermes_root
+    from hermes_constants import get_default_profile_home
     return served_profile_child_env(
-        base=base, target_home=get_default_hermes_root(), inherit_credentials=True,
+        base=base, target_home=get_default_profile_home(), inherit_credentials=True,
     )
 
 

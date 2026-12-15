@@ -10,6 +10,7 @@ tests/docker/test_container_restart.py.
 from __future__ import annotations
 
 import json
+import logging
 import os
 from pathlib import Path
 
@@ -221,14 +222,12 @@ def test_register_service_overwrites_existing_slot(tmp_path: Path) -> None:
 # Default-profile slot — always registered (PR #30136 review item I1)
 # ---------------------------------------------------------------------------
 
-
-def test_profiles_default_subdir_is_skipped_with_warning(
+def test_profiles_default_subdir_is_the_default_slot(
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A user-created profiles/default/ collides with the reserved
-    root-profile slot — the named entry is skipped (with a warning)
-    so we don't double-register gateway-default."""
+    """profiles/default/ IS the default profile: the default slot reads its
+    prior state from there — no second slot, no collision warning."""
     import logging
     caplog.set_level(logging.WARNING)
     scandir = tmp_path / "run-service"; scandir.mkdir()
@@ -238,15 +237,112 @@ def test_profiles_default_subdir_is_skipped_with_warning(
         hermes_home=tmp_path, scandir=scandir, dry_run=False,
     )
 
-    # Only the root-profile default slot appears — not the colliding
-    # named profile.
+    # Exactly one default slot, started from the profile's own persisted state.
     default_actions = [a for a in actions if a.profile == "default"]
     assert len(default_actions) == 1
-    # And the warning surfaces so operators know the named profile
-    # was ignored.
-    assert any(
-        "profiles/default/" in record.message for record in caplog.records
+    assert default_actions[0].prior_state == "running"
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+# ---------------------------------------------------------------------------
+# Pre-refactor layout (default profile at the root): fail closed, never boot a
+# gateway against an empty profiles/default while the real data sits at the root.
+# ---------------------------------------------------------------------------
+
+
+def test_unmigrated_legacy_root_skips_default_slot_and_keeps_named(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A volume still holding the default profile AT the root must not boot a gateway against an
+    empty ``profiles/default``: the default slot is skipped with a loud migration hint while
+    named profiles still reconcile normally."""
+    import logging
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    caplog.set_level(logging.ERROR)
+    scandir = tmp_path / "run-service"; scandir.mkdir()
+    (tmp_path / "SOUL.md").write_text("# legacy default agent\n", encoding="utf-8")
+    (tmp_path / "config.yaml").write_text("model:\n  provider: none\n", encoding="utf-8")
+    _make_profile(tmp_path, "coder", state="running")
+
+    actions = reconcile_profile_gateways(
+        hermes_home=tmp_path, scandir=scandir, dry_run=True,
     )
+
+    assert [a.profile for a in actions] == ["default", "coder"]
+    assert [a for a in actions if a.profile == "default"] == [ReconcileAction(
+        profile="default", prior_state=None, action="skipped",
+        prior_exit="migration-required")]
+    assert any("pre-refactor layout" in r.message for r in caplog.records)
+    assert not (scandir / "gateway-default").exists()
+    assert not (tmp_path / "profiles" / "default" / "gateway_state.json").exists()
+
+
+def test_unmigrated_legacy_root_refuses_even_with_legacy_run_argv(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Even an explicit legacy ``gateway run`` container command must not restart the default
+    gateway on a pre-refactor volume — it would seed a fresh state file and boot against an
+    empty ``profiles/default``."""
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    scandir = tmp_path / "run-service"; scandir.mkdir()
+    (tmp_path / "SOUL.md").write_text("# legacy default agent\n", encoding="utf-8")
+
+    actions = reconcile_profile_gateways(
+        hermes_home=tmp_path, scandir=scandir, dry_run=True,
+        container_argv=("gateway", "run"),
+    )
+
+    default = [a for a in actions if a.profile == "default"]
+    assert default == [ReconcileAction(
+        profile="default", prior_state=None, action="skipped",
+        prior_exit="migration-required")]
+    assert not (tmp_path / "profiles" / "default" / "gateway_state.json").exists()
+
+
+def test_legacy_run_seed_carries_root_desired_state(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The pre-s6 ``gateway run`` seed must carry over a persisted legacy ROOT desired_state —
+    an operator stop stays a stop instead of being force-seeded ``running``."""
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    scandir = tmp_path / "run-service"; scandir.mkdir()
+    _make_profile(tmp_path, "default", state=None)
+    (tmp_path / "gateway_state.json").write_text(json.dumps({
+        "gateway_state": "stopped", "desired_state": "stopped", "timestamp": 1,
+    }))
+
+    actions = reconcile_profile_gateways(
+        hermes_home=tmp_path, scandir=scandir, dry_run=True,
+        container_argv=("gateway", "run"),
+    )
+
+    default = next(a for a in actions if a.profile == "default")
+    assert default.prior_state == "stopped"
+    assert default.action == "registered"
+
+
+def test_legacy_run_seed_defaults_running_without_root_state(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without a legacy root stamp the pre-s6 ``gateway run`` seed keeps the historical
+    ``running`` default."""
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    scandir = tmp_path / "run-service"; scandir.mkdir()
+    _make_profile(tmp_path, "default", state=None)
+
+    actions = reconcile_profile_gateways(
+        hermes_home=tmp_path, scandir=scandir, dry_run=True,
+        container_argv=("gateway", "run"),
+    )
+
+    default = next(a for a in actions if a.profile == "default")
+    assert default.prior_state == "running"
+    assert default.action == "started"
 
 
 # ---------------------------------------------------------------------------

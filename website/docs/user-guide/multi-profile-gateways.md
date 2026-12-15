@@ -172,7 +172,7 @@ hermes config set gateway.multiplex_profiles true
 hermes gateway restart
 ```
 
-Equivalently, in the default profile's `~/.hermes/config.yaml`:
+Equivalently, in the default profile's `~/.hermes/profiles/default/config.yaml`:
 
 ```yaml
 gateway:
@@ -558,8 +558,8 @@ as the default one. The one profile name that would collide with the default's
 namespace, a profile literally called `main`, is keyed `agent:main~:…` so it
 keeps its own sessions and its own `profiles/main/state.db`.
 
-Each profile's rows land in **its own** `state.db`: a named profile's under
-`profiles/<name>/state.db`, the default profile's under the launch home — even
+Each profile's rows land in **its own** `state.db`: `profiles/<name>/state.db`
+(`profiles/default/state.db` for the default profile) — even
 when the write happens inside another profile's routed turn or background tick.
 The Desktop/TUI backend's own store is likewise pinned to the home it launched
 under, and a Bot Chat's side agents (`prompt.background`) persist next to their
@@ -1008,7 +1008,7 @@ Every profile keeps its config inside its own directory:
 └── SOUL.md           # personality / system prompt
 ```
 
-The default profile uses `~/.hermes/` directly with the same three files.
+The default profile lives at `~/.hermes/profiles/default/` with the same three files.
 
 Edit them with any editor or via the CLI:
 
@@ -1037,7 +1037,7 @@ to sleep when idle. Two patterns:
 ```bash
 caffeinate -dis                    # block display, idle, and system sleep
 caffeinate -dis -t 28800           # same, auto-exit after 8 hours
-caffeinate -i -w $(cat ~/.hermes/gateway.pid) &   # awake while default gateway runs
+caffeinate -i -w $(cat ~/.hermes/profiles/default/gateway.pid) &   # awake while default gateway runs
 
 # Persistent: run in background and forget
 nohup caffeinate -dis >/dev/null 2>&1 &

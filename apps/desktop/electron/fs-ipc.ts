@@ -18,6 +18,7 @@ import {
 import { DESKTOP_PROFILE_NAME_RE } from './desktop-profile'
 import { readDirForIpc } from './fs-read-dir'
 import { gitRootForIpc } from './git-root'
+import { profileHomeInRoot } from './profile-home'
 
 export interface FsIpcDeps {
   hermesHome: string
@@ -108,7 +109,7 @@ export function registerFsIpc({
     const profile =
       named && (named === 'default' || DESKTOP_PROFILE_NAME_RE.test(named)) ? named : readActiveDesktopProfile()
 
-    const base = profile && profile !== 'default' ? path.join(hermesHome, 'profiles', profile) : hermesHome
+    const base = profileHomeInRoot(hermesHome, profile)
 
     return ensureDir(path.join(base, dirName))
   }

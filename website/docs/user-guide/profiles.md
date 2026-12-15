@@ -357,7 +357,8 @@ In chat, the same two live as `/export` and `/import` — and in the desktop app
 ### Naming the default profile
 
 The default profile's internal ID is always `default` — it can't be truly
-renamed because `~/.hermes` is the installation root. Renaming it instead
+renamed because `~/.hermes/profiles/default` is the reserved built-in home.
+Renaming it instead
 sets a **display name**, which UI surfaces show in place of the bare ID:
 
 ```bash
@@ -368,7 +369,7 @@ The display name appears in `hermes profile list`/`show`, the `/profile`
 chat command, the dashboard, and the desktop app (including the Bot Mode
 roster). It is presentation-only: `-p default`, service names, cron jobs,
 and every other reference keep using the canonical `default` ID. It is
-stored as `display_name` in `~/.hermes/profile.yaml`; remove that line to
+stored as `display_name` in `~/.hermes/profiles/default/profile.yaml`; remove that line to
 revert. Named profiles can carry a `display_name` too (it survives a real
 rename), but `rename` for them still renames the profile itself.
 
@@ -383,7 +384,7 @@ This stops the gateway, removes the systemd/launchd service, removes the command
 Use `--yes` to skip confirmation: `hermes profile delete coder --yes`
 
 :::note
-You cannot delete the default profile (`~/.hermes`). To remove everything, use `hermes uninstall`.
+You cannot delete the default profile (`~/.hermes/profiles/default`). To remove everything, use `hermes uninstall`.
 :::
 
 ## Tab completion
@@ -430,7 +431,20 @@ Claude/Codex auth, npm state, and similar files inside that profile home.
 Hermes also exposes `HERMES_REAL_HOME` to subprocesses so scripts can still find
 the actual account home when `home_mode: profile` is active.
 
-The default profile is simply `~/.hermes` itself. No migration needed — existing installs work identically.
+The default profile lives at `~/.hermes/profiles/default`, alongside the named
+profiles — the `~/.hermes` root itself holds only shared infrastructure
+(`profiles/`, `active_profile`, `kanban.db`, `shared/`, `profile-exports/`, managed
+runtimes).
+
+Existing installs (the pre-refactor layout, where the default profile **was** the root)
+are moved with the one-time migration script — dry-run first, then apply; it backs up
+everything moved to a tarball next to the root, writes a marker for `--rollback`, and
+leaves shared stores at the root:
+
+```bash
+python scripts/migrate_default_profile.py            # dry run
+python scripts/migrate_default_profile.py --apply    # backup + move + verify
+```
 
 ## Sharing a profile
 

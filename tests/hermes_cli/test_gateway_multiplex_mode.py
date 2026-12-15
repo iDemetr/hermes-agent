@@ -27,13 +27,15 @@ from datetime import UTC
 def fleet(tmp_path, monkeypatch):
     """default + coder + ops with distinct bot tokens; nothing runs a gateway unless a test says so."""
     root = tmp_path / "hermes"
+    default_home = root / "profiles" / "default"
+    default_home.mkdir(parents=True)
     for sub in ("profiles/coder", "profiles/ops"):
         (root / sub).mkdir(parents=True)
-    (root / "config.yaml").write_text("model:\n  default: x\n", encoding="utf-8")
-    (root / ".env").write_text("TELEGRAM_BOT_TOKEN=111111:default-token\n", encoding="utf-8")
+    (default_home / "config.yaml").write_text("model:\n  default: x\n", encoding="utf-8")
+    (default_home / ".env").write_text("TELEGRAM_BOT_TOKEN=111111:default-token\n", encoding="utf-8")
     (root / "profiles/coder/.env").write_text("TELEGRAM_BOT_TOKEN=222222:coder-token\n", encoding="utf-8")
     (root / "profiles/ops/.env").write_text("DISCORD_BOT_TOKEN=ops-discord-333333\n", encoding="utf-8")
-    monkeypatch.setenv("HERMES_HOME", str(root))
+    monkeypatch.setenv("HERMES_HOME", str(default_home))
     monkeypatch.delenv("GATEWAY_MULTIPLEX_PROFILES", raising=False)
     for name in ("TELEGRAM_BOT_TOKEN", "DISCORD_BOT_TOKEN", "API_SERVER_KEY", "WEBHOOK_ENABLED"):
         monkeypatch.delenv(name, raising=False)
@@ -73,7 +75,7 @@ def test_unset_flag_multiplexes_a_quiet_fleet_and_stays_standalone_beside_a_live
     # The CLI side agrees: no live multiplexer record and no explicit opt-in means coder is NOT served.
     from hermes_cli.gateway import named_profile_served_by_running_multiplexer
     assert named_profile_served_by_running_multiplexer("coder") is False
-    assert mode.default_gateway_multiplexes(root) is False
+    assert mode.default_gateway_multiplexes(root / "profiles" / "default") is False
 
     pids.clear()
     services["ops"] = [("systemd", False)]  # an installed unit counts the same as a live pid
@@ -125,12 +127,13 @@ def test_standalone_launcher_never_multiplexes_other_profiles(fleet, flag):
 
 def test_explicit_true_is_never_second_guessed_and_explicit_false_is_retired(fleet, monkeypatch):
     root, _services, pids = fleet
+    default_home = root / "profiles" / "default"
     pids["coder"] = 4101
-    (root / "config.yaml").write_text("gateway:\n  multiplex_profiles: true\n", encoding="utf-8")
+    (default_home / "config.yaml").write_text("gateway:\n  multiplex_profiles: true\n", encoding="utf-8")
     cfg = load_gateway_config()
     assert mode.resolve_multiplex_mode(cfg) == mode.MultiplexDecision(True, "config")
     assert cfg.multiplex_profiles is True
-    assert mode.explicit_multiplex_flag(root) is True
+    assert mode.explicit_multiplex_flag(default_home) is True
 
     # RETIRED opt-out: `false` still parses, but it can no longer pin a second gateway onto this
     # host — with nothing blocking, the process multiplexes and says the key was ignored.
@@ -165,15 +168,16 @@ def test_live_record_outranks_the_raw_flag_for_other_processes(fleet, monkeypatc
     """A CLI process asks the LIVE default gateway (which settled the unset default itself) before
     reading config; a gateway that stayed standalone recorded an empty served set."""
     root, _services, _pids = fleet
-    from gateway import status
+    default_home = root / "profiles" / "default"
+    import gateway.status as status
     monkeypatch.setattr(status, "_read_process_cmdline", lambda pid: "hermes gateway run")
-    (root / "gateway.pid").write_text(json.dumps({"pid": os.getpid(), "hermes_home": str(root)}))
-    record = {"pid": os.getpid(), "hermes_home": str(root), "gateway_state": "running", "served_profiles": []}
-    (root / "gateway_state.json").write_text(json.dumps(record))
-    assert mode.default_gateway_multiplexes(root) is False
+    (default_home / "gateway.pid").write_text(json.dumps({"pid": os.getpid(), "hermes_home": str(default_home)}))
+    record = {"pid": os.getpid(), "hermes_home": str(default_home), "gateway_state": "running", "served_profiles": []}
+    (default_home / "gateway_state.json").write_text(json.dumps(record))
+    assert mode.default_gateway_multiplexes(default_home) is False
     record["served_profiles"] = ["default", "coder", "ops"]
-    (root / "gateway_state.json").write_text(json.dumps(record))
-    assert mode.default_gateway_multiplexes(root) is True
+    (default_home / "gateway_state.json").write_text(json.dumps(record))
+    assert mode.default_gateway_multiplexes(default_home) is True
 
 
 def test_guard_refusal_is_recorded_in_runtime_status_and_cleared_on_default(tmp_path, monkeypatch):

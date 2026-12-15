@@ -486,6 +486,23 @@ class TestGatewayRuntimeStatus:
         assert status._command_line_belongs_to_profile("HERMES_HOME=/fixture/profiles/ops/ hermes gateway run", home)
         assert status._command_line_belongs_to_profile("HERMES_HOME=/opt/hermes-data/ hermes gateway run", Path("/opt/hermes-data"))
         assert not status._command_line_belongs_to_profile("FOO=hermes_home=/fixture/profiles/ops hermes gateway run", home)
+    @pytest.mark.parametrize(
+        ("cmdline", "expected"),
+        [
+            (r"hermes_home=c:\opt\data\profiles\default hermes gateway run", True),   # post-move home
+            (r"hermes_home=c:\opt\data hermes gateway run", True),                    # pre-move root spelling
+            ("hermes_home=c:/opt/data hermes gateway run", True),                     # separator-native variant
+            ("hermes gateway run", True),                                             # env-provided home
+            ("-p default hermes gateway run", True),                                  # explicit -p default
+            (r"hermes_home=c:\elsewhere\profiles\default hermes gateway run", False), # another install
+        ],
+    )
+    def test_command_line_belongs_to_profile_default_spellings(self, cmdline, expected):
+        """The default profile matches BOTH its post-move home (``<root>/profiles/default``)
+        and the pre-migration root spelling (``HERMES_HOME=<root>``) a supervisor may still pin
+        -- but never another install's homes."""
+        home = Path("c:/opt/data/profiles/default")
+        assert status._command_line_belongs_to_profile(cmdline, home) is expected
 
 
     def test_write_runtime_status_explicit_none_clears_stale_fields(self, tmp_path, monkeypatch):
@@ -1064,7 +1081,12 @@ class TestScopedLockOwnerLabel:
 
     def test_profile_label_for_root_home_is_default(self, monkeypatch):
         monkeypatch.setenv("HERMES_HOME", "/opt/data")
-        assert status._profile_label_for_home("/opt/data") == "default"
+        assert status._profile_label_for_home("/opt/data/profiles/default") == "default"
+
+    def test_profile_label_for_bare_root_is_none(self, monkeypatch):
+        """The bare root hosts no profile (default lives under profiles/)."""
+        monkeypatch.setenv("HERMES_HOME", "/opt/data")
+        assert status._profile_label_for_home("/opt/data") is None
 
     def test_profile_label_for_unknown_layout_is_none(self, monkeypatch):
         monkeypatch.delenv("HERMES_HOME", raising=False)
