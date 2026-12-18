@@ -890,6 +890,13 @@ _HOME_ISH_NAMES = frozenset({
 # ``root / "scripts"`` is a project tree far more often than it is a profile.
 _DEEP_HOME_NAMES = _HOME_ISH_NAMES - {"root", "base", "new_dir"}
 _JOINERS = frozenset({"os.path.join"})  # canonicalization spells it `os.path.join`
+# Calls whose literal argument IS a path. A bare string elsewhere is a declaration or a label: the
+# contract's own tables must spell their locations, so only these contexts are judged (TD-20).
+_PATH_RESOLVERS = frozenset({
+    "get_hermes_path", "get_hermes_deep_path", "get_hermes_home_path",
+    "get_hermes_category_path", "get_hermes_subcategory_path", "get_hermes_dir",
+    "os.path.join", "Path", "PurePath",
+})
 # The names ``hermes_home_layout.PROFILE_ROOT_ENTRIES`` relocates (``dest != name``), filled on
 # first use so this module keeps no runtime dependency on the table.
 _RELOCATABLE: frozenset[str] | None = None
@@ -1196,9 +1203,10 @@ def _deep_div_line(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> int | None
     return parent.lineno
 
 
-def _declared_literal_line(node: ast.AST) -> int | None:
-    """A ``<category>/<segment>`` string the registry places: the location is an answer, not an
-    id, so spelling it is a finding at every level-2 kind. Two single-segment joins are not such a
+def _declared_literal_line(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> int | None:
+    """A ``<category>/<segment>`` the registry places, spelled into a path: the location is an
+    answer, not an id, so a reader must ask by entity. A bare string is a declaration or a label --
+    the contract's own tables spell locations -- and two single-segment joins are not such a
     literal, which keeps a generated member below a subtree/container exempt.
     """
     entities, layout = _entities_module(), _layout_module()
@@ -1209,6 +1217,14 @@ def _declared_literal_line(node: ast.AST) -> int | None:
     value = node.value.strip("/")
     parts = value.split("/")
     if len(parts) != 2 or not all(parts):
+        return None
+    parent = parents.get(node)
+    if not isinstance(parent, (ast.BinOp, ast.Call)):
+        return None
+    if isinstance(parent, ast.BinOp):
+        if not (isinstance(parent.op, ast.Div) and parent.right is node):
+            return None
+    elif _call_name(parent) not in _PATH_RESOLVERS:
         return None
     if any(entities.placement_by_location(value, side=side) is not None
            for side in layout.sides()):
@@ -1266,8 +1282,9 @@ def relocatable_home_entry(tree: ast.Module, ctx: Ctx) -> Iterable[int]:
     The third arm hands a declared level-2 literal and an undeclared entity to the flat registry.
     """
     relocatable = _relocatable_entries()
+    parents = _parent_map(tree)
     for node in ast.walk(tree):
-        for line in (_declared_literal_line(node), _unknown_entity_line(node)):
+        for line in (_declared_literal_line(node, parents), _unknown_entity_line(node)):
             if line is not None:
                 yield line
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):

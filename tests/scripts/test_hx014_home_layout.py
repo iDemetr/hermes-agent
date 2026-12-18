@@ -95,14 +95,23 @@ def test_declared_second_level_names_pass(src: str) -> None:
 @pytest.mark.parametrize("src", [
     'get_hermes_deep_path("cron/output")\n',            # subtree
     'get_hermes_path("cache/models")\n',                # subcategory
-    'name = "cron/notepad.db"\n',                       # file
+    'home / "cron/notepad.db"\n',                       # file
+    'os.path.join(home, "cron/notepad.db")\n',
     'get_hermes_home_path("state/sticker_cache.json")\n',  # entry
-    'name = "logs/update_receipts"\n',                   # data-side entry
-    'name = "kanban/boards"\n',                          # data-side subtree
-    'name = "cache/partials"\n',                         # install-side subtree
+    'get_hermes_deep_path("logs/update_receipts")\n',   # data-side entry
+    'get_hermes_deep_path("kanban/boards")\n',          # data-side subtree
+    'get_hermes_deep_path("cache/partials")\n',         # install-side subtree
 ])
 def test_declared_level_two_literals_are_flagged(src: str) -> None:
     assert _hits(src), src
+
+
+@pytest.mark.parametrize("src", [
+    'name = "cron/notepad.db"\n',          # a declaration or a label is not a reader
+    'open_db(path, db_label="cron/notepad.db")\n',
+])
+def test_bare_location_strings_are_not_flagged(src: str) -> None:
+    assert not _hits(src), src
 
 
 @pytest.mark.parametrize("src", [
