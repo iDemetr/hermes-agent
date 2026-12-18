@@ -592,6 +592,768 @@
           "kind": "subtree",
           "purpose": "Content-addressed skill blobs: the child is a digest."
         }
+      ],
+      "entities": [
+        {
+          "entity": "cache",
+          "location": "cache",
+          "kind": "category"
+        },
+        {
+          "entity": "state",
+          "location": "state",
+          "kind": "category"
+        },
+        {
+          "entity": "runtime",
+          "location": "runtime",
+          "kind": "category"
+        },
+        {
+          "entity": "logs",
+          "location": "logs",
+          "kind": "category"
+        },
+        {
+          "entity": "backups",
+          "location": "backups",
+          "kind": "category"
+        },
+        {
+          "entity": "platforms",
+          "location": "platforms",
+          "kind": "category"
+        },
+        {
+          "entity": "sessions",
+          "location": "sessions",
+          "kind": "category"
+        },
+        {
+          "entity": "memories",
+          "location": "memories",
+          "kind": "category"
+        },
+        {
+          "entity": "skills",
+          "location": "skills",
+          "kind": "container"
+        },
+        {
+          "entity": "plugins",
+          "location": "plugins",
+          "kind": "container"
+        },
+        {
+          "entity": "cron",
+          "location": "cron",
+          "kind": "category"
+        },
+        {
+          "entity": "hooks",
+          "location": "hooks",
+          "kind": "category"
+        },
+        {
+          "entity": "lsp",
+          "location": "lsp",
+          "kind": "container"
+        },
+        {
+          "entity": "desktop",
+          "location": "desktop",
+          "kind": "category"
+        },
+        {
+          "entity": "gateway-service",
+          "location": "gateway-service",
+          "kind": "category"
+        },
+        {
+          "entity": "skins",
+          "location": "skins",
+          "kind": "category"
+        },
+        {
+          "entity": "pets",
+          "location": "pets",
+          "kind": "category"
+        },
+        {
+          "entity": "assets",
+          "location": "assets",
+          "kind": "category"
+        },
+        {
+          "entity": "pastes",
+          "location": "pastes",
+          "kind": "category"
+        },
+        {
+          "entity": "composer-pastes",
+          "location": "composer-pastes",
+          "kind": "category"
+        },
+        {
+          "entity": "pending",
+          "location": "pending",
+          "kind": "category"
+        },
+        {
+          "entity": "scripts",
+          "location": "scripts",
+          "kind": "container"
+        },
+        {
+          "entity": "pending-messages",
+          "location": "pending-messages",
+          "kind": "category"
+        },
+        {
+          "entity": "workspace",
+          "location": "workspace",
+          "kind": "container"
+        },
+        {
+          "entity": "home",
+          "location": "home",
+          "kind": "category"
+        },
+        {
+          "entity": "vault",
+          "location": "vault",
+          "kind": "category"
+        },
+        {
+          "entity": "curator_backups",
+          "location": ".curator_backups",
+          "kind": "container"
+        },
+        {
+          "entity": "models",
+          "location": "cache/models",
+          "kind": "subcategory"
+        },
+        {
+          "entity": "checkpoints",
+          "location": "backups/checkpoints",
+          "kind": "subcategory"
+        },
+        {
+          "entity": "local-patches.stamp",
+          "location": "state/local-patches.stamp",
+          "kind": "entry"
+        },
+        {
+          "entity": "prompt-snapshot.json",
+          "location": "cache/prompt-snapshot.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "models_dev.json",
+          "location": "cache/models/models_dev.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "models_dev.etag",
+          "location": "cache/models/models_dev.etag",
+          "kind": "entry"
+        },
+        {
+          "entity": "provider.json",
+          "location": "cache/models/provider.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "ollama_cloud.json",
+          "location": "cache/models/ollama_cloud.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "context_length.yaml",
+          "location": "cache/models/context_length.yaml",
+          "kind": "entry"
+        },
+        {
+          "entity": "openrouter_model_metadata.json",
+          "location": "cache/models/openrouter_model_metadata.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "endpoint_model_metadata.json",
+          "location": "cache/models/endpoint_model_metadata.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "reasoning_caps.json",
+          "location": "cache/models/reasoning_caps.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "nous_recommended_cache.json",
+          "location": "cache/models/nous_recommended_cache.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "model_catalog.json",
+          "location": "cache/models/model_catalog.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "openrouter_curated_catalog.json",
+          "location": "cache/models/openrouter_curated_catalog.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "router_catalog.json",
+          "location": "cache/models/router_catalog.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "oauth_heal_clean.json",
+          "location": "cache/oauth_heal_clean.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "plugin_toolset_keys.json",
+          "location": "cache/plugin_toolset_keys.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "schema_columns.json",
+          "location": "cache/schema_columns.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "tool_discovery_cache.json",
+          "location": "cache/tool_discovery_cache.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "local_endpoint_probes.json",
+          "location": "cache/local_endpoint_probes.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "image_token_costs.json",
+          "location": "cache/image_token_costs.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "browser-use",
+          "location": "cache/browser-use",
+          "kind": "entry"
+        },
+        {
+          "entity": "terminal",
+          "location": "cache/terminal",
+          "kind": "entry"
+        },
+        {
+          "entity": "sticker_cache.json",
+          "location": "state/sticker_cache.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "processes.json",
+          "location": "state/processes.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "channel_directory.json",
+          "location": "state/channel_directory.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "channel_aliases.json",
+          "location": "state/channel_aliases.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "gateway_state.json",
+          "location": "state/gateway_state.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "gateway_voice_mode.json",
+          "location": "state/gateway_voice_mode.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "state.db",
+          "location": "state/state.db",
+          "kind": "entry"
+        },
+        {
+          "entity": "env",
+          "location": "state/.env",
+          "kind": "entry"
+        },
+        {
+          "entity": "auth.json",
+          "location": "state/auth.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "gateway.heartbeat",
+          "location": "state/gateway.heartbeat",
+          "kind": "entry"
+        },
+        {
+          "entity": "gateway.lifecycle.json",
+          "location": "state/gateway.lifecycle.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "gateway.start-attestation.json",
+          "location": "state/gateway.start-attestation.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "gateway.pid",
+          "location": "runtime/gateway.pid",
+          "kind": "entry"
+        },
+        {
+          "entity": "gateway.lock",
+          "location": "runtime/gateway.lock",
+          "kind": "entry"
+        },
+        {
+          "entity": "backup.lock",
+          "location": "runtime/backup.lock",
+          "kind": "entry"
+        },
+        {
+          "entity": "mcp-discovery.lock",
+          "location": "runtime/mcp-discovery.lock",
+          "kind": "entry"
+        },
+        {
+          "entity": "sync.lock",
+          "location": "runtime/sync.lock",
+          "kind": "entry"
+        },
+        {
+          "entity": "gateway-starts.log",
+          "location": "logs/gateway-starts.log",
+          "kind": "entry"
+        },
+        {
+          "entity": "interrupt_debug.log",
+          "location": "logs/interrupt_debug.log",
+          "kind": "entry"
+        },
+        {
+          "entity": "gateway.log",
+          "location": "logs/gateway.log",
+          "kind": "entry"
+        },
+        {
+          "entity": "gateway.error.log",
+          "location": "logs/gateway.error.log",
+          "kind": "entry"
+        },
+        {
+          "entity": "gateway-exit-diag.log",
+          "location": "logs/gateway-exit-diag.log",
+          "kind": "entry"
+        },
+        {
+          "entity": "gateway-shutdown-watchdog.log",
+          "location": "logs/gateway-shutdown-watchdog.log",
+          "kind": "entry"
+        },
+        {
+          "entity": "gateway_faulthandler.log",
+          "location": "logs/gateway_faulthandler.log",
+          "kind": "entry"
+        },
+        {
+          "entity": "gateway-stdio.log",
+          "location": "logs/gateway-stdio.log",
+          "kind": "entry"
+        },
+        {
+          "entity": "plugin-update-checks",
+          "location": "cache/plugin-update-checks",
+          "kind": "entry"
+        },
+        {
+          "entity": "sandboxes",
+          "location": "runtime/sandboxes",
+          "kind": "entry"
+        },
+        {
+          "entity": "terminal-sessions",
+          "location": "runtime/terminal-sessions",
+          "kind": "entry"
+        },
+        {
+          "entity": "spawn-trees",
+          "location": "runtime/spawn-trees",
+          "kind": "entry"
+        },
+        {
+          "entity": "bot-desktop",
+          "location": "runtime/bot-desktop",
+          "kind": "entry"
+        },
+        {
+          "entity": "projects.db",
+          "location": "state/projects.db",
+          "kind": "entry"
+        },
+        {
+          "entity": "verification_evidence.db",
+          "location": "state/verification_evidence.db",
+          "kind": "entry"
+        },
+        {
+          "entity": "response_store.db",
+          "location": "state/response_store.db",
+          "kind": "entry"
+        },
+        {
+          "entity": "memory_store.db",
+          "location": "state/memory_store.db",
+          "kind": "entry"
+        },
+        {
+          "entity": "audit.jsonl",
+          "location": "platforms/a2a/audit.jsonl",
+          "kind": "entry"
+        },
+        {
+          "entity": "tokens.json",
+          "location": "platforms/slack/tokens.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "token.json",
+          "location": "platforms/google_chat/token.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "thread_counts.json",
+          "location": "platforms/google_chat/thread_counts.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "bot_id.json",
+          "location": "platforms/google_chat/bot_id.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "user_tokens",
+          "location": "platforms/google_chat/user_tokens",
+          "kind": "entry"
+        },
+        {
+          "entity": "user_oauth_pending",
+          "location": "platforms/google_chat/user_oauth_pending",
+          "kind": "entry"
+        },
+        {
+          "entity": "comment_rules.json",
+          "location": "platforms/feishu/comment_rules.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "comment_pairing.json",
+          "location": "platforms/feishu/comment_pairing.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "seen_message_ids.json",
+          "location": "platforms/feishu/seen_message_ids.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "google_chat_user_token.json",
+          "location": "google_chat_user_token.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "google_chat_user_oauth_pending.json",
+          "location": "google_chat_user_oauth_pending.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "google_chat_user_client_secret.json",
+          "location": "google_chat_user_client_secret.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "google_client_secret.json",
+          "location": "google_client_secret.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "google_oauth_pending.json",
+          "location": "google_oauth_pending.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "honcho.json",
+          "location": "state/memory/honcho.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "mem0.json",
+          "location": "state/memory/mem0.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "update_check",
+          "location": "state/update_check",
+          "kind": "entry"
+        },
+        {
+          "entity": "history",
+          "location": "state/history",
+          "kind": "entry"
+        },
+        {
+          "entity": "moa-traces",
+          "location": "cache/moa-traces",
+          "kind": "entry"
+        },
+        {
+          "entity": "telemetry",
+          "location": "state/telemetry",
+          "kind": "entry"
+        },
+        {
+          "entity": "gateway-launchd-unsupported",
+          "location": "state/.gateway-launchd-unsupported",
+          "kind": "entry"
+        },
+        {
+          "entity": "gateway_migration.json",
+          "location": "state/gateway_migration.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "no-bundled-skills",
+          "location": "skills/.no-bundled-skills",
+          "kind": "entry"
+        },
+        {
+          "entity": "banner_snapshot.json",
+          "location": "cache/banner_snapshot.json",
+          "kind": "file"
+        },
+        {
+          "entity": "plugin-catalog.json",
+          "location": "cache/plugin-catalog.json",
+          "kind": "file"
+        },
+        {
+          "entity": "discord_capabilities.json",
+          "location": "cache/discord_capabilities.json",
+          "kind": "file"
+        },
+        {
+          "entity": "desktop-build-stamp.json",
+          "location": "cache/desktop-build-stamp.json",
+          "kind": "file"
+        },
+        {
+          "entity": "worktree_merge_verdicts.json",
+          "location": "cache/worktree_merge_verdicts.json",
+          "kind": "file"
+        },
+        {
+          "entity": "platform-ca-bundle.pem",
+          "location": "cache/platform-ca-bundle.pem",
+          "kind": "file"
+        },
+        {
+          "entity": "browser_use_default_notice",
+          "location": "cache/.browser_use_default_notice",
+          "kind": "file"
+        },
+        {
+          "entity": "blocked-scripts",
+          "location": "cache/blocked-scripts",
+          "kind": "subtree"
+        },
+        {
+          "entity": "connectors",
+          "location": "cache/connectors",
+          "kind": "subtree"
+        },
+        {
+          "entity": "mcp-npx",
+          "location": "cache/mcp-npx",
+          "kind": "subtree"
+        },
+        {
+          "entity": "pet-gen",
+          "location": "cache/pet-gen",
+          "kind": "subtree"
+        },
+        {
+          "entity": "plugin_host",
+          "location": "cache/plugin_host",
+          "kind": "subtree"
+        },
+        {
+          "entity": "project_skill_scans",
+          "location": "cache/project_skill_scans",
+          "kind": "subtree"
+        },
+        {
+          "entity": "scratch",
+          "location": "cache/scratch",
+          "kind": "subtree"
+        },
+        {
+          "entity": "terminal-output",
+          "location": "cache/terminal-output",
+          "kind": "subtree"
+        },
+        {
+          "entity": "wakewords",
+          "location": "cache/wakewords",
+          "kind": "subtree"
+        },
+        {
+          "entity": "whisper.cpp",
+          "location": "cache/whisper.cpp",
+          "kind": "subtree"
+        },
+        {
+          "entity": "jobs.json",
+          "location": "cron/jobs.json",
+          "kind": "file"
+        },
+        {
+          "entity": "executions.db",
+          "location": "cron/executions.db",
+          "kind": "file"
+        },
+        {
+          "entity": "tick.lock",
+          "location": "cron/.tick.lock",
+          "kind": "file"
+        },
+        {
+          "entity": "output",
+          "location": "cron/output",
+          "kind": "subtree"
+        },
+        {
+          "entity": "admissions",
+          "location": "cron/admissions",
+          "kind": "subtree"
+        },
+        {
+          "entity": "deliveries.db",
+          "location": "cron/deliveries.db",
+          "kind": "file"
+        },
+        {
+          "entity": "notepad.db",
+          "location": "cron/notepad.db",
+          "kind": "file"
+        },
+        {
+          "entity": "suggestions.json",
+          "location": "cron/suggestions.json",
+          "kind": "file"
+        },
+        {
+          "entity": "bot_chat_pending",
+          "location": "cron/bot_chat_pending",
+          "kind": "subtree"
+        },
+        {
+          "entity": "memory.md",
+          "location": "memories/MEMORY.md",
+          "kind": "file"
+        },
+        {
+          "entity": "user.md",
+          "location": "memories/USER.md",
+          "kind": "file"
+        },
+        {
+          "entity": "interrupted_turns.json",
+          "location": "desktop/interrupted_turns.json",
+          "kind": "file"
+        },
+        {
+          "entity": "curator",
+          "location": "logs/curator",
+          "kind": "subtree"
+        },
+        {
+          "entity": "process-output",
+          "location": "logs/process-output",
+          "kind": "subtree"
+        },
+        {
+          "entity": "process-results",
+          "location": "logs/process-results",
+          "kind": "subtree"
+        },
+        {
+          "entity": "dashboard-auth.log",
+          "location": "logs/dashboard-auth.log",
+          "kind": "file"
+        },
+        {
+          "entity": "dashboard-restart.log",
+          "location": "logs/dashboard-restart.log",
+          "kind": "file"
+        },
+        {
+          "entity": "launchd-reload.log",
+          "location": "logs/launchd-reload.log",
+          "kind": "file"
+        },
+        {
+          "entity": "pending.json",
+          "location": "pastes/pending.json",
+          "kind": "file"
+        },
+        {
+          "entity": "active_sessions.json",
+          "location": "runtime/active_sessions.json",
+          "kind": "file"
+        },
+        {
+          "entity": "active_sessions.lock",
+          "location": "runtime/active_sessions.lock",
+          "kind": "file"
+        },
+        {
+          "entity": "wake-word.lock",
+          "location": "runtime/wake-word.lock",
+          "kind": "file"
+        },
+        {
+          "entity": "sessions.json",
+          "location": "sessions/sessions.json",
+          "kind": "file"
+        },
+        {
+          "entity": "saved",
+          "location": "sessions/saved",
+          "kind": "subtree"
+        },
+        {
+          "entity": "rich_sent_index.json",
+          "location": "state/rich_sent_index.json",
+          "kind": "file"
+        },
+        {
+          "entity": "pairing",
+          "location": "platforms/pairing",
+          "kind": "subtree"
+        }
       ]
     },
     "data": {
@@ -722,6 +1484,118 @@
           "kind": "subtree",
           "purpose": "Profile homes: the child is the profile's name, chosen by the user."
         }
+      ],
+      "entities": [
+        {
+          "entity": "profiles",
+          "location": "profiles",
+          "kind": "container"
+        },
+        {
+          "entity": "kanban",
+          "location": "kanban",
+          "kind": "category"
+        },
+        {
+          "entity": "platforms",
+          "location": "platforms",
+          "kind": "category"
+        },
+        {
+          "entity": "desktop-plugins",
+          "location": "desktop-plugins",
+          "kind": "category"
+        },
+        {
+          "entity": "shared",
+          "location": "shared",
+          "kind": "category"
+        },
+        {
+          "entity": "backups",
+          "location": "backups",
+          "kind": "category"
+        },
+        {
+          "entity": "cache",
+          "location": "cache",
+          "kind": "category"
+        },
+        {
+          "entity": "state",
+          "location": "state",
+          "kind": "category"
+        },
+        {
+          "entity": "logs",
+          "location": "logs",
+          "kind": "category"
+        },
+        {
+          "entity": "runtimes",
+          "location": "runtimes",
+          "kind": "category"
+        },
+        {
+          "entity": "models",
+          "location": "models",
+          "kind": "category"
+        },
+        {
+          "entity": "kanban.db",
+          "location": "kanban/kanban.db",
+          "kind": "entry"
+        },
+        {
+          "entity": "shared-state.db",
+          "location": "shared/shared-state.db",
+          "kind": "entry"
+        },
+        {
+          "entity": "spawn-ledger.json",
+          "location": "state/spawn-ledger.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "source-checks",
+          "location": "cache/source-checks",
+          "kind": "entry"
+        },
+        {
+          "entity": "relay",
+          "location": "platforms/relay",
+          "kind": "entry"
+        },
+        {
+          "entity": "tui-theme-boot.json",
+          "location": "state/tui-theme-boot.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "backup.lock",
+          "location": "state/.backup.lock",
+          "kind": "entry"
+        },
+        {
+          "entity": "update_receipts",
+          "location": "logs/update_receipts",
+          "kind": "entry"
+        },
+        {
+          "entity": "update.log",
+          "location": "logs/update.log",
+          "kind": "file"
+        },
+        {
+          "entity": "boards",
+          "location": "kanban/boards",
+          "kind": "subtree"
+        },
+        {
+          "entity": "llamacpp",
+          "location": "runtimes/llamacpp",
+          "kind": "subtree"
+        }
       ]
     },
     "install": {
@@ -813,6 +1687,73 @@
           "path": "hermes-agent/*",
           "kind": "subtree",
           "purpose": "The checkout owns its contents; the layout places the checkout, nothing inside."
+        }
+      ],
+      "entities": [
+        {
+          "entity": "hermes-agent",
+          "location": "hermes-agent",
+          "kind": "container"
+        },
+        {
+          "entity": "agents",
+          "location": ".agents",
+          "kind": "container"
+        },
+        {
+          "entity": "bin",
+          "location": "bin",
+          "kind": "container"
+        },
+        {
+          "entity": "tools",
+          "location": "tools",
+          "kind": "category"
+        },
+        {
+          "entity": "installs",
+          "location": "installs",
+          "kind": "category"
+        },
+        {
+          "entity": "cache",
+          "location": "cache",
+          "kind": "category"
+        },
+        {
+          "entity": "logs",
+          "location": "logs",
+          "kind": "category"
+        },
+        {
+          "entity": "install_id",
+          "location": "install_id",
+          "kind": "entry"
+        },
+        {
+          "entity": "hermes-setup.exe",
+          "location": "hermes-setup.exe",
+          "kind": "entry"
+        },
+        {
+          "entity": "electron-main.mjs",
+          "location": "electron-main.mjs",
+          "kind": "entry"
+        },
+        {
+          "entity": "bootstrap-cache",
+          "location": "bootstrap-cache",
+          "kind": "entry"
+        },
+        {
+          "entity": "partials",
+          "location": "cache/partials",
+          "kind": "subtree"
+        },
+        {
+          "entity": "uv",
+          "location": "cache/uv",
+          "kind": "subtree"
         }
       ]
     }
