@@ -22,6 +22,7 @@ writes or resolves a home; this is data plus :func:`placement` and the import-ti
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import hermes_home_layout as layout
@@ -208,12 +209,14 @@ def placement(entity: str, *, side: str | None = None) -> Placement:
     return found[0]
 
 
-def placement_disagreements() -> tuple[str, ...]:
-    """Where the projection contradicts itself or its source tables.
+def placement_disagreements(
+    page_entities: Mapping[str, Sequence[str]] | None = None,
+) -> tuple[str, ...]:
+    """Where the projection, or the published page, contradicts the contract.
 
-    All three cases render a page and pass a validator until something asks: an entity that is
-    not ``ENTITY_PATTERN`` is not a name a reader can pass, two rows with one entity is one name
-    for two artifacts, two rows with one location is two ids for one artifact.
+    An entity outside ``ENTITY_PATTERN`` is not a name a reader can pass, two rows with one entity
+    is one name for two artifacts, two rows with one location is two ids for one artifact. With
+    *page_entities* the page must also render each declared entity exactly once and nothing else.
     """
     problems: list[str] = list(_BUILD_PROBLEMS)
     for side, table in _PLACEMENTS.items():
@@ -229,4 +232,14 @@ def placement_disagreements() -> tuple[str, ...]:
                     f"and {entity!r}"
                 )
             seen_location[row.location] = entity
+    if page_entities is not None:
+        for side, table in _PLACEMENTS.items():
+            rendered = list(page_entities.get(side, ()))
+            for entity in sorted(set(rendered)):
+                if rendered.count(entity) > 1:
+                    problems.append(f"{side}: {entity!r} is rendered twice on the page")
+            for entity in sorted(set(table) - set(rendered)):
+                problems.append(f"{side}: {entity!r} is absent from the contract page")
+            for entity in sorted(set(rendered) - set(table)):
+                problems.append(f"{side}: {entity!r} is on the page but not declared")
     return tuple(problems)

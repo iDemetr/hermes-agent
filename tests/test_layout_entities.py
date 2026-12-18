@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import pytest
 
+import hermes_home_layout_entities as entities
 from hermes_constants import get_hermes_path
 from hermes_home_layout_entities import (
     ENTITY_OVERRIDES,
@@ -21,6 +22,27 @@ from hermes_home_layout_entities import (
 
 def test_registry_has_no_disagreements() -> None:
     assert placement_disagreements() == ()
+
+
+def test_a_bad_registry_is_rejected(monkeypatch) -> None:
+    bad = {
+        "profile": {
+            "a/b": entities.Placement("a/b", "profile", "file", "cache/a", ""),
+            "dup": entities.Placement("dup", "profile", "file", "cache/a", ""),
+        }
+    }
+    monkeypatch.setattr(entities, "_PLACEMENTS", bad)
+    problems = placement_disagreements()
+    assert any("flat entity name" in problem for problem in problems)
+    assert any("must not carry a path" in problem for problem in problems)
+    assert any("declared by both" in problem for problem in problems)
+
+
+def test_the_page_must_render_each_entity_exactly_once() -> None:
+    page = {"profile": ["notepad.db", "notepad.db"], "data": [], "install": []}
+    problems = placement_disagreements(page)
+    assert any("rendered twice" in problem for problem in problems)
+    assert any("absent from the contract page" in problem for problem in problems)
 
 
 @pytest.mark.parametrize("side", ["profile", "data", "install"])
