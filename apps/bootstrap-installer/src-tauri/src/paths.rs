@@ -64,13 +64,12 @@ fn hermes_root_from(env_home: Option<&str>, native_home: &Path) -> PathBuf {
     }
 }
 
-    default_hermes_tree()
+fn platform_default_home() -> PathBuf {
+    platform_default_home_with(&std::env::var("HERMES_DATA_DIR_SUFFIX").unwrap_or_default())
 }
 
-/// Platform default for the Hermes tree, ignoring $HERMES_HOME: %LOCALAPPDATA%\hermes
-/// on Windows, ~/.hermes elsewhere. This is the fallback `install_root()` uses, so
-/// a machine that never sets HERMES_INSTALL_DIR keeps one single tree.
-fn default_hermes_tree() -> PathBuf {
+/// `suffix` is HERMES_DATA_DIR_SUFFIX, appended to the leaf as the Python and desktop resolvers do.
+fn platform_default_home_with(suffix: &str) -> PathBuf {
     #[cfg(target_os = "windows")]
     {
         // %LOCALAPPDATA%\hermes — matches scripts/install.ps1's $HermesHome.
@@ -88,6 +87,11 @@ fn default_hermes_tree() -> PathBuf {
     // Last resort — current dir, almost certainly wrong but at least
     // doesn't panic.
     PathBuf::from(format!(".hermes{suffix}"))
+}
+
+/// The single-tree fallback `install_root()` uses when HERMES_INSTALL_DIR is unset.
+fn default_hermes_tree() -> PathBuf {
+    platform_default_home()
 }
 
 /// The INSTALL root (machine payload; checkout at `<install root>/hermes-agent`):
