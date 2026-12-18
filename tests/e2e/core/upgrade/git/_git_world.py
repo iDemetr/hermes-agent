@@ -147,7 +147,7 @@ class World:
         self.git("reset", "-q", "--hard", "refs/remotes/origin/main")
         self.git("clean", "-fdq")
         self.git("stash", "clear")
-        for ref in self.refs("refs/hermes-update-backups", "refs/tags/pre-update-*"):
+        for ref in self.refs("refs/hermes-update-backups", "refs/tags/update/*"):
             self.git("update-ref", "-d", ref)
         assert not self.status(), f"reset_clean left a dirty tree:\n{self.status()}"
 
