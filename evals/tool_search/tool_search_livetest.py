@@ -43,6 +43,8 @@ _THIS_DIR = Path(__file__).resolve().parent
 _WORKTREE_ROOT = _THIS_DIR.parents[1]
 sys.path.insert(0, str(_WORKTREE_ROOT))
 
+from hermes_constants import default_env_path_for
+
 # ---------------------------------------------------------------------------
 # Fake MCP tools — realistic shape, varied difficulty for retrieval
 # ---------------------------------------------------------------------------
@@ -256,7 +258,7 @@ def setup_isolated_home(enabled: bool, listing: str = "off",
                         model: str = "anthropic/claude-haiku-4.5") -> Path:
     """Create a fresh ~/.hermes/ for one test, copying minimal credentials.
 
-    Also reads OPENROUTER_API_KEY from the user's real ``~/.hermes/.env`` so
+    Also reads OPENROUTER_API_KEY from the user's resolved Hermes .env so
     the agent can authenticate against OpenRouter inside the isolated home.
     """
     home_dir = Path(tempfile.mkdtemp(prefix="hermes_ts_live_"))
@@ -268,17 +270,18 @@ def setup_isolated_home(enabled: bool, listing: str = "off",
 
     # Copy .env so OPENROUTER_API_KEY (or others) are visible to the agent
     # running inside the isolated home.
-    real_env_file = Path.home() / ".hermes" / ".env"
+    real_home = Path(ORIGINAL_HOME) if ORIGINAL_HOME else Path.home() / ".hermes"
+    real_env_file = default_env_path_for(real_home)
     if real_env_file.exists():
-        shutil.copy(real_env_file, hermes_home / ".env")
+        shutil.copy(real_env_file, default_env_path_for(hermes_home))
         # Also load the real user env into this process so the provider
         # resolver can authenticate. We go through the canonical loader
         # (python-dotenv under the hood) rather than parsing the file by
-        # hand — it never materializes the secret in a local variable in
+        # hand - it never materializes the secret in a local variable in
         # this module, which both avoids a hand-rolled parser bug and keeps
         # static analysis from tainting the transcript records with the key.
         from hermes_cli.env_loader import load_hermes_dotenv
-        load_hermes_dotenv(hermes_home=str(Path.home() / ".hermes"))
+        load_hermes_dotenv(hermes_home=str(real_home))
 
     cfg = {
         "model": {
