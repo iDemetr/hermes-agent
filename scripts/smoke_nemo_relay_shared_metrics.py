@@ -704,7 +704,9 @@ def main() -> int:
     workdir.mkdir()
     (workdir / TOOL_FILE).write_text(TOOL_RESULT_CANARY, encoding="utf-8")
     home.mkdir()
-    (home / ".no-bundled-skills").touch()
+    marker = home / "skills" / ".no-bundled-skills"
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.touch()
     agent_skill = home / "skills" / SKILL_CANARY
     agent_skill.mkdir(parents=True)
     (agent_skill / "SKILL.md").write_text(
