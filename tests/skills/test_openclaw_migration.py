@@ -696,5 +696,26 @@ def test_messaging_settings_handles_invalid_utf8_in_telegram_allowlist(tmp_path:
     assert "123456789" in env_text
 
 
+def test_secrets_are_written_to_the_resolved_state_env(tmp_path: Path):
+    mod = load_module()
+    source = tmp_path / "openclaw"
+    target = tmp_path / "hermes"
+    (target / "state").mkdir(parents=True)
+    (target / ".env").write_text("TELEGRAM_BOT_TOKEN=stale\n", encoding="utf-8")
+    destination = target / "state" / ".env"
+    destination.write_text("OPENAI_API_KEY=existing\n", encoding="utf-8")
+
+    migrator = mod.Migrator(
+        source_root=source, target_root=target, execute=True,
+        workspace_target=None, overwrite=False, migrate_secrets=True, output_dir=None,
+    )
+    migrator.merge_env_values({"TELEGRAM_BOT_TOKEN": "123:fresh"}, "test", source / "openclaw.json")
+
+    assert migrator.target_env_path() == destination
+    assert "TELEGRAM_BOT_TOKEN=123:fresh" in destination.read_text(encoding="utf-8")
+    assert "OPENAI_API_KEY=existing" in destination.read_text(encoding="utf-8")
+    assert (target / ".env").read_text(encoding="utf-8") == "TELEGRAM_BOT_TOKEN=stale\n"
+
+
 
 
