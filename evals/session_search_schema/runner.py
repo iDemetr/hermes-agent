@@ -37,6 +37,7 @@ sys.path.insert(0, str(EVAL_DIR))
 sys.path.insert(0, str(REPO_ROOT))
 
 from agent.compression_marker import elide
+from hermes_constants import default_env_path_for
 from tasks import SYSTEM, TASKS
 
 ALLOWED_KEYS = {
@@ -45,16 +46,21 @@ ALLOWED_KEYS = {
 }
 
 
+def _env_path() -> Path:
+    home = Path(os.environ.get("HERMES_HOME") or Path.home() / ".hermes")
+    return default_env_path_for(home)
+
+
 def _load_api_key() -> str:
     key = os.environ.get("OPENROUTER_API_KEY", "").strip()
     if key:
         return key
-    env_path = Path.home() / ".hermes" / ".env"
+    env_path = _env_path()
     if env_path.exists():
         for line in env_path.read_text().splitlines():
             if line.startswith("OPENROUTER_API_KEY="):
                 return line.split("=", 1)[1].strip().strip('"').strip("'")
-    raise SystemExit("OPENROUTER_API_KEY not found (env or ~/.hermes/.env)")
+    raise SystemExit(f"OPENROUTER_API_KEY not found (env or {env_path})")
 
 
 def extract_arm(ref: str, workdir: Path, name: str) -> Path:
