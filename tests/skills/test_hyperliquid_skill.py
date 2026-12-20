@@ -114,6 +114,25 @@ def test_env_lookup_reads_hermes_dotenv(tmp_path, monkeypatch):
     assert mod._info_url() == "https://api.hyperliquid-testnet.xyz/info"
 
 
+def test_state_dotenv_overrides_root_dotenv(tmp_path, monkeypatch):
+    mod = load_module()
+    hermes_home = tmp_path / ".hermes"
+    (hermes_home / "state").mkdir(parents=True)
+    (hermes_home / ".env").write_text("HYPERLIQUID_USER_ADDRESS=0xroot\n", encoding="utf-8")
+    (hermes_home / "state" / ".env").write_text(
+        "HYPERLIQUID_USER_ADDRESS=0xstate\nHYPERLIQUID_API_URL=https://state.example\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HERMES_HOME", str(hermes_home))
+    monkeypatch.delenv("HYPERLIQUID_USER_ADDRESS", raising=False)
+    monkeypatch.delenv("HYPERLIQUID_API_URL", raising=False)
+
+    assert mod._env_lookup("HYPERLIQUID_USER_ADDRESS") == "0xstate"
+    assert mod._api_base() == "https://state.example"
+
+
 def test_user_dotenv_overrides_project_dotenv(tmp_path, monkeypatch):
     mod = load_module()
     project_dir = tmp_path / "project"
