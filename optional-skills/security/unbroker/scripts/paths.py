@@ -13,6 +13,16 @@ def hermes_home() -> Path:
     return Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes"))
 
 
+def env_path(home: Path | None = None) -> Path:
+    """The Hermes .env for this home: the contract ladder when core is importable, root otherwise."""
+    base = home or hermes_home()
+    try:
+        from hermes_constants import default_env_path_for
+    except ImportError:
+        return base / ".env"
+    return default_env_path_for(base)
+
+
 def google_token_path(home: Path | None = None) -> Path:
     """Where the Google Workspace skill's OAuth token lives.
 

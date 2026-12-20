@@ -84,6 +84,17 @@ def _consenting(full_name="Jane Q. Public"):
 
 
 
+def test_dotenv_env_reads_the_relocated_hermes_env(tmp_path, monkeypatch):
+    hermes_home = tmp_path / ".hermes"
+    (hermes_home / "state").mkdir(parents=True)
+    (hermes_home / ".env").write_text("BROWSERBASE_API_KEY=bb-root\n", encoding="utf-8")
+    (hermes_home / "state" / ".env").write_text("BROWSERBASE_API_KEY=bb-state\n", encoding="utf-8")
+    monkeypatch.setenv("HERMES_HOME", str(hermes_home))
+    monkeypatch.delenv("BROWSERBASE_API_KEY", raising=False)
+
+    assert config.dotenv_env()["BROWSERBASE_API_KEY"] == "bb-state"
+
+
 def test_browser_clears_captcha_logic():
     assert config.browser_clears_captcha({"browser_backend": "browserbase"}) is True
     assert config.browser_clears_captcha({"browser_backend": "agent-browser"}) is False
