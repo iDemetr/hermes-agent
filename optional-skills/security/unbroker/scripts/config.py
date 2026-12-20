@@ -63,11 +63,11 @@ def save_config(cfg: dict) -> Path:
 
 
 def dotenv_env() -> dict:
-    """Shell env overlaid on `$HERMES_HOME/.env`, so capability detection sees the creds Hermes
+    """Shell env overlaid on the resolved Hermes .env, so capability detection sees the creds Hermes
     loads for its own tools (BROWSERBASE_API_KEY, EMAIL_*, AGENTMAIL_API_KEY, ...) even though the
     terminal-tool shell doesn't export them. Shell env wins; the .env only fills gaps."""
     merged: dict = {}
-    p = paths.hermes_home() / ".env"
+    p = paths.env_path()
     if p.exists():
         try:
             for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
