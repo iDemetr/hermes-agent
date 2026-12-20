@@ -234,19 +234,19 @@ def strip_cloned_single_use_oauth_grants(profile_dir: Path) -> dict[str, Any]:
     auth_path = auth_store_path_for(profile_dir)
     if not auth_path.is_file():
         return stripped
-    # A profile auth.json that IS the default profile's store (symlink / hardlink) is not
-    # a clone; stripping it would delete the default profile's single-use grants. Resolve
-    # identity positively: same path, or samefile() says so; any error refuses (fail closed).
-    # Both sides use the auth store's ladder: a literal profile_dir/auth.json reads
-    # "no clone" on a profile whose auth moved to state/. Default-profile checks compare
-    # against the default profile home, never the ambient home.
+    # A profile auth.json that IS the default profile's or global root's store (symlink/hardlink)
+    # is not a clone; identity errors refuse the strip. Both sides use the store ladder.
     try:
-        from hermes_constants import get_default_profile_home
-        root_auth_path = auth_store_path_for(get_default_profile_home())
-        if _same_path(auth_path, root_auth_path) or (
-            root_auth_path.exists() and auth_path.samefile(root_auth_path)
-        ):
-            return stripped
+        from hermes_constants import get_default_hermes_root, get_default_profile_home
+        root_auth_paths = (
+            auth_store_path_for(get_default_profile_home()),
+            auth_store_path_for(get_default_hermes_root()),
+        )
+        for root_auth_path in root_auth_paths:
+            if _same_path(auth_path, root_auth_path) or (
+                root_auth_path.exists() and auth_path.samefile(root_auth_path)
+            ):
+                return stripped
     except Exception:
         return stripped
     try:
