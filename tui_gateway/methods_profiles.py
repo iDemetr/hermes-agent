@@ -579,7 +579,8 @@ def _mirror_launch_credentials(path, params: dict) -> dict:
     if mirrored["env"] and not is_truthy_value(params.get("clone_channels", False)):
         # Provider/tool keys are what "mirror credentials" means; the launch profile's bot tokens
         # and allowlists would make the new bot collide with it over one Telegram/Discord bot.
-        _best_effort(lambda: _lazy("hermes_cli.profile_channels", "strip_channel_env_file")(path / ".env"))
+        _best_effort(lambda: _lazy("hermes_cli.profile_channels", "strip_channel_env_file")(
+            default_env_path_for(path)))
     if not share_auth:  # a copy forks token state: the first refresh in either store strands the other
         # BOTH ends use auth_store_path_for, never a root join: a migrated launch home's source is ``state/auth.json``.
         from hermes_cli.auth import auth_store_path_for
