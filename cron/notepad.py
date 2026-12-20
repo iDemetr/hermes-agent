@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
-from hermes_constants import get_hermes_deep_path, get_hermes_home
+from hermes_constants import get_hermes_home, get_hermes_path
 from hermes_time import now as _hermes_now
 
 # Optional test override. Production resolves the path at transaction time so multiplexed profile
@@ -30,7 +30,7 @@ _lock = threading.RLock()
 
 
 def _current_notepad_file() -> Path:
-    return NOTEPAD_FILE or get_hermes_deep_path("cron/notepad.db", home=get_hermes_home()).resolve()
+    return NOTEPAD_FILE or get_hermes_path("notepad.db", home=get_hermes_home()).resolve()
 
 
 def _connect() -> sqlite3.Connection:
@@ -42,7 +42,7 @@ def _connect() -> sqlite3.Connection:
 
     path = _current_notepad_file()
     _ensure_cron_dir(path.parent)
-    return open_db(path, db_label="cron/notepad.db", initialize=_initialize_schema)
+    return open_db(path, db_label="notepad.db", initialize=_initialize_schema)
 
 
 def _initialize_schema(conn: sqlite3.Connection) -> None:

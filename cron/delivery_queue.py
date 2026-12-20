@@ -22,7 +22,7 @@ from typing import Any, Callable, Iterator, Optional
 
 from agent.redact import redact_sensitive_text
 from cron.executions import _owner_is_live, _process_start_time
-from hermes_constants import get_hermes_deep_path, get_hermes_home
+from hermes_constants import get_hermes_home, get_hermes_path
 from hermes_time import now as _hermes_now
 
 logger = logging.getLogger(__name__)
@@ -79,7 +79,7 @@ def queue_path(home: Optional[Path] = None) -> Path:
     if DELIVERY_DB is not None:
         return DELIVERY_DB
     root = Path(home) if home is not None else get_hermes_home()
-    return get_hermes_deep_path("cron/deliveries.db", home=root).resolve()
+    return get_hermes_path("deliveries.db", home=root).resolve()
 
 
 def _path() -> Path:
@@ -143,7 +143,7 @@ def _connect() -> sqlite3.Connection:
     from hermes_cli.sqlite_util import open_db
 
     path = _path()
-    conn = open_db(path, db_label="cron/deliveries.db", synchronous_full=True, initialize=_initialize_schema)
+    conn = open_db(path, db_label="deliveries.db", synchronous_full=True, initialize=_initialize_schema)
     try:
         path.chmod(0o600)
     except OSError:

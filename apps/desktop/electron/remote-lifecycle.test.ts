@@ -187,7 +187,10 @@ test('POSIX relaunch gate permits absent/dead markers and normalizes named-profi
   }
 
   await assertRemoteInstallUpdateClear(ssh, '/home/alice/.hermes/profiles/research')
-  assert.ok(commands[0].endsWith(" '/home/alice/.hermes/.hermes-update-in-progress'"), commands[0].slice(-80))
+  assert.ok(
+    commands.some(command => command.endsWith(" '/home/alice/.hermes/.hermes-update-in-progress'")),
+    commands.join('\n')
+  )
 })
 
 test('POSIX relaunch gate rechecks after token upload immediately before process creation', async () => {
@@ -273,6 +276,36 @@ test('readRemoteInstallId reports the INSTALL root id for a profile-pinned home'
   assert.equal(
     pinned.calls.some(cmd => cmd.includes('/profiles/dixie/install_id')),
     false
+  )
+})
+
+test('readRemoteInstallId uses HERMES_INSTALL_DIR on a split-root remote', async () => {
+  const split = fakeSsh([
+    [/HERMES_HOME/, '/opt/hermes-data/profiles/dixie\n'],
+    [/HERMES_INSTALL_DIR/, '/opt/hermes-install\n'],
+    [/cat .*install_id/, '0f8a1c2b3d4e5f60718293a4b5c6d7e8\n']
+  ])
+
+  assert.equal(await readRemoteInstallId(split), '0f8a1c2b3d4e5f60718293a4b5c6d7e8')
+  assert.equal(
+    split.calls.some(cmd => cmd.includes('/opt/hermes-install/install_id')),
+    true
+  )
+  assert.equal(
+    split.calls.some(cmd => cmd.includes('/opt/hermes-data/install_id')),
+    false
+  )
+})
+
+test('readRemoteInstallId refuses an unsafe declared install root', async () => {
+  const split = fakeSsh([
+    [/HERMES_HOME/, '/opt/hermes-data\n'],
+    [/HERMES_INSTALL_DIR/, '/opt/../outside\n']
+  ])
+
+  await assert.rejects(
+    () => readRemoteInstallId(split),
+    (error: any) => error.kind === 'unsafe-path'
   )
 })
 

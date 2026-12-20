@@ -154,6 +154,10 @@ _DATA_READERS = {
     )._ledger_path(),
     # Production resolves it with no ``root`` argument; the fixture's ``data_root`` is that root.
     "source-checks": lambda root: get_data_root_path("source-checks", category="cache"),
+    # D6: one install-wide store at the data root, resolved by contract name.
+    "update_receipts": lambda root: importlib.import_module(
+        "hermes_cli.update_receipt"
+    ).receipts_dir(),
 }
 
 # Data-root rows this pass relocates that have NO reader in Python, so coverage needs a name for
@@ -672,9 +676,10 @@ def test_a_data_reader_resolves_the_contract_path(data_root, name):
 
 
 # Seeded at the root spelling: a relocated name's pre-relocation spelling IS its name.
-# Two exclusions: a backup lock is a mutual-exclusion point, not data to serve;
-# and the spawn ledger's writer joins state/ directly, so a root copy is not served.
-_LEGACY_SERVABLE = tuple(sorted(set(_DATA_READERS) - {LOCK, _LEDGER}))
+# Exclusions: a backup lock is a mutual-exclusion point, not data to serve; the spawn ledger's
+# writer joins state/ directly; D6's legacy receipt copy lives at profiles/<name>/logs/, not under
+# a root-named file, and test_update_receipt_root_only.py pins that ladder.
+_LEGACY_SERVABLE = tuple(sorted(set(_DATA_READERS) - {LOCK, _LEDGER, "update_receipts"}))
 
 
 @pytest.mark.parametrize("name", _LEGACY_SERVABLE)
