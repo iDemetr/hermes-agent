@@ -2160,7 +2160,10 @@ def _(rid, params: dict, session: dict) -> dict:
     except Exception:
         logger.warning("session.save: stored-session read failed; saving the in-memory history", exc_info=True)
         data = None
-    path = Path(session.get("profile_home") or get_hermes_home()) / "sessions/saved" / f"hermes_conversation_{datetime.now():%Y%m%d_%H%M%S}.json"
+    from hermes_constants import get_hermes_path
+
+    home = Path(session.get("profile_home") or get_hermes_home())
+    path = get_hermes_path("saved", home=home) / f"hermes_conversation_{datetime.now():%Y%m%d_%H%M%S}.json"
     if not data:  # No stored row: the in-memory history as an importable snapshot (CLI fallback shape).
         started = getattr(agent := session["agent"], "session_start", None)
         started = started.timestamp() if isinstance(started, datetime) else session.get("created_at")

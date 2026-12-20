@@ -5,9 +5,11 @@ These assert relationships: coverage, reproducibility, no import-time writes, an
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
 
 import hermes_home_layout as layout
+import hermes_home_layout_entities as entities
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "generate_home_layout_contract.py"
@@ -42,6 +44,31 @@ def test_render_contract_is_byte_identical_across_calls():
     module = _load()
 
     assert module.render_contract().encode("utf-8") == module.render_contract().encode("utf-8")
+
+
+def test_render_publishes_every_entity_and_location() -> None:
+    document = _load().render_contract()
+
+    for side in _SIDES:
+        for row in entities.placements(side):
+            assert f"| `{row.entity}` | `{row.location}` |" in document, row
+    assert _load().validation_problems() == ()
+
+
+def test_json_publishes_the_same_entities() -> None:
+    payload = json.loads(_load().render_json())
+
+    for side in _SIDES:
+        published = {row["entity"]: row["location"] for row in payload["sides"][side]["entities"]}
+        assert published == {row.entity: row.location for row in entities.placements(side)}
+
+
+def test_page_validation_rejects_a_missing_entity() -> None:
+    document = _load().render_contract().replace("| `notepad.db` | `cron/notepad.db` | file |", "")
+
+    problems = _load().validation_problems(document)
+
+    assert any("notepad.db" in problem and "absent" in problem for problem in problems)
 
 
 def test_committed_shell_includes_are_exactly_what_the_tables_render():

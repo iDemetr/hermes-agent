@@ -128,7 +128,9 @@ RULES: tuple[Rule, ...] = (
          " + segment) must be a declared second-level name -- `get_hermes_deep_path(\"<cat>/<name>\")`"
          " for a file a reader resolves, or a declared subtree/container for a directory its owner"
          " generates (`hermes_home_layout_deep._DEEP_ENTRIES`); inventing `<category>/<anything>/` is"
-         " what the arm flags", "ast",
+         " what the arm flags. A DECLARED level-2 location is not an id either: spell"
+         " `get_hermes_path(\"<entity>\")`, never the `<category>/<segment>` literal; an entity no"
+         " side declares is a finding", "ast",
          exclude=SINGLE_PROFILE + ("hermes_constants.py",) + _HOME_LAYOUT_BURN_DOWN),
     Rule("HX015", "profile category joined by hand", "`get_hermes_category_path(\"<name>\")`"
          " (`hermes_constants`): a first-level directory of the profile home is a contract row,"

@@ -307,7 +307,7 @@ def scoped_lock_owner_label(record: Optional[dict[str, Any]]) -> Optional[str]:
 
 
 def _get_pid_path() -> Path:
-    return _get_process_hermes_home() / "gateway.pid"
+    return get_hermes_home_path("gateway.pid", category="runtime", home=_get_process_hermes_home())
 
 
 def _get_gateway_lock_path(pid_path: Optional[Path] = None) -> Path:
@@ -315,7 +315,7 @@ def _get_gateway_lock_path(pid_path: Optional[Path] = None) -> Path:
 
 
 def _get_runtime_status_path() -> Path:
-    return _get_process_hermes_home() / _RUNTIME_STATUS_FILE
+    return get_hermes_home_path(_RUNTIME_STATUS_FILE, category="state", home=_get_process_hermes_home())
 
 
 def _get_lock_dir() -> Path:

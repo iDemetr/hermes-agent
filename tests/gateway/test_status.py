@@ -21,7 +21,7 @@ class TestGatewayPidState:
 
         status.write_pid_file()
 
-        payload = json.loads((tmp_path / "gateway.pid").read_text())
+        payload = json.loads(status._get_pid_path().read_text())
         assert payload["pid"] == os.getpid()
         assert payload["kind"] == "hermes-gateway"
         assert isinstance(payload["argv"], list)
@@ -40,7 +40,7 @@ class TestGatewayPidState:
 
         # First write wins.
         status.write_pid_file()
-        assert (tmp_path / "gateway.pid").exists()
+        assert status._get_pid_path().exists()
 
         # Second write (simulating a racing --replace that missed the earlier
         # guards) must raise FileExistsError rather than clobber the record.
@@ -48,7 +48,7 @@ class TestGatewayPidState:
             status.write_pid_file()
 
         # Original record is preserved.
-        payload = json.loads((tmp_path / "gateway.pid").read_text())
+        payload = json.loads(status._get_pid_path().read_text())
         assert payload["pid"] == os.getpid()
 
 
@@ -161,15 +161,16 @@ class TestGatewayPidState:
             reset_hermes_home_override(token)
 
         # PID file must land in the process-level home, not the profile home.
-        assert (process_home / "gateway.pid").exists()
-        assert not (profile_home / "gateway.pid").exists()
+        pid_path = status._get_pid_path()
+        assert pid_path.exists()
+        assert not pid_path.is_relative_to(profile_home)
 
-        payload = json.loads((process_home / "gateway.pid").read_text())
+        payload = json.loads(pid_path.read_text())
         assert payload["pid"] == os.getpid()
 
         # Cleanup for atexit hooks.
         monkeypatch.setenv("HERMES_HOME", str(process_home))
-        (process_home / "gateway.pid").unlink(missing_ok=True)
+        pid_path.unlink(missing_ok=True)
 
     def test_unscoped_live_identity_mismatch_never_unlinks_active_files(
         self, tmp_path, monkeypatch

@@ -80,7 +80,6 @@ def test_undeclared_second_level_names_are_flagged(src: str) -> None:
     'home / "cache" / "banner_snapshot.json"\n',
     'home / "skills" / "my-skill" / "SKILL.md"\n',
     'os.path.join(home, "cron", "output")\n',
-    'get_hermes_deep_path("cron/output")\n',
     'get_hermes_home().resolve() / "cron" / "notepad.db"\n',
     'get_hermes_home().resolve() / "cron" / "deliveries.db"\n',
     'get_hermes_home().resolve() / "cron" / "suggestions.json"\n',
@@ -91,6 +90,41 @@ def test_undeclared_second_level_names_are_flagged(src: str) -> None:
 ])
 def test_declared_second_level_names_pass(src: str) -> None:
     assert not _hits(src), src
+
+
+@pytest.mark.parametrize("src", [
+    'get_hermes_deep_path("cron/output")\n',            # subtree
+    'get_hermes_path("cache/models")\n',                # subcategory
+    'home / "cron/notepad.db"\n',                       # file
+    'os.path.join(home, "cron/notepad.db")\n',
+    'get_hermes_home_path("state/sticker_cache.json")\n',  # entry
+    'get_hermes_deep_path("logs/update_receipts")\n',   # data-side entry
+    'get_hermes_deep_path("kanban/boards")\n',          # data-side subtree
+    'get_hermes_deep_path("cache/partials")\n',         # install-side subtree
+])
+def test_declared_level_two_literals_are_flagged(src: str) -> None:
+    assert _hits(src), src
+
+
+@pytest.mark.parametrize("src", [
+    'name = "cron/notepad.db"\n',          # a declaration or a label is not a reader
+    'open_db(path, db_label="cron/notepad.db")\n',
+])
+def test_bare_location_strings_are_not_flagged(src: str) -> None:
+    assert not _hits(src), src
+
+
+@pytest.mark.parametrize("src", [
+    'get_hermes_path("invented")\n',
+    'get_hermes_path("cron/output")\n',
+    'get_hermes_path("models")\n',  # declared on two sides: ambiguous without side=
+])
+def test_unknown_entity_is_flagged(src: str) -> None:
+    assert _hits(src), src
+
+
+def test_declared_entity_passes_to_the_flat_resolver() -> None:
+    assert not _hits('get_hermes_path("models", side="profile")\n')
 
 
 @pytest.mark.parametrize("path, applies", [

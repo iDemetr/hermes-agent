@@ -890,6 +890,13 @@ _HOME_ISH_NAMES = frozenset({
 # ``root / "scripts"`` is a project tree far more often than it is a profile.
 _DEEP_HOME_NAMES = _HOME_ISH_NAMES - {"root", "base", "new_dir"}
 _JOINERS = frozenset({"os.path.join"})  # canonicalization spells it `os.path.join`
+# Calls whose literal argument IS a path. A bare string elsewhere is a declaration or a label: the
+# contract's own tables must spell their locations, so only these contexts are judged (TD-20).
+_PATH_RESOLVERS = frozenset({
+    "get_hermes_path", "get_hermes_deep_path", "get_hermes_home_path",
+    "get_hermes_category_path", "get_hermes_subcategory_path", "get_hermes_dir",
+    "os.path.join", "Path", "PurePath",
+})
 # The names ``hermes_home_layout.PROFILE_ROOT_ENTRIES`` relocates (``dest != name``), filled on
 # first use so this module keeps no runtime dependency on the table.
 _RELOCATABLE: frozenset[str] | None = None
@@ -1106,6 +1113,16 @@ def _deep_module():
     return deep
 
 
+def _entities_module():
+    """The flat-id registry on the same terms as the deep module: a revision without the deep
+    contract has no ids to judge."""
+    try:
+        import hermes_home_layout_entities as entities
+    except ImportError:
+        return None
+    return entities
+
+
 def _deep_resolver_line(node: ast.AST) -> int | None:
     """``get_hermes_deep_path("<path>")`` with a path the table does not declare: the resolver is
     itself the declaration, so migrating a reader onto it must not hide an undeclared name."""
@@ -1186,6 +1203,59 @@ def _deep_div_line(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> int | None
     return parent.lineno
 
 
+def _declared_literal_line(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> int | None:
+    """A ``<category>/<segment>`` the registry places, spelled into a path: the location is an
+    answer, not an id, so a reader must ask by entity. A bare string is a declaration or a label --
+    the contract's own tables spell locations -- and two single-segment joins are not such a
+    literal, which keeps a generated member below a subtree/container exempt.
+    """
+    entities, layout = _entities_module(), _layout_module()
+    if entities is None or layout is None:
+        return None
+    if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+        return None
+    value = node.value.strip("/")
+    parts = value.split("/")
+    if len(parts) != 2 or not all(parts):
+        return None
+    parent = parents.get(node)
+    if not isinstance(parent, (ast.BinOp, ast.Call)):
+        return None
+    if isinstance(parent, ast.BinOp):
+        if not (isinstance(parent.op, ast.Div) and parent.right is node):
+            return None
+    elif _call_name(parent) not in _PATH_RESOLVERS:
+        return None
+    if any(entities.placement_by_location(value, side=side) is not None
+           for side in layout.sides()):
+        return node.lineno
+    return None
+
+
+def _unknown_entity_line(node: ast.AST) -> int | None:
+    """``get_hermes_path("<id>")`` when no side declares the id: the resolver raises at runtime."""
+    entities = _entities_module()
+    if entities is None:
+        return None
+    if not isinstance(node, ast.Call) or _call_name(node).rsplit(".", 1)[-1] != "get_hermes_path":
+        return None
+    argument = node.args[0] if node.args else None
+    if not (isinstance(argument, ast.Constant) and isinstance(argument.value, str)):
+        return None
+    side = None
+    for keyword in node.keywords:
+        if keyword.arg == "side":
+            if not (isinstance(keyword.value, ast.Constant)
+                    and isinstance(keyword.value.value, str)):
+                return None
+            side = keyword.value.value
+    try:
+        entities.placement(argument.value, side=side)
+    except KeyError:
+        return node.lineno
+    return None
+
+
 def _undeclared_deep_join(tree: ast.Module) -> Iterator[int]:
     """Deep joins onto a category the contract does not place (TD-13).
 
@@ -1209,9 +1279,14 @@ def relocatable_home_entry(tree: ast.Module, ctx: Ctx) -> Iterable[int]:
     ``get_hermes_home_path``, so the reader keeps the home-root path after the layout moves it.
     Only a direct join of a relocatable name is flagged; deeper joins are the second arm, which
     hands ``<home>/<category>/<segment>`` and the deep resolver to :func:`_undeclared_deep_join`.
+    The third arm hands a declared level-2 literal and an undeclared entity to the flat registry.
     """
     relocatable = _relocatable_entries()
+    parents = _parent_map(tree)
     for node in ast.walk(tree):
+        for line in (_declared_literal_line(node, parents), _unknown_entity_line(node)):
+            if line is not None:
+                yield line
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
             right = node.right
             if (isinstance(right, ast.Constant) and isinstance(right.value, str)

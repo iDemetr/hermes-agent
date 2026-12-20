@@ -119,7 +119,9 @@ def notify_multiplexer_profiles_changed(profile_name: str, *, timeout: float = 8
             return None
         answer = rescan_gateway_profiles(get_default_profile_home(), timeout=timeout)
     except Exception:
-        logger.debug("multiplexer rescan notification failed for %r", profile_name, exc_info=True)
+        # A failed rescan leaves the profile unserved until the periodic pass; the operator needs
+        # that visible, while an absent multiplexer returns above without an exception.
+        logger.warning("multiplexer rescan notification failed for %r", profile_name, exc_info=True)
         return None
     if not isinstance(answer, dict) or answer.get("multiplex") is False:
         return None

@@ -344,7 +344,7 @@ async function probeRemoteHermesHome(ssh) {
  * stdin, so argv stays a few dozen bytes however the judge grows.
  */
 async function assertRemoteInstallUpdateClear(ssh, hermesHome, hermesPath = '') {
-  const marker = expandRemotePath(`${remoteInstallRoot(hermesHome)}/.hermes-update-in-progress`)
+  const marker = expandRemotePath(`${await probeRemoteInstallRoot(ssh, hermesHome)}/.hermes-update-in-progress`)
   const hermes = hermesPath ? ` '' ${expandRemotePath(hermesPath)}` : ''
   let observation = ''
 
@@ -402,7 +402,7 @@ async function readRemoteInstallId(ssh) {
   // pinned to `<root>/profiles/<name>` reports the same id as one pointed at the root — they are
   // one backend. Read-only: a missing file is left missing (minting identity is the install's job,
   // never a visiting client's) and simply means "no id", exactly as an older backend reports.
-  const root = remoteInstallRoot(assertSafeRemoteHome(await probeRemoteHermesHome(ssh)))
+  const root = await probeRemoteInstallRoot(ssh, await probeRemoteHermesHome(ssh))
   const file = expandRemotePath(`${root}/install_id`)
   let out = ''
 
@@ -439,11 +439,34 @@ function assertSafeRemoteHome(home) {
   return value.replace(/\/+$/, '')
 }
 
-function remoteInstallRoot(home) {
+function remoteInstallRoot(home, declaredRoot = '') {
   const value = assertSafeRemoteHome(home)
+
+  if (declaredRoot) {
+    return assertSafeRemoteHome(declaredRoot)
+  }
+
   const profile = value.match(/^(.*)\/profiles\/[^/]+$/)
 
   return profile ? profile[1] : value
+}
+
+async function probeRemoteInstallRoot(ssh, home) {
+  let declared = ''
+
+  try {
+    // The remote is authoritative about its INSTALL root: a split-root host's data
+    // home carries no information about where the machine payload was installed.
+    declared = String(await ssh.exec('printf %s "$HERMES_INSTALL_DIR"')).trim()
+  } catch {
+    declared = '' // an older backend has no such variable; the derived root still works
+  }
+
+  if (declared && !/^(\/|~\/)/.test(declared)) {
+    declared = '' // a transport double or an unset variable answered with something else
+  }
+
+  return remoteInstallRoot(home, declared)
 }
 
 async function readLockfile(ssh, ownershipId) {
@@ -1128,7 +1151,7 @@ function buildSpawnCommand(hermesPath, profile, opts: any = {}) {
   const tokenArg = tokenFilePath ? ` --ssh-session-token-file ${expandRemotePath(tokenFilePath)}` : ''
   const ownerArg = opts.spawnNonce ? ` --ssh-owner-nonce ${validateSpawnNonce(opts.spawnNonce)}` : ''
   const subCmd = `serve --isolated --host 127.0.0.1 --port 0${tokenArg}${ownerArg}`
-  const marker = expandRemotePath(`${remoteInstallRoot(opts.hermesHome || '~/.hermes')}/.hermes-update-in-progress`)
+  const marker = expandRemotePath(`${remoteInstallRoot(opts.hermesHome || '~/.hermes', opts.installRoot)}/.hermes-update-in-progress`)
 
   // The marker judge, ownership reservation, process creation, and initial
   // lockfile publication are one remote command under the marker lock, so a
@@ -1349,6 +1372,7 @@ async function spawnRemoteDashboard(
     await assertInstallClear()
     out = await ssh.exec(
       buildSpawnCommand(hermesPath, profile, {
+        installRoot: await probeRemoteInstallRoot(ssh, hermesHome),
         spawnNonce,
         tokenFilePath,
         logPath,

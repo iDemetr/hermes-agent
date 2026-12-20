@@ -99,7 +99,9 @@ def _spool_read_dirs() -> list[Path]:
     answers the root spelling while that spelling holds data, but it answers exactly ONE
     directory, and a payload at the root beside a non-empty canonical spool is precisely the
     case it cannot name. Both are therefore scanned, canonical first: dropping the legacy lookup
-    is losing user messages, not tidying a cache. Recovery unlinks each payload it replays, and
+    is losing user messages, not tidying a cache. The answer from ``_get_flush_dir`` is scanned
+    first as well: recovery must read the directory the writer seam lands in, even when a caller
+    redirects that seam. Recovery unlinks each payload it replays, and
     :func:`_retire_legacy_dir` removes the directory once it is drained, so the root spelling
     cannot be recreated afterwards.
     """
@@ -107,9 +109,10 @@ def _spool_read_dirs() -> list[Path]:
     from hermes_home_layout import PROFILE, classify
 
     candidates = _spool_candidates()
-    _get_flush_dir()  # the live-profile guard, plus the canonical directory the pass writes to
+    flush_dir = _get_flush_dir()  # the live-profile guard, and the directory writes land in
     served = get_hermes_home_path(_SPOOL_NAME, category=classify(PROFILE, _SPOOL_NAME)[0])
-    return candidates if served == candidates[0] else [candidates[0], served]
+    paths = candidates if served == candidates[0] else [candidates[0], served]
+    return [flush_dir, *(path for path in paths if path != flush_dir)]
 
 
 def _retire_legacy_dir(spool_dirs: list[Path]) -> None:
@@ -409,10 +412,12 @@ def recover_pending_spool(session_db=None, *, session_resolver=None) -> tuple[in
     stranded by the relocation.
     """
     spool_dirs = _spool_read_dirs()
-    flush_files = [path for directory in spool_dirs for path in sorted(directory.glob("*.json"))]
+    flush_files = _order_flush_files(
+        path for directory in spool_dirs for path in directory.glob("*.json")
+    )
     if not flush_files:
         _retire_legacy_dir(spool_dirs)
-        return 0
+        return 0, set()
     own_db = session_db is None
     if own_db:
         from hermes_state_registry import acquire

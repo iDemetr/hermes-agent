@@ -694,7 +694,15 @@ def migrate_category_root(
 
     policy = safety.CollisionPolicy(home=base, side=side)
 
-    literal = category_relocations(side, category)
+    # A rename into the category root must precede entries placed inside it: otherwise this pass's
+    # own arrivals make the safety policy refuse a unit that would have moved onto an absent root.
+    literal = tuple(sorted(
+        category_relocations(side, category),
+        key=lambda entry: (
+            _category_destination(base, side, entry.relpath) != base / category,
+            entry.relpath,
+        ),
+    ))
     relocating = {entry.relpath for entry in literal}
     # Over the whole home, not the category: a sidecar is declared beside its BASE, so every
     # category pass over one home reaches it. Collapsed when the run is assembled.
