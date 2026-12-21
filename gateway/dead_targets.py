@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Dict, Optional
 
 from hermes_cli.config import get_hermes_home
+from hermes_constants import get_hermes_deep_path
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +52,7 @@ class DeadTargetRegistry:
     def __init__(self, path: Optional[Path] = None) -> None:
         self._lock = threading.RLock()
         self._dead: dict[str, dict[str, object]] = {}
-        self._path = path if path is not None else get_hermes_home() / "gateway" / "dead_targets.json"
+        self._path = path if path is not None else get_hermes_deep_path("gateway/dead_targets.json")
         try:
             if self._path.exists():
                 raw = json.loads(self._path.read_text(encoding="utf-8-sig"))
