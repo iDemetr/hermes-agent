@@ -1790,7 +1790,8 @@ def _validated_scoped_lock_gateway_owner(record: dict[str, Any]) -> Optional[tup
     if live_cmdline is not None and not looks_like_gateway_runtime_command_line(live_cmdline):
         return None
     # The target home's own PID record must corroborate the claim.
-    pid_record = _read_json_file(target_home / "gateway.pid") or {}
+    pid_record = _read_json_file(
+        get_hermes_home_path("gateway.pid", category="runtime", home=target_home)) or {}
     pid_record_home = pid_record.get("hermes_home")
     if (
         not _record_looks_like_gateway(pid_record)

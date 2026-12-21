@@ -35,6 +35,9 @@ def _hits(src: str) -> list[int]:
     'Path(get_hermes_home()).expandvars() / "state.db"\n',
     'hermes_root / ".env"\n',
     'target_root / ".env"\n',
+    'target_home / "gateway.pid"\n',
+    '_canonical_hermes_home(raw_home) / "gateway.pid"\n',
+    '_get_hermes_home() / "state.db"\n',
 ])
 def test_relocatable_join_shapes_are_flagged(src: str) -> None:
     assert _hits(src), src
@@ -70,6 +73,8 @@ def test_non_relocatable_or_deep_joins_are_not_flagged(src: str) -> None:
     'get_hermes_home().resolve() / "cron" / "invented.db"\n',
     'target_root / "memories" / "AGENTS.md"\n',
     'hermes_root / "cron" / "invented.json"\n',
+    '_get_hermes_home() / "cron" / "invented.jsonl"\n',
+    '_hermes_home / "logs" / "invented.log"\n',
 ])
 def test_undeclared_second_level_names_are_flagged(src: str) -> None:
     assert _hits(src), src

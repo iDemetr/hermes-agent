@@ -860,12 +860,15 @@ def raw_thread(tree: ast.Module, ctx: Ctx) -> Iterable[int]:
                 yield node.lineno
 
 
+# Local canonicalisers and wrappers are home-valued too; name-only matching hid real readers (R1).
 _HOME_RESOLVERS = frozenset({
     "get_hermes_home",
     "get_default_profile_home",
     "get_process_hermes_home",
     "get_profile_dir",
     "get_default_hermes_root",
+    "_canonical_hermes_home",
+    "_get_hermes_home",
 })
 # The two sides a resolver can name unambiguously (the profile side is the default).
 _DATA_HOME_RESOLVERS = frozenset({"get_default_hermes_root", "get_data_root"})
@@ -884,7 +887,7 @@ _HOME_ISH_NAMES = frozenset({
     "home", "profile_home", "root", "base", "_home", "hermes_home",
     "data_root", "install_root", "default_home", "prof", "profile_dir",
     "home_path", "source_home", "global_root", "source_root",
-    "launch_home", "new_dir", "target_root", "hermes_root",
+    "launch_home", "new_dir", "target_root", "hermes_root", "target_home", "_hermes_home",
 })
 # The deep arm asks a narrower question, so a bare ``root``/``base`` is NOT a home there:
 # ``root / "scripts"`` is a project tree far more often than it is a profile.
