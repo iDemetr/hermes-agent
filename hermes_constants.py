@@ -668,6 +668,14 @@ def first_existing_home_entry(
 # destination; must stay a declared profile category.
 _CACHE_CATEGORY = "cache"
 
+# Three names have a destination-first store ladder of their own; the generic resolver's
+# root-while-populated rule would give a second, divergent answer on a both-copies home (D9).
+_STORE_LADDER_NAMES = {
+    ".env": "default_env_path_for / get_env_path",
+    "state.db": "hermes_state.default_db_path_for",
+    "auth.json": "auth_store_path_for / _auth_file_path",
+}
+
 
 def _contract_home_path(side: str, name: str, *, category: str, base: Path) -> Path:
     """The one body both sides' resolvers ask, so a name cannot resolve two ways.
@@ -676,6 +684,11 @@ def _contract_home_path(side: str, name: str, *, category: str, base: Path) -> P
     describes; the rest of the behaviour (root-while-populated fallback, derived rows, the refusal
     to resolve an ADJACENT name) is documented on :func:`get_hermes_home_path`.
     """
+    if side == home_layout.PROFILE and name in _STORE_LADDER_NAMES:
+        raise KeyError(
+            f"{name!r} has a store ladder ({_STORE_LADDER_NAMES[name]}); the generic "
+            "home-path resolver must not answer for it"
+        )
     row = home_layout_entities.placement_by_source(name, side=side)
     if (
         row is not None
@@ -725,7 +738,9 @@ def get_hermes_home_path(name: str, *, category: str, home: Path | None = None) 
     A copy still at the home ROOT wins while it has content — an install whose migration has not run
     yet must keep serving the state it has, and an empty stub must never shadow the canonical path.
     Raises ``KeyError`` for a name the contract does not place under *category*, including an
-    ADJACENT derived name (``state.db-wal``, ``auth.lock``), which stays beside its base.
+    ADJACENT derived name (``state.db-wal``, ``auth.lock``), which stays beside its base, and for
+    the three store-ladder names (``.env``, ``state.db``, ``auth.json``) that have their own
+    destination-first resolvers.
     """
     return _contract_home_path(
         home_layout.PROFILE, name, category=category, base=home or get_hermes_home()
