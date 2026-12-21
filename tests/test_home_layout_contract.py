@@ -31,6 +31,31 @@ def _skeleton_heads(side):
     return {directory.split("/", 1)[0] for directory in layout.skeleton_dirs(side)}
 
 
+@pytest.mark.parametrize(("name", "ladder"), [
+    (".env", "default_env_path_for"),
+    ("state.db", "default_db_path_for"),
+    ("auth.json", "auth_store_path_for"),
+])
+def test_store_ladder_names_are_refused_by_the_generic_resolver(tmp_path, name, ladder):
+    from hermes_constants import get_hermes_home_path
+
+    with pytest.raises(KeyError, match=ladder):
+        get_hermes_home_path(name, category="state", home=tmp_path)
+
+
+def test_env_has_one_answer_on_a_both_copies_home(tmp_path):
+    from hermes_constants import default_env_path_for, get_hermes_home_path
+
+    (tmp_path / ".env").write_text("OPENAI_API_KEY=root\n", encoding="utf-8")
+    state_env = tmp_path / "state" / ".env"
+    state_env.parent.mkdir()
+    state_env.write_text("OPENAI_API_KEY=state\n", encoding="utf-8")
+
+    with pytest.raises(KeyError, match="default_env_path_for"):
+        get_hermes_home_path(".env", category="state", home=tmp_path)
+    assert default_env_path_for(tmp_path) == state_env
+
+
 def test_every_entry_target_is_a_declared_category_of_its_own_side():
     """A placement names a category its own side declares, never one exclusive to another side."""
     for side in _SIDES:
