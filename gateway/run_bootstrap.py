@@ -212,8 +212,10 @@ def _start_gateway_make_shutdown_signal_handler(runner, _signal_initiated_shutdo
                 # Heavyweight (ps auxf, pstree, dmesg), detached so it finishes even if our cgroup is torn
                 # down; bounded by an internal timeout, never blocks.
                 from gateway.shutdown_forensics import spawn_async_diagnostic
+                from hermes_constants import get_hermes_deep_path
                 spawn_async_diagnostic(
-                    _hermes_home / "logs" / "gateway-shutdown-diag.log", _shutdown_ctx["signal"], timeout_seconds=5.0)
+                    get_hermes_deep_path("logs/gateway-shutdown-diag.log", home=_hermes_home),
+                    _shutdown_ctx["signal"], timeout_seconds=5.0)
 
             _best_effort(_log_context, "format_context_for_log failed: %s")
             _best_effort(_diagnostic, "spawn_async_diagnostic failed: %s")
