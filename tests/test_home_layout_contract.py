@@ -220,6 +220,9 @@ def test_classify_deep_answers_the_second_level():
     "cron/usage_audit.jsonl",
     "cron/external-workers",
     "logs/gateway-shutdown-diag.log",
+    "gateway/dead_targets.json",
+    "gateway/restart_loop.json",
+    "gateway/discord_message_recovery.db",
 ])
 def test_new_deep_names_resolve_and_round_trip_in_a_scratch_home(tmp_path, path):
     from hermes_constants import get_hermes_deep_path

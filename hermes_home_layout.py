@@ -59,6 +59,9 @@ PROFILE_CATEGORIES: tuple[Category, ...] = (
     Category("skills", "Agent-created and user skills.", False),
     Category("plugins", "Installed plugins and their install metadata.", False),
     Category("cron", "Scheduled jobs, job locks, execution ledger.", False),
+    # NOT disposable: dead targets, restart-loop history and the Discord recovery ledger are
+    # the profile's only copies of gate decisions and completed-message records.
+    Category("gateway", "Per-profile gateway guard and recovery stores.", False),
     Category("hooks", "User hooks.", False),
     # Disposable: `try_install` runs `npm install --prefix <home>/lsp`. With
     # `lsp.install_strategy` manual/off only a probe runs, so a wipe is permanent.
@@ -596,6 +599,7 @@ _LAZY_CATEGORIES: dict[str, dict[str, str]] = {
         "backups": "the first backup, pre-update archive, quick snapshot or /rollback turn writes it",
         "desktop": "the desktop app creates its own on launch, not the CLI",
         "gateway-service": "generated when a service is installed, not before",
+        "gateway": "the first dead-target, restart-loop or Discord recovery write",
         "lsp": "the first language-server install writes it",
         "platforms": "the first platform adapter writes its pairing/session state",
         "scripts": "user-authored alongside cron jobs; created by the user, not scaffolded",
