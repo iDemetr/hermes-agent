@@ -215,6 +215,27 @@ def test_classify_deep_answers_the_second_level():
     assert deep.classify_deep(layout.INSTALL, "bin/hermes-cli") == "deep-subtree"
 
 
+@pytest.mark.parametrize("path", [
+    "cron/inflight_forced_releases.jsonl",
+    "cron/usage_audit.jsonl",
+    "cron/external-workers",
+    "logs/gateway-shutdown-diag.log",
+])
+def test_new_deep_names_resolve_and_round_trip_in_a_scratch_home(tmp_path, path):
+    from hermes_constants import get_hermes_deep_path
+
+    assert deep.is_declared_deep(layout.PROFILE, path)
+    resolved = get_hermes_deep_path(path, home=tmp_path)
+    assert resolved == tmp_path / path
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    if deep.classify_deep(layout.PROFILE, path) == "deep-file":
+        resolved.write_text("probe\n", encoding="utf-8")
+        assert resolved.read_text(encoding="utf-8") == "probe\n"
+    else:
+        resolved.mkdir(parents=True, exist_ok=True)
+        assert resolved.is_dir()
+
+
 def test_deep_entries_are_consistent_and_never_contradict_a_root_row():
     for side in layout.sides():
         assert deep.deep_entry_disagreements(side) == (), side
