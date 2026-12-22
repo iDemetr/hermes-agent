@@ -61,6 +61,11 @@
           "disposable": false
         },
         {
+          "name": "gateway",
+          "purpose": "Per-profile gateway guard and recovery stores.",
+          "disposable": false
+        },
+        {
           "name": "hooks",
           "purpose": "User hooks.",
           "disposable": false
@@ -478,6 +483,36 @@
           "purpose": "Parked Bot Chat outputs, one <delivery-id>.json per undelivered record."
         },
         {
+          "path": "cron/inflight_forced_releases.jsonl",
+          "kind": "file",
+          "purpose": "Forced-release records from the stale inflight guard (cron.scheduler)."
+        },
+        {
+          "path": "cron/usage_audit.jsonl",
+          "kind": "file",
+          "purpose": "Per-fire usage audit records (cron.scheduler)."
+        },
+        {
+          "path": "cron/external-workers",
+          "kind": "subtree",
+          "purpose": "Handoff payloads and acknowledgements for external cron workers."
+        },
+        {
+          "path": "gateway/dead_targets.json",
+          "kind": "file",
+          "purpose": "Confirmed-dead send targets (gateway.dead_targets)."
+        },
+        {
+          "path": "gateway/restart_loop.json",
+          "kind": "file",
+          "purpose": "Boot timestamps used by the restart-loop guard."
+        },
+        {
+          "path": "gateway/discord_message_recovery.db",
+          "kind": "file",
+          "purpose": "The profile-scoped Discord completed-message ledger."
+        },
+        {
           "path": "memories/MEMORY.md",
           "kind": "file",
           "purpose": "The built-in memory store: facts about the environment (tools.memory_tool)."
@@ -521,6 +556,11 @@
           "path": "logs/launchd-reload.log",
           "kind": "file",
           "purpose": "The launchd reload log."
+        },
+        {
+          "path": "logs/gateway-shutdown-diag.log",
+          "kind": "file",
+          "purpose": "The detached gateway shutdown forensic probe output."
         },
         {
           "path": "pastes/pending.json",
@@ -647,6 +687,11 @@
         {
           "entity": "cron",
           "location": "cron",
+          "kind": "category"
+        },
+        {
+          "entity": "gateway",
+          "location": "gateway",
           "kind": "category"
         },
         {
@@ -1270,6 +1315,36 @@
           "kind": "subtree"
         },
         {
+          "entity": "inflight_forced_releases.jsonl",
+          "location": "cron/inflight_forced_releases.jsonl",
+          "kind": "file"
+        },
+        {
+          "entity": "usage_audit.jsonl",
+          "location": "cron/usage_audit.jsonl",
+          "kind": "file"
+        },
+        {
+          "entity": "external-workers",
+          "location": "cron/external-workers",
+          "kind": "subtree"
+        },
+        {
+          "entity": "dead_targets.json",
+          "location": "gateway/dead_targets.json",
+          "kind": "file"
+        },
+        {
+          "entity": "restart_loop.json",
+          "location": "gateway/restart_loop.json",
+          "kind": "file"
+        },
+        {
+          "entity": "discord_message_recovery.db",
+          "location": "gateway/discord_message_recovery.db",
+          "kind": "file"
+        },
+        {
           "entity": "memory.md",
           "location": "memories/MEMORY.md",
           "kind": "file"
@@ -1312,6 +1387,11 @@
         {
           "entity": "launchd-reload.log",
           "location": "logs/launchd-reload.log",
+          "kind": "file"
+        },
+        {
+          "entity": "gateway-shutdown-diag.log",
+          "location": "logs/gateway-shutdown-diag.log",
           "kind": "file"
         },
         {

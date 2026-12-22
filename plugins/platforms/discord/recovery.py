@@ -11,7 +11,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any, Callable
 
-from hermes_constants import get_hermes_home
+from hermes_constants import get_hermes_deep_path, get_hermes_home
 
 logger = logging.getLogger(__name__)
 
@@ -28,9 +28,9 @@ class DiscordRecoveryStore:
         self._hermes_home = Path(hermes_home or get_hermes_home())
 
     def path(self) -> Path:
-        directory = self._hermes_home / "gateway"
-        directory.mkdir(parents=True, exist_ok=True)
-        return directory / _DB_FILENAME
+        path = get_hermes_deep_path("gateway/discord_message_recovery.db", home=self._hermes_home)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
 
     def call(self, fn: Callable[[sqlite3.Connection], Any], default: Any = None) -> Any:
         try:

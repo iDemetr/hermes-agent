@@ -48,6 +48,23 @@ def test_save_twilio_writes_env_and_state(tmp_path: Path, monkeypatch):
     assert state["twilio"]["default_phone_sid"] == "PN123"
 
 
+def test_env_path_prefers_populated_state_env(tmp_path: Path, monkeypatch):
+    mod = load_module()
+    hermes_home = tmp_path / ".hermes"
+    (hermes_home / "state").mkdir(parents=True)
+    (hermes_home / ".env").write_text("TWILIO_ACCOUNT_SID=AC-root\n", encoding="utf-8")
+    (hermes_home / "state" / ".env").write_text(
+        "TWILIO_ACCOUNT_SID=AC-state\nBLAND_API_KEY=bland-state\n", encoding="utf-8",
+    )
+    monkeypatch.setenv("HERMES_HOME", str(hermes_home))
+    monkeypatch.delenv("TWILIO_ACCOUNT_SID", raising=False)
+    monkeypatch.delenv("BLAND_API_KEY", raising=False)
+
+    assert mod._env_path() == hermes_home / "state" / ".env"
+    assert mod._env_or_config("TWILIO_ACCOUNT_SID") == "AC-state"
+    assert mod._load_dotenv_values()["BLAND_API_KEY"] == "bland-state"
+
+
 def test_upsert_env_updates_existing_values(tmp_path: Path):
     mod = load_module()
     env_path = tmp_path / ".env"

@@ -31,6 +31,31 @@ def _skeleton_heads(side):
     return {directory.split("/", 1)[0] for directory in layout.skeleton_dirs(side)}
 
 
+@pytest.mark.parametrize(("name", "ladder"), [
+    (".env", "default_env_path_for"),
+    ("state.db", "default_db_path_for"),
+    ("auth.json", "auth_store_path_for"),
+])
+def test_store_ladder_names_are_refused_by_the_generic_resolver(tmp_path, name, ladder):
+    from hermes_constants import get_hermes_home_path
+
+    with pytest.raises(KeyError, match=ladder):
+        get_hermes_home_path(name, category="state", home=tmp_path)
+
+
+def test_env_has_one_answer_on_a_both_copies_home(tmp_path):
+    from hermes_constants import default_env_path_for, get_hermes_home_path
+
+    (tmp_path / ".env").write_text("OPENAI_API_KEY=root\n", encoding="utf-8")
+    state_env = tmp_path / "state" / ".env"
+    state_env.parent.mkdir()
+    state_env.write_text("OPENAI_API_KEY=state\n", encoding="utf-8")
+
+    with pytest.raises(KeyError, match="default_env_path_for"):
+        get_hermes_home_path(".env", category="state", home=tmp_path)
+    assert default_env_path_for(tmp_path) == state_env
+
+
 def test_every_entry_target_is_a_declared_category_of_its_own_side():
     """A placement names a category its own side declares, never one exclusive to another side."""
     for side in _SIDES:
@@ -213,6 +238,30 @@ def test_classify_deep_answers_the_second_level():
     assert deep.classify_deep(layout.PROFILE, "not-a-category/x") is None
     assert deep.classify_deep(layout.DATA, "profiles/sibling/home") == "deep-subtree"
     assert deep.classify_deep(layout.INSTALL, "bin/hermes-cli") == "deep-subtree"
+
+
+@pytest.mark.parametrize("path", [
+    "cron/inflight_forced_releases.jsonl",
+    "cron/usage_audit.jsonl",
+    "cron/external-workers",
+    "logs/gateway-shutdown-diag.log",
+    "gateway/dead_targets.json",
+    "gateway/restart_loop.json",
+    "gateway/discord_message_recovery.db",
+])
+def test_new_deep_names_resolve_and_round_trip_in_a_scratch_home(tmp_path, path):
+    from hermes_constants import get_hermes_deep_path
+
+    assert deep.is_declared_deep(layout.PROFILE, path)
+    resolved = get_hermes_deep_path(path, home=tmp_path)
+    assert resolved == tmp_path / path
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    if deep.classify_deep(layout.PROFILE, path) == "deep-file":
+        resolved.write_text("probe\n", encoding="utf-8")
+        assert resolved.read_text(encoding="utf-8") == "probe\n"
+    else:
+        resolved.mkdir(parents=True, exist_ok=True)
+        assert resolved.is_dir()
 
 
 def test_deep_entries_are_consistent_and_never_contradict_a_root_row():

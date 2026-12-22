@@ -35,6 +35,9 @@ def _hits(src: str) -> list[int]:
     'Path(get_hermes_home()).expandvars() / "state.db"\n',
     'hermes_root / ".env"\n',
     'target_root / ".env"\n',
+    'target_home / "gateway.pid"\n',
+    '_canonical_hermes_home(raw_home) / "gateway.pid"\n',
+    '_get_hermes_home() / "state.db"\n',
 ])
 def test_relocatable_join_shapes_are_flagged(src: str) -> None:
     assert _hits(src), src
@@ -70,6 +73,11 @@ def test_non_relocatable_or_deep_joins_are_not_flagged(src: str) -> None:
     'get_hermes_home().resolve() / "cron" / "invented.db"\n',
     'target_root / "memories" / "AGENTS.md"\n',
     'hermes_root / "cron" / "invented.json"\n',
+    '_get_hermes_home() / "cron" / "invented.jsonl"\n',
+    '_hermes_home / "logs" / "invented.log"\n',
+    'get_hermes_home() / "gateway" / "x.json"\n',
+    'get_hermes_home() / "invented" / "x.json"\n',
+    'os.path.join(get_hermes_home(), "invented", "x.json")\n',
 ])
 def test_undeclared_second_level_names_are_flagged(src: str) -> None:
     assert _hits(src), src
@@ -87,6 +95,8 @@ def test_undeclared_second_level_names_are_flagged(src: str) -> None:
     'get_hermes_home().resolve() / "cron" / "executions.db"\n',
     'target_root / "memories" / "MEMORY.md"\n',
     'target_root / "memories" / "USER.md"\n',
+    'home / "profiles" / "worker"\n',          # a declared DATA category, not an invented profile dir
+    'home / "config.yaml" / "child"\n',        # a file name with a child is not a directory
 ])
 def test_declared_second_level_names_pass(src: str) -> None:
     assert not _hits(src), src

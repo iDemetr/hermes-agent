@@ -6,26 +6,50 @@ through the same functions so base and head are measured identically.
 
 from __future__ import annotations
 
+import contextlib
+import os
+import signal
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
 
-def git(repo: Path, *args: str, check: bool = True) -> str:
-    proc = subprocess.run(
-        ["git", *args],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        stdin=subprocess.DEVNULL,
-        timeout=120,
-        check=False,
-    )
-    if check and proc.returncode != 0:
-        raise RuntimeError(f"git {' '.join(args)} failed: {proc.stderr.strip()}")
-    return proc.stdout
+def _kill_group(proc: subprocess.Popen) -> None:
+    """A lazy-fetch git can leave a child holding its stdout; kill the whole group."""
+    if os.name == "posix":
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+    else:
+        with contextlib.suppress(Exception):
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                           capture_output=True, timeout=15, check=False)
+    with contextlib.suppress(Exception):
+        proc.kill()
+
+
+def git(repo: Path, *args: str, check: bool = True, timeout: float = 120) -> str:
+    # Files, not PIPE: a timed-out lazy fetch leaves grandchildren holding a pipe open, and
+    # communicate() then waits for EOF long after the timeout (the --report hang).
+    with (tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as out,
+          tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as err):
+        proc = subprocess.Popen(
+            ["git", *args], cwd=repo, stdout=out, stderr=err,
+            stdin=subprocess.DEVNULL, start_new_session=True,
+        )
+        try:
+            code = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _kill_group(proc)
+            raise RuntimeError(
+                f"git {' '.join(args)} did not finish in {timeout:g}s (partial clone/network?)"
+            ) from None
+        out.seek(0)
+        err.seek(0)
+        stdout, stderr = out.read(), err.read()
+    if check and code != 0:
+        raise RuntimeError(f"git {' '.join(args)} failed: {stderr.strip()}")
+    return stdout
 
 
 def repo_root(start: Path) -> Path:
@@ -128,7 +152,7 @@ def known_env_names(repo: Path, tree: str | None) -> set[str]:
     if tree is not None:
         args.append(tree)
     args += ["--", "*.py", ":!tests/**", ":!**/tests/**"]
-    out = git(repo, *args, check=False)
+    out = git(repo, *args, check=False, timeout=30)
     names = set()
     for line in out.splitlines():
         # `git grep <tree>` prefixes "<tree>:" even with -h on some versions.

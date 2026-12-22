@@ -860,12 +860,15 @@ def raw_thread(tree: ast.Module, ctx: Ctx) -> Iterable[int]:
                 yield node.lineno
 
 
+# Local canonicalisers and wrappers are home-valued too; name-only matching hid real readers (R1).
 _HOME_RESOLVERS = frozenset({
     "get_hermes_home",
     "get_default_profile_home",
     "get_process_hermes_home",
     "get_profile_dir",
     "get_default_hermes_root",
+    "_canonical_hermes_home",
+    "_get_hermes_home",
 })
 # The two sides a resolver can name unambiguously (the profile side is the default).
 _DATA_HOME_RESOLVERS = frozenset({"get_default_hermes_root", "get_data_root"})
@@ -884,7 +887,7 @@ _HOME_ISH_NAMES = frozenset({
     "home", "profile_home", "root", "base", "_home", "hermes_home",
     "data_root", "install_root", "default_home", "prof", "profile_dir",
     "home_path", "source_home", "global_root", "source_root",
-    "launch_home", "new_dir", "target_root", "hermes_root",
+    "launch_home", "new_dir", "target_root", "hermes_root", "target_home", "_hermes_home",
 })
 # The deep arm asks a narrower question, so a bare ``root``/``base`` is NOT a home there:
 # ``root / "scripts"`` is a project tree far more often than it is a profile.
@@ -1156,7 +1159,7 @@ def _deep_join_call_line(node: ast.AST) -> int | None:
     if not (isinstance(segment, ast.Constant) and isinstance(segment.value, str)):
         return None
     if category.value not in layout.category_names(side):
-        return None
+        return node.lineno if _invented_directory(category.value, layout) else None
     if deep.is_declared_deep(side, f"{category.value}/{segment.value}"):
         return None
     return node.lineno
@@ -1167,6 +1170,17 @@ def _is_category_name(name: str) -> bool:
     if layout is None:
         return False
     return any(name in layout.category_names(side) for side in layout.sides())
+
+
+def _invented_directory(name: str, layout) -> bool:
+    """A first-level literal that is neither a category nor a declared root entry of any side."""
+    if "." in name:  # a file name, not a directory the writer invented
+        return False
+    declared = set()
+    for side in layout.sides():
+        declared.update(layout.category_names(side))
+        declared.update(layout.root_entries(side))
+    return name not in declared
 
 
 def _deep_div_line(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> int | None:
@@ -1188,6 +1202,14 @@ def _deep_div_line(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> int | None
     # <home-ish> / "<category>" / "<seg>": only the OUTER join is judged, and only when the
     # second segment names a category of the side its base belongs to.
     if not _is_category_name(segment.value):
+        parent = parents.get(node)
+        if (_invented_directory(segment.value, layout)
+                and not isinstance(node.left, ast.BinOp)
+                and isinstance(parent, ast.BinOp) and isinstance(parent.op, ast.Div)
+                and parent.left is node
+                and isinstance(parent.right, ast.Constant) and isinstance(parent.right.value, str)
+                and _home_side(_deep_leftmost(node.left)) is not None):
+            return parent.lineno
         return None
     side = _home_side(_deep_leftmost(node.left))
     if side is None or segment.value not in layout.category_names(side):

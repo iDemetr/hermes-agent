@@ -344,6 +344,34 @@ def test_profile_mirror_prefers_the_destination_copy(home, tmp_path, monkeypatch
         "api_key"] == "destination"
 
 
+def test_profile_mirror_strips_channels_from_the_destination_env(home, tmp_path, monkeypatch):
+    """A migrated clone's bot tokens land in state/.env; the strip must follow the mirror's ladder."""
+    from hermes_constants import default_env_path_for
+
+    seed_two_spellings(
+        home, ".env", "state/.env",
+        legacy_text="OPENAI_API_KEY=sk-root\nTELEGRAM_BOT_TOKEN=1:root-token\n",
+        declared_text="OPENAI_API_KEY=sk-state\nTELEGRAM_BOT_TOKEN=1:state-token\n",
+    )
+    profile = tmp_path / "profiles" / "mirrored-migrated"
+    profile.mkdir(parents=True)
+    stale = profile / ".env"
+    stale.write_text("TELEGRAM_BOT_TOKEN=1:stale\n", encoding="utf-8")
+    destination = profile / "state" / ".env"
+    destination.parent.mkdir()
+    destination.write_text("# seeded stub\n", encoding="utf-8")
+    monkeypatch.setattr(tui_server, "_mirror_voice_sections", lambda path: False)
+
+    mirrored = tui_server._mirror_launch_credentials(profile, {"mirror_credentials": True})
+
+    assert mirrored["env"] is True
+    assert default_env_path_for(profile) == destination
+    copied = destination.read_text(encoding="utf-8")
+    assert "OPENAI_API_KEY=sk-state" in copied
+    assert "TELEGRAM_BOT_TOKEN" not in copied
+    assert stale.read_text(encoding="utf-8") == "TELEGRAM_BOT_TOKEN=1:stale\n"
+
+
 def test_cloned_grant_strip_reads_the_destination_copy(tmp_path, monkeypatch):
     """``strip_cloned_single_use_oauth_grants`` reads the profile's destination auth store."""
     from hermes_cli.auth_oauth_grants import strip_cloned_single_use_oauth_grants

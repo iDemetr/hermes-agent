@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -38,14 +39,20 @@ def pinned_version(repo: Path) -> str:
 
 
 def _version_of(cmd: list[str]) -> str | None:
-    try:
-        out = subprocess.run(
-            [*cmd, "--version"], capture_output=True, text=True, timeout=60,
-            stdin=subprocess.DEVNULL, check=False,
-        ).stdout
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    parts = out.split()
+    # A timeout must not turn into a hang: uvx can leave a fetch child holding a PIPE open.
+    with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as out:
+        try:
+            code = subprocess.run(
+                [*cmd, "--version"], stdout=out, stderr=subprocess.DEVNULL, timeout=20,
+                stdin=subprocess.DEVNULL, check=False,
+            ).returncode
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if code != 0:
+            return None
+        out.seek(0)
+        text = out.read()
+    parts = text.split()
     return parts[1] if len(parts) >= 2 and parts[0] == "ruff" else None
 
 

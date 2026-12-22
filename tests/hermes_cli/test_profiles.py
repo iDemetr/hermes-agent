@@ -44,7 +44,7 @@ from hermes_cli.profiles import (
     profiles_to_serve,
 )
 from hermes_cli.config import DEFAULT_CONFIG
-from hermes_constants import get_hermes_home_path
+from hermes_constants import default_env_path_for
 
 
 # ---------------------------------------------------------------------------
@@ -149,7 +149,7 @@ class TestCreateProfile:
         to the shell environment / root install."""
         import stat
         profile_dir = create_profile("coder", no_alias=True)
-        env_path = get_hermes_home_path(".env", category="state", home=profile_dir)
+        env_path = default_env_path_for(profile_dir)
         assert env_path.exists()
         content = env_path.read_text(encoding="utf-8-sig")
         # Placeholder only — no credentials leak in from anywhere.
@@ -520,15 +520,14 @@ class TestBackfillProfileEnvs:
     def test_copies_default_env_into_envless_profiles(self, profile_env):
         import stat
         tmp_path = profile_env
-        default_env = get_hermes_home_path(
-            ".env", category="state", home=tmp_path / ".hermes" / "profiles" / "default")
+        default_env = default_env_path_for(tmp_path / ".hermes" / "profiles" / "default")
         default_env.parent.mkdir(parents=True, exist_ok=True)
         default_env.write_text("OPENROUTER_API_KEY=root-key\n", encoding="utf-8")
         p1 = create_profile("old1", no_alias=True)
         p2 = create_profile("old2", no_alias=True)
         # Simulate pre-#44792 profiles: no .env
-        env1 = get_hermes_home_path(".env", category="state", home=p1)
-        env2 = get_hermes_home_path(".env", category="state", home=p2)
+        env1 = default_env_path_for(p1)
+        env2 = default_env_path_for(p2)
         env1.unlink()
         env2.unlink()
 
@@ -542,7 +541,7 @@ class TestBackfillProfileEnvs:
 
     def test_placeholder_when_default_has_no_env(self, profile_env):
         p = create_profile("noroot", no_alias=True)
-        env_path = get_hermes_home_path(".env", category="state", home=p)
+        env_path = default_env_path_for(p)
         env_path.unlink()
 
         backfilled = backfill_profile_envs(quiet=True)

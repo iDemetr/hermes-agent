@@ -19,7 +19,7 @@ from tests.gateway.fixtures.local_recovery_probe import child_env, daemon, rpc, 
 
 def test_group_management_on_ordinary_authenticated_socket(tmp_path):
     root = Path(__file__).resolve().parents[2]
-    home, user = tmp_path / 'state', tmp_path / 'user'
+    home, user = tmp_path / 'hermes-home', tmp_path / 'user'
     home.mkdir(mode=0o700)
     user.mkdir()
     (home / 'profiles' / 'helper').mkdir(parents=True)
@@ -70,7 +70,7 @@ def test_group_management_on_ordinary_authenticated_socket(tmp_path):
 
 
 def test_profile_discovery_and_group_controls_enforce_actor_scope(tmp_path, monkeypatch):
-    home = tmp_path / 'state'
+    home = tmp_path / 'hermes-home'
     home.mkdir()
     monkeypatch.setenv('HERMES_HOME', str(home))
     monkeypatch.setenv('HOME', str(tmp_path / 'user'))
@@ -151,7 +151,7 @@ def test_profiles_list_names_every_profile_on_disk_and_its_install(tmp_path, mon
     authority's roster must still name every profile under this root, and carry ``install_id`` as
     the pre-authority ``profiles.list`` did. Desktop's roster merge drops every union agent the
     active source did not return, so a default-only answer showed one bot after ``hermes update``."""
-    home = tmp_path / 'state'
+    home = tmp_path / 'hermes-home'
     for name in ('helper', 'writer'):
         (home / 'profiles' / name).mkdir(parents=True)
         (home / 'profiles' / name / 'config.yaml').write_text('model:\n  default: m\n')
@@ -182,7 +182,7 @@ def test_profiles_list_names_every_profile_on_disk_and_its_install(tmp_path, mon
 
 
 def _roster_home(tmp_path, monkeypatch):
-    home = tmp_path / 'state'
+    home = tmp_path / 'hermes-home'
     for name in ('helper', 'writer'):
         (home / 'profiles' / name).mkdir(parents=True)
         (home / 'profiles' / name / 'config.yaml').write_text('model:\n  default: m\n')

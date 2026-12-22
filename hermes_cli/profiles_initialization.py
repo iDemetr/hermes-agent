@@ -11,7 +11,7 @@ def finish_profile_layout(profile_dir: Path, *, no_skills: bool, clone_all: bool
         _seed_file_if_missing, _PLACEHOLDER_ENV, _migrate_profile_config_if_outdated,
         no_bundled_skills_marker_path, write_profile_meta,
     )
-    from hermes_constants import get_hermes_home_path
+    from hermes_constants import default_env_path_for
     if soul is not None:
         (profile_dir / "SOUL.md").write_text(soul, encoding="utf-8")
 
@@ -20,7 +20,7 @@ def finish_profile_layout(profile_dir: Path, *, no_skills: bool, clone_all: bool
     # had no file until first write and the profile silently inherited shell API keys —
     # read by users as "the new profile reads the root .env". Skipped when a clone copied one.
     _seed_file_if_missing(
-        get_hermes_home_path(".env", category="state", home=profile_dir),
+        default_env_path_for(profile_dir),
         _PLACEHOLDER_ENV, 0o600)
 
     # Default SOUL.md to customize immediately (skipped when a clone already provided one).
