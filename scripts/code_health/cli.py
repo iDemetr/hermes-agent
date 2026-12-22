@@ -74,7 +74,10 @@ def _parser() -> argparse.ArgumentParser:
 
 def _report(repo: Path, head: str | None) -> int:
     paths = [p for p in gitio.tracked_files(repo, head) if in_scope(p)]
-    measurer = Measurer(repo, resolve_ruff(repo), known_env=gitio.known_env_names(repo, head))
+    print(f"code health report: {len(paths)} files, resolving ruff", file=sys.stderr)
+    ruff = resolve_ruff(repo)
+    print("code health report: reading env names", file=sys.stderr)
+    measurer = Measurer(repo, ruff, known_env=gitio.known_env_names(repo, head))
     print(summarize_tree(measurer.measure(head, paths)))
     return 0
 

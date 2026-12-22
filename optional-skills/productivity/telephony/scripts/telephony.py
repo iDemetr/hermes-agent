@@ -74,7 +74,12 @@ def _hermes_home() -> Path:
 
 
 def _env_path() -> Path:
-    return _hermes_home() / ".env"
+    """Populated state/.env first, root .env otherwise; the skill runs without core imports."""
+    home = _hermes_home()
+    state_env = home / "state" / ".env"
+    if state_env.is_file() and state_env.stat().st_size > 0:
+        return state_env
+    return home / ".env"
 
 
 def _config_path() -> Path:

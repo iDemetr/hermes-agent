@@ -49,13 +49,22 @@ def _hermes_home() -> Path:
     return Path(os.environ.get("HERMES_HOME", "~/.hermes")).expanduser()
 
 
+def _user_env_path() -> Path:
+    """Populated state/.env first, root .env otherwise; the skill runs without core imports."""
+    home = _hermes_home()
+    state_env = home / "state" / ".env"
+    if state_env.is_file() and state_env.stat().st_size > 0:
+        return state_env
+    return home / ".env"
+
+
 def _dotenv_paths() -> list[Path]:
     paths: list[Path] = []
     project_env = Path.cwd() / ".env"
     if project_env.exists():
         paths.append(project_env)
 
-    user_env = _hermes_home() / ".env"
+    user_env = _user_env_path()
     if user_env.exists():
         paths.append(user_env)
 
@@ -115,7 +124,7 @@ def _resolve_user(user: Optional[str]) -> str:
 
     sys.exit(
         "Missing Hyperliquid address. Pass <address> explicitly or set "
-        f"{DEFAULT_USER_ENV} in your environment or {_hermes_home() / '.env'}."
+        f"{DEFAULT_USER_ENV} in your environment or {_user_env_path()}."
     )
 
 

@@ -541,3 +541,15 @@ def test_an_empty_directory_at_the_root_is_still_undeclared(tmp_path):
 
     assert report.undeclared == ("stub-from-a-test-run",)
     assert report.is_failure
+
+
+def test_gateway_stores_are_declared_after_writes(tmp_path):
+    """The three production gateway stores leave no undeclared name in a scratch profile home."""
+    home = _contract_home(tmp_path, layout.PROFILE)
+    for name in ("dead_targets.json", "restart_loop.json", "discord_message_recovery.db"):
+        (home / "gateway" / name).write_text("{}", encoding="utf-8")
+
+    report = checker.check_home(layout.PROFILE, home)
+
+    assert report.undeclared == ()
+    assert not report.is_failure

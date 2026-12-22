@@ -27,8 +27,22 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HOME = Path(os.environ.get("HERMES_HOME") or Path.home() / ".hermes")
-AUTH_JSON = HOME / "auth.json"
-DOTENV = HOME / ".env"
+
+
+def _env_path() -> Path:
+    """Populated state/.env first, root .env otherwise; the harness runs without core imports."""
+    state_env = HOME / "state" / ".env"
+    if state_env.is_file() and state_env.stat().st_size > 0:
+        return state_env
+    return HOME / ".env"
+
+
+def _auth_path() -> Path:
+    """Migrated auth store first, root auth.json otherwise - same ladder as auth_store_path_for."""
+    state_auth = HOME / "state" / "auth.json"
+    if state_auth.exists():
+        return state_auth
+    return HOME / "auth.json"
 
 # name -> (kind, base_url, credential source). "nous-auth" reads auth.json at call time.
 ROUTES = {
@@ -101,8 +115,9 @@ def make_trace(canary: str, seed: int, sentences: int = 14) -> str:
 
 def _dotenv() -> dict:
     env = {}
-    if DOTENV.exists():
-        for line in DOTENV.read_text(encoding="utf-8-sig").splitlines():
+    env_path = _env_path()
+    if env_path.exists():
+        for line in env_path.read_text(encoding="utf-8-sig").splitlines():
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 k, v = line.split("=", 1)
@@ -111,7 +126,7 @@ def _dotenv() -> dict:
 
 
 def _nous_key() -> str:
-    n = (json.loads(AUTH_JSON.read_text(encoding="utf-8-sig")).get("providers") or {}).get("nous") or {}
+    n = (json.loads(_auth_path().read_text(encoding="utf-8-sig")).get("providers") or {}).get("nous") or {}
     return n.get("agent_key") or n.get("access_token") or ""
 
 

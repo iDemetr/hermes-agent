@@ -63,9 +63,13 @@ def main():
     import hermes_yaml as yaml
     for p in (home, profile):
         (p / 'config.yaml').write_text(yaml.safe_dump(config))
-        (p / '.env').write_text('OPENAI_API_KEY=local-fixture\n')
+        env_path = p / 'state' / '.env'
+        env_path.parent.mkdir(parents=True, exist_ok=True)
+        env_path.write_text('OPENAI_API_KEY=local-fixture\n')
         (p / 'SOUL.md').write_text('You are a deterministic test assistant.\n')
-        (p / '.no-bundled-skills').touch()
+        marker = p / 'skills' / '.no-bundled-skills'
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
     (profile / 'profile.yaml').write_text('name: worker\nui_meta:\n  hermes-bots:\n    title: Worker\n')
     env = {k: v for k, v in os.environ.items() if not (k.startswith('HERMES_') or 'API_KEY' in k or 'TOKEN' in k or k in ('PYTHONPATH', 'PYTEST_PLUGINS'))}
     env.update(HERMES_HOME=str(home), HOME=str(home / 'os-home'), HERMES_DASHBOARD_SESSION_TOKEN='persistence-fixture-token', HERMES_IGNORE_RULES='1', PYTHONPATH=str(args.repo), OPENAI_API_KEY='local-fixture')

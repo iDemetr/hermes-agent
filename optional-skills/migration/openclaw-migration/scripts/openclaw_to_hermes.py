@@ -907,6 +907,13 @@ class Migrator:
                 + ", ".join(sorted(SKILL_CONFLICT_MODES))
             )
 
+    def target_env_path(self) -> Path:
+        """Populated state/.env wins; a fresh target keeps the root spelling."""
+        state_env = self.target_root / "state" / ".env"
+        if state_env.is_file() and state_env.stat().st_size > 0:
+            return state_env
+        return self.target_root / ".env"
+
     def is_selected(self, option_id: str) -> bool:
         return option_id in self.selected_options
 
@@ -1423,7 +1430,7 @@ class Migrator:
         return parse_env_file(self.source_root / ".env")
 
     def merge_env_values(self, additions: dict[str, str], kind: str, source: Path) -> None:
-        destination = self.target_root / ".env"
+        destination = self.target_env_path()
         env_data = parse_env_file(destination)
         added: dict[str, str] = {}
         conflicts: list[str] = []
@@ -1495,9 +1502,9 @@ class Migrator:
             try:
                 allow_data = json.loads(allowlist_path.read_text(encoding="utf-8", errors="replace"))
             except json.JSONDecodeError:
-                self.record("messaging-settings", allowlist_path, self.target_root / ".env", "error", "Invalid JSON in Telegram allowlist file")
+                self.record("messaging-settings", allowlist_path, self.target_env_path(), "error", "Invalid JSON in Telegram allowlist file")
             except OSError as exc:
-                self.record("messaging-settings", allowlist_path, self.target_root / ".env", "error", f"Could not read Telegram allowlist file: {exc}")
+                self.record("messaging-settings", allowlist_path, self.target_env_path(), "error", f"Could not read Telegram allowlist file: {exc}")
             else:
                 allow_from = allow_data.get("allowFrom", [])
                 if isinstance(allow_from, list):
@@ -1508,7 +1515,7 @@ class Migrator:
         if additions:
             self.merge_env_values(additions, "messaging-settings", self.source_root / "openclaw.json")
         else:
-            self.record("messaging-settings", self.source_root / "openclaw.json", self.target_root / ".env", "skipped", "No Hermes-compatible messaging settings found")
+            self.record("messaging-settings", self.source_root / "openclaw.json", self.target_env_path(), "skipped", "No Hermes-compatible messaging settings found")
 
     def handle_secret_settings(self, config: Optional[dict[str, Any]] = None) -> None:
         config = config or self.load_openclaw_config()
@@ -1521,7 +1528,7 @@ class Migrator:
             self.record(
                 "secret-settings",
                 config_path,
-                self.target_root / ".env",
+                self.target_env_path(),
                 "skipped",
                 "Secret migration disabled. Re-run with --migrate-secrets to import allowlisted secrets.",
                 supported_targets=sorted(SUPPORTED_SECRET_TARGETS),
@@ -1530,7 +1537,7 @@ class Migrator:
             self.record(
                 "secret-settings",
                 config_path,
-                self.target_root / ".env",
+                self.target_env_path(),
                 "skipped",
                 "OpenClaw config file not found",
                 supported_targets=sorted(SUPPORTED_SECRET_TARGETS),
@@ -1550,7 +1557,7 @@ class Migrator:
             self.record(
                 "secret-settings",
                 self.source_root / "openclaw.json",
-                self.target_root / ".env",
+                self.target_env_path(),
                 "skipped",
                 "No allowlisted Hermes-compatible secrets found",
                 supported_targets=sorted(SUPPORTED_SECRET_TARGETS),
@@ -1589,7 +1596,7 @@ class Migrator:
         if additions:
             self.merge_env_values(additions, "discord-settings", self.source_root / "openclaw.json")
         else:
-            self.record("discord-settings", self.source_root / "openclaw.json", self.target_root / ".env", "skipped", "No Discord settings found")
+            self.record("discord-settings", self.source_root / "openclaw.json", self.target_env_path(), "skipped", "No Discord settings found")
 
     def migrate_slack_settings(self, config: Optional[dict[str, Any]] = None) -> None:
         config = config or self.load_openclaw_config()
@@ -1610,7 +1617,7 @@ class Migrator:
         if additions:
             self.merge_env_values(additions, "slack-settings", self.source_root / "openclaw.json")
         else:
-            self.record("slack-settings", self.source_root / "openclaw.json", self.target_root / ".env", "skipped", "No Slack settings found")
+            self.record("slack-settings", self.source_root / "openclaw.json", self.target_env_path(), "skipped", "No Slack settings found")
 
     def migrate_whatsapp_settings(self, config: Optional[dict[str, Any]] = None) -> None:
         config = config or self.load_openclaw_config()
@@ -1625,7 +1632,7 @@ class Migrator:
         if additions:
             self.merge_env_values(additions, "whatsapp-settings", self.source_root / "openclaw.json")
         else:
-            self.record("whatsapp-settings", self.source_root / "openclaw.json", self.target_root / ".env", "skipped", "No WhatsApp settings found")
+            self.record("whatsapp-settings", self.source_root / "openclaw.json", self.target_env_path(), "skipped", "No WhatsApp settings found")
 
     def migrate_signal_settings(self, config: Optional[dict[str, Any]] = None) -> None:
         config = config or self.load_openclaw_config()
@@ -1646,7 +1653,7 @@ class Migrator:
         if additions:
             self.merge_env_values(additions, "signal-settings", self.source_root / "openclaw.json")
         else:
-            self.record("signal-settings", self.source_root / "openclaw.json", self.target_root / ".env", "skipped", "No Signal settings found")
+            self.record("signal-settings", self.source_root / "openclaw.json", self.target_env_path(), "skipped", "No Signal settings found")
 
     def handle_provider_keys(self, config: Optional[dict[str, Any]] = None) -> None:
         config = config or self.load_openclaw_config()
@@ -1655,7 +1662,7 @@ class Migrator:
             self.record(
                 "provider-keys",
                 config_path,
-                self.target_root / ".env",
+                self.target_env_path(),
                 "skipped",
                 "Secret migration disabled. Re-run with --migrate-secrets to import provider API keys.",
                 supported_targets=sorted(SUPPORTED_SECRET_TARGETS),
@@ -1796,7 +1803,7 @@ class Migrator:
             self.record(
                 "provider-keys",
                 self.source_root / "openclaw.json",
-                self.target_root / ".env",
+                self.target_env_path(),
                 "skipped",
                 "No provider API keys found",
                 supported_targets=sorted(SUPPORTED_SECRET_TARGETS),
@@ -2943,7 +2950,7 @@ class Migrator:
 
     # ── Helper: set env var ───────────────────────────────────
     def _set_env_var(self, key: str, value: str, source_label: str) -> None:
-        env_path = self.target_root / ".env"
+        env_path = self.target_env_path()
         if self.execute:
             env_data = parse_env_file(env_path)
             if key in env_data and not self.overwrite:
