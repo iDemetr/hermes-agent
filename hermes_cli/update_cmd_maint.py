@@ -962,18 +962,11 @@ def _print_post_update_notices_and_self_heals() -> None:
         migrate_windows_bin_path(_m().PROJECT_ROOT)
 
     def _converge_layout() -> None:
-        # Migrate machine payload from data root to install side before launcher heal writes a second copy;
-        # idempotent and a no-op on single-tree installs.
-        from hermes_cli.layout_migration import migrate_machine_root
+        # The legacy move is retired: a verified wave journal transaction makes
+        # this a no-op, and without one the route refuses before moving data.
+        from hermes_cli.layout_migration_gate import require_verified_layout
 
-        report = migrate_machine_root()
-        if report.conflicts:
-            log_warn(
-                "Layout migration left %d file(s) in place to be resolved by hand: %s",
-                len(report.conflicts), ", ".join(sorted(report.conflicts)),
-            )
-        elif report.changed:
-            log_warn("Moved the machine payload to %s", report.install_root)
+        require_verified_layout("post-update layout converge")
 
     for message, step in (
         # v23 FTS layout is opt-in (existing indexes untouched); surface the command here.

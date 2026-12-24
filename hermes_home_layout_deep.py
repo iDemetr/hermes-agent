@@ -172,6 +172,19 @@ _DEEP_ENTRIES: dict[str, tuple[DeepEntry, ...]] = {
                   "The rich-send dedup index (gateway.rich_sent_store)."),
         DeepEntry("platforms/pairing", DEEP_SUBTREE,
                   "Per-platform pairing stores."),
+        # Upstream 84a7817 deep entities placed by our contract.
+        # ``state/telemetry/shared_metrics`` is covered by the ``telemetry`` root row
+        # (whole subtree); second-level deep rows only, matching classify_deep's depth.
+        DeepEntry("state/auth/google_oauth.json", DEEP_FILE,
+                  "Per-profile Google OAuth credentials (gateway.platforms.base)."),
+        DeepEntry("state/dashboard-themes", DEEP_SUBTREE,
+                  "Dashboard theme YAMLs, one file per theme."),
+        DeepEntry("state/dashboard_auth/basic-revoked-sessions.json", DEEP_FILE,
+                  "Revoked dashboard basic-auth sessions (plugins.dashboard_auth.basic)."),
+        DeepEntry("state/plugin-data", DEEP_SUBTREE,
+                  "Per-plugin persistent storage, one directory per plugin."),
+        DeepEntry("state/skill-bundles", DEEP_SUBTREE,
+                  "Skill bundle YAML definitions."),
         # --- containers: the child's name is not Hermes's to choose ---
         DeepEntry("skills/*", DEEP_SUBTREE,
                   "Skill trees: the child is the skill's name, chosen by a user or the curator."),
@@ -191,6 +204,8 @@ _DEEP_ENTRIES: dict[str, tuple[DeepEntry, ...]] = {
                   "The update's tee log when stdout carries no log stream (hermes_cli.update_cmd)."),
         DeepEntry("kanban/boards", DEEP_SUBTREE,
                   "One directory per kanban board, each holding its own kanban.db."),
+        DeepEntry("kanban/.dispatcher.lock", DEEP_FILE,
+                  "The kanban dispatcher lock (gateway.kanban_watchers)."),
         DeepEntry("runtimes/llamacpp", DEEP_SUBTREE,
                   "Machine-scoped llama.cpp presets and server state."),
         DeepEntry("profiles/*", DEEP_SUBTREE,

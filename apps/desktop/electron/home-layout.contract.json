@@ -254,7 +254,42 @@
         "cache": "cache",
         "state": "state",
         "runtime": "runtime",
-        "vault": "vault"
+        "vault": "vault",
+        ".op.env": "state/.op.env",
+        "proxy_token": "state/proxy_token",
+        "browser-profile": "state/browser-profile",
+        "chrome-debug": "state/chrome-debug",
+        "browser_auth": "state/browser_auth",
+        "browser-profiles": "state/browser-profiles",
+        "browser_profiles": "state/browser_profiles",
+        "webapp": "state/webapp",
+        "mcp-tokens": "state/mcp-tokens",
+        "downloads": "cache/downloads",
+        "a2a_conversations": "platforms/a2a/conversations",
+        "plugin-data": "state/plugin-data",
+        "skill-bundles": "state/skill-bundles",
+        "relay-plugins.toml": "state/relay-plugins.toml",
+        "runs_idempotency.db": "state/runs_idempotency.db",
+        "webhook_subscriptions.json": "state/webhook_subscriptions.json",
+        ".anthropic_oauth.json": "state/.anthropic_oauth.json",
+        "auth": "state/auth",
+        "bws_cache.json": "cache/bws_cache.json",
+        "bws_cache.enc.json": "cache/bws_cache.enc.json",
+        "op_cache.json": "cache/op_cache.json",
+        "photon-sidecar.json": "runtime/photon-sidecar.json",
+        "dashboard-themes": "state/dashboard-themes",
+        "dashboard_auth": "state/dashboard_auth",
+        "weixin": "platforms/weixin",
+        ".copilot_jwt.json": "state/.copilot_jwt.json",
+        "teams_pipeline_store.json": "platforms/teams/pipeline_store.json",
+        "npmrc": "state/npmrc",
+        "proxy": "state/proxy",
+        "backend_migration": "state/backend_migration",
+        "backend_migration.json": "state/backend_migration.json",
+        "gateway-connections.json": "state/gateway-connections.json",
+        "gateway-connection-tokens.json": "state/gateway-connection-tokens.json",
+        "hermes_state.db": "state/hermes_state.db",
+        "desktop-installed-apps.json": "cache/desktop-installed-apps.json"
       },
       "identity_files": [
         "config.yaml",
@@ -320,6 +355,78 @@
           "prefix": ".bak-",
           "suffix": "",
           "category": "backups",
+          "replaces_suffix": false,
+          "dot_prefixed": false
+        },
+        {
+          "base": "runs_idempotency.db",
+          "prefix": "",
+          "suffix": "-wal",
+          "category": null,
+          "replaces_suffix": false,
+          "dot_prefixed": false
+        },
+        {
+          "base": "runs_idempotency.db",
+          "prefix": "",
+          "suffix": "-shm",
+          "category": null,
+          "replaces_suffix": false,
+          "dot_prefixed": false
+        },
+        {
+          "base": "runs_idempotency.db",
+          "prefix": "",
+          "suffix": "-journal",
+          "category": null,
+          "replaces_suffix": false,
+          "dot_prefixed": false
+        },
+        {
+          "base": "hermes_state.db",
+          "prefix": "",
+          "suffix": "-wal",
+          "category": null,
+          "replaces_suffix": false,
+          "dot_prefixed": false
+        },
+        {
+          "base": "hermes_state.db",
+          "prefix": "",
+          "suffix": "-shm",
+          "category": null,
+          "replaces_suffix": false,
+          "dot_prefixed": false
+        },
+        {
+          "base": "hermes_state.db",
+          "prefix": "",
+          "suffix": "-journal",
+          "category": null,
+          "replaces_suffix": false,
+          "dot_prefixed": false
+        },
+        {
+          "base": "proxy_token",
+          "prefix": "",
+          "suffix": ".tmp",
+          "category": null,
+          "replaces_suffix": false,
+          "dot_prefixed": true
+        },
+        {
+          "base": "gateway-connections.json",
+          "prefix": ".",
+          "suffix": "",
+          "category": null,
+          "replaces_suffix": false,
+          "dot_prefixed": false
+        },
+        {
+          "base": "gateway-connection-tokens.json",
+          "prefix": ".",
+          "suffix": "",
+          "category": null,
           "replaces_suffix": false,
           "dot_prefixed": false
         }
@@ -601,6 +708,31 @@
           "path": "platforms/pairing",
           "kind": "subtree",
           "purpose": "Per-platform pairing stores."
+        },
+        {
+          "path": "state/auth/google_oauth.json",
+          "kind": "file",
+          "purpose": "Per-profile Google OAuth credentials (gateway.platforms.base)."
+        },
+        {
+          "path": "state/dashboard-themes",
+          "kind": "subtree",
+          "purpose": "Dashboard theme YAMLs, one file per theme."
+        },
+        {
+          "path": "state/dashboard_auth/basic-revoked-sessions.json",
+          "kind": "file",
+          "purpose": "Revoked dashboard basic-auth sessions (plugins.dashboard_auth.basic)."
+        },
+        {
+          "path": "state/plugin-data",
+          "kind": "subtree",
+          "purpose": "Per-plugin persistent storage, one directory per plugin."
+        },
+        {
+          "path": "state/skill-bundles",
+          "kind": "subtree",
+          "purpose": "Skill bundle YAML definitions."
         },
         {
           "path": "skills/*",
@@ -1185,6 +1317,181 @@
           "kind": "entry"
         },
         {
+          "entity": "op.env",
+          "location": "state/.op.env",
+          "kind": "entry"
+        },
+        {
+          "entity": "proxy_token",
+          "location": "state/proxy_token",
+          "kind": "entry"
+        },
+        {
+          "entity": "browser-profile",
+          "location": "state/browser-profile",
+          "kind": "entry"
+        },
+        {
+          "entity": "chrome-debug",
+          "location": "state/chrome-debug",
+          "kind": "entry"
+        },
+        {
+          "entity": "browser_auth",
+          "location": "state/browser_auth",
+          "kind": "entry"
+        },
+        {
+          "entity": "browser-profiles",
+          "location": "state/browser-profiles",
+          "kind": "entry"
+        },
+        {
+          "entity": "browser_profiles",
+          "location": "state/browser_profiles",
+          "kind": "entry"
+        },
+        {
+          "entity": "webapp",
+          "location": "state/webapp",
+          "kind": "entry"
+        },
+        {
+          "entity": "mcp-tokens",
+          "location": "state/mcp-tokens",
+          "kind": "entry"
+        },
+        {
+          "entity": "downloads",
+          "location": "cache/downloads",
+          "kind": "entry"
+        },
+        {
+          "entity": "conversations",
+          "location": "platforms/a2a/conversations",
+          "kind": "entry"
+        },
+        {
+          "entity": "plugin-data",
+          "location": "state/plugin-data",
+          "kind": "entry"
+        },
+        {
+          "entity": "skill-bundles",
+          "location": "state/skill-bundles",
+          "kind": "entry"
+        },
+        {
+          "entity": "relay-plugins.toml",
+          "location": "state/relay-plugins.toml",
+          "kind": "entry"
+        },
+        {
+          "entity": "runs_idempotency.db",
+          "location": "state/runs_idempotency.db",
+          "kind": "entry"
+        },
+        {
+          "entity": "webhook_subscriptions.json",
+          "location": "state/webhook_subscriptions.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "anthropic_oauth.json",
+          "location": "state/.anthropic_oauth.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "auth",
+          "location": "state/auth",
+          "kind": "entry"
+        },
+        {
+          "entity": "bws_cache.json",
+          "location": "cache/bws_cache.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "bws_cache.enc.json",
+          "location": "cache/bws_cache.enc.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "op_cache.json",
+          "location": "cache/op_cache.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "photon-sidecar.json",
+          "location": "runtime/photon-sidecar.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "dashboard-themes",
+          "location": "state/dashboard-themes",
+          "kind": "entry"
+        },
+        {
+          "entity": "dashboard_auth",
+          "location": "state/dashboard_auth",
+          "kind": "entry"
+        },
+        {
+          "entity": "weixin",
+          "location": "platforms/weixin",
+          "kind": "entry"
+        },
+        {
+          "entity": "copilot_jwt.json",
+          "location": "state/.copilot_jwt.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "pipeline_store.json",
+          "location": "platforms/teams/pipeline_store.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "npmrc",
+          "location": "state/npmrc",
+          "kind": "entry"
+        },
+        {
+          "entity": "proxy",
+          "location": "state/proxy",
+          "kind": "entry"
+        },
+        {
+          "entity": "backend_migration",
+          "location": "state/backend_migration",
+          "kind": "entry"
+        },
+        {
+          "entity": "backend_migration.json",
+          "location": "state/backend_migration.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "gateway-connections.json",
+          "location": "state/gateway-connections.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "gateway-connection-tokens.json",
+          "location": "state/gateway-connection-tokens.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "hermes_state.db",
+          "location": "state/hermes_state.db",
+          "kind": "entry"
+        },
+        {
+          "entity": "desktop-installed-apps.json",
+          "location": "cache/desktop-installed-apps.json",
+          "kind": "entry"
+        },
+        {
           "entity": "banner_snapshot.json",
           "location": "cache/banner_snapshot.json",
           "kind": "file"
@@ -1433,6 +1740,16 @@
           "entity": "pairing",
           "location": "platforms/pairing",
           "kind": "subtree"
+        },
+        {
+          "entity": "google_oauth.json",
+          "location": "state/auth/google_oauth.json",
+          "kind": "file"
+        },
+        {
+          "entity": "basic-revoked-sessions.json",
+          "location": "state/dashboard_auth/basic-revoked-sessions.json",
+          "kind": "file"
         }
       ]
     },
@@ -1512,14 +1829,16 @@
         "cache": "cache",
         "state": "state",
         "runtimes": "runtimes",
-        "models": "models"
+        "models": "models",
+        "cloud_install_accounts.json": "shared/cloud_install_accounts.json"
       },
       "identity_files": [
         "MIGRATED_TO_PROFILES_DEFAULT.md",
         "active_profile",
         "auth.json",
         ".hermes-update-in-progress",
-        ".hermes-update-in-progress.mutex"
+        ".hermes-update-in-progress.mutex",
+        "local-patches.stamp"
       ],
       "markers": [
         "MIGRATED_TO_LAYOUT_CONTRACT.md"
@@ -1553,6 +1872,11 @@
           "path": "kanban/boards",
           "kind": "subtree",
           "purpose": "One directory per kanban board, each holding its own kanban.db."
+        },
+        {
+          "path": "kanban/.dispatcher.lock",
+          "kind": "file",
+          "purpose": "The kanban dispatcher lock (gateway.kanban_watchers)."
         },
         {
           "path": "runtimes/llamacpp",
@@ -1662,6 +1986,11 @@
           "kind": "entry"
         },
         {
+          "entity": "cloud_install_accounts.json",
+          "location": "shared/cloud_install_accounts.json",
+          "kind": "entry"
+        },
+        {
           "entity": "update.log",
           "location": "logs/update.log",
           "kind": "file"
@@ -1670,6 +1999,11 @@
           "entity": "boards",
           "location": "kanban/boards",
           "kind": "subtree"
+        },
+        {
+          "entity": "dispatcher.lock",
+          "location": "kanban/.dispatcher.lock",
+          "kind": "file"
         },
         {
           "entity": "llamacpp",
@@ -1727,7 +2061,10 @@
         "tools": "tools",
         "installs": "installs",
         "cache": "cache",
-        "logs": "logs"
+        "logs": "logs",
+        "install-stamp.json": "install-stamp.json",
+        ".bytecode-fingerprint": ".bytecode-fingerprint",
+        ".web_ui_build.lock": ".web_ui_build.lock"
       },
       "identity_files": [],
       "markers": [],
@@ -1823,6 +2160,21 @@
         {
           "entity": "bootstrap-cache",
           "location": "bootstrap-cache",
+          "kind": "entry"
+        },
+        {
+          "entity": "install-stamp.json",
+          "location": "install-stamp.json",
+          "kind": "entry"
+        },
+        {
+          "entity": "bytecode-fingerprint",
+          "location": ".bytecode-fingerprint",
+          "kind": "entry"
+        },
+        {
+          "entity": "web_ui_build.lock",
+          "location": ".web_ui_build.lock",
           "kind": "entry"
         },
         {

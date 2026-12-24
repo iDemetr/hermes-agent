@@ -188,6 +188,9 @@ _CATEGORIES: dict[str, tuple[Category, ...]] = {
 # Home-root entry -> category-relative home (forward slashes; first segment is the
 # owning category).
 PROFILE_ROOT_ENTRIES: dict[str, str] = {
+    # Fork-only: no literal or dynamic writer in upstream 84a7817; our fork's
+    # update_cmd_fleet_localpatch.py:28,44 resolves the profile copy through
+    # get_hermes_home_path(..., category="state").
     "local-patches.stamp": "state/local-patches.stamp",
     ".skills_prompt_snapshot.json": "cache/prompt-snapshot.json",
     "models_dev_cache.json": "cache/models/models_dev.json",
@@ -197,6 +200,9 @@ PROFILE_ROOT_ENTRIES: dict[str, str] = {
     "context_length_cache.yaml": "cache/models/context_length.yaml",
     # Seven `cache/models` catalog files, rows here so resolver, migration and
     # validator share one mechanism; `SUBCATEGORIES` adds only the grouping.
+    # Upstream 84a7817 carries both model-metadata caches via
+    # ``agent/model_metadata.py::_cache_file`` (openrouter :217, endpoint :249),
+    # which resolves <home>/cache/<name>; our contract keeps both in cache/models.
     "openrouter_model_metadata.json": "cache/models/openrouter_model_metadata.json",
     "endpoint_model_metadata.json": "cache/models/endpoint_model_metadata.json",
     "reasoning_caps.json": "cache/models/reasoning_caps.json",
@@ -209,9 +215,13 @@ PROFILE_ROOT_ENTRIES: dict[str, str] = {
     "oauth_heal_clean.json": "cache/oauth_heal_clean.json",
     "plugin_toolset_keys.json": "cache/plugin_toolset_keys.json",
     "schema_columns.json": "cache/schema_columns.json",
+    # Fork-only: no literal or dynamic writer in upstream 84a7817; our fork's
+    # tools/registry.py:183 resolves it through get_hermes_cache_path().
     "tool_discovery_cache.json": "cache/tool_discovery_cache.json",
     # Local measurements keyed by endpoint, not provider catalogs, so they stay
-    # loose in `cache/` rather than joining the `cache/models` grouping.
+    # loose in `cache/` rather than joining the `cache/models` grouping. Upstream
+    # 84a7817 writes it through _cache_file() (agent/model_metadata.py:202) at
+    # <home>/cache/, the same loose cache spelling our contract uses.
     "local_endpoint_probes.json": "cache/local_endpoint_probes.json",
     "image_token_costs.json": "cache/image_token_costs.json",
     # Extensionless, so `merge_tree` merges each as a unit -- `browser-use` holds a
@@ -239,6 +249,9 @@ PROFILE_ROOT_ENTRIES: dict[str, str] = {
     ".mcp-discovery.lock": "runtime/mcp-discovery.lock",
     ".sync.lock": "runtime/sync.lock",
     "gateway-starts.log": "logs/gateway-starts.log",
+    # Fork-only: no literal or dynamic writer in upstream 84a7817; our fork's
+    # cli_chat_turn_mixin.py:435 and cli_tui_mixin.py:1522 resolve it through
+    # get_hermes_home_path(..., category="logs").
     "interrupt_debug.log": "logs/interrupt_debug.log",
     # Gateway diagnostics opened as `<log_dir>/<name>`: `gateway.log` from
     # `setup_logging(mode="gateway")`, `gateway.error.log` launchd's stderr (macOS).
@@ -332,6 +345,47 @@ PROFILE_ROOT_ENTRIES: dict[str, str] = {
     "state": "state",
     "runtime": "runtime",
     "vault": "vault",
+    # Upstream 84a7817 entities placed by OUR contract (mig-states-new-entities):
+    # credentials, tokens and durable state go to state/; regenerable caches go to
+    # cache/; per-platform stores go to platforms/; per-plugin storage goes to
+    # state/ (not under plugins/, which the loader scans for plugins).
+    ".op.env": "state/.op.env",
+    "proxy_token": "state/proxy_token",
+    "browser-profile": "state/browser-profile",
+    # A real Chromium profile (Cookies, Login Data); credential store, not ephemeral runtime.
+    "chrome-debug": "state/chrome-debug",
+    "browser_auth": "state/browser_auth",
+    "browser-profiles": "state/browser-profiles",
+    "browser_profiles": "state/browser_profiles",
+    "webapp": "state/webapp",
+    "mcp-tokens": "state/mcp-tokens",
+    "downloads": "cache/downloads",
+    "a2a_conversations": "platforms/a2a/conversations",
+    "plugin-data": "state/plugin-data",
+    "skill-bundles": "state/skill-bundles",
+    "relay-plugins.toml": "state/relay-plugins.toml",
+    "runs_idempotency.db": "state/runs_idempotency.db",
+    "webhook_subscriptions.json": "state/webhook_subscriptions.json",
+    ".anthropic_oauth.json": "state/.anthropic_oauth.json",
+    "auth": "state/auth",
+    "bws_cache.json": "cache/bws_cache.json",
+    "bws_cache.enc.json": "cache/bws_cache.enc.json",
+    "op_cache.json": "cache/op_cache.json",
+    "photon-sidecar.json": "runtime/photon-sidecar.json",
+    "dashboard-themes": "state/dashboard-themes",
+    "dashboard_auth": "state/dashboard_auth",
+    "weixin": "platforms/weixin",
+    ".copilot_jwt.json": "state/.copilot_jwt.json",
+    "teams_pipeline_store.json": "platforms/teams/pipeline_store.json",
+    "npmrc": "state/npmrc",
+    "proxy": "state/proxy",
+    "backend_migration": "state/backend_migration",
+    "backend_migration.json": "state/backend_migration.json",
+    "gateway-connections.json": "state/gateway-connections.json",
+    "gateway-connection-tokens.json": "state/gateway-connection-tokens.json",
+    "hermes_state.db": "state/hermes_state.db",
+    # Desktop app inventory: our contract keeps desktop stamps in profile cache/.
+    "desktop-installed-apps.json": "cache/desktop-installed-apps.json",
 }
 
 DATA_ROOT_ENTRIES: dict[str, str] = {
@@ -365,6 +419,7 @@ DATA_ROOT_ENTRIES: dict[str, str] = {
     "state": "state",
     "runtimes": "runtimes",
     "models": "models",
+    "cloud_install_accounts.json": "shared/cloud_install_accounts.json",
 }
 
 # Every row here is `name -> name`: nothing on the install root relocates -- owners
@@ -386,6 +441,9 @@ INSTALL_ROOT_ENTRIES: dict[str, str] = {
     "installs": "installs",
     "cache": "cache",
     "logs": "logs",
+    "install-stamp.json": "install-stamp.json",
+    ".bytecode-fingerprint": ".bytecode-fingerprint",
+    ".web_ui_build.lock": ".web_ui_build.lock",
 }
 
 _ROOT_ENTRIES: dict[str, dict[str, str]] = {
@@ -422,6 +480,10 @@ DATA_ROOT_IDENTITY_FILES: tuple[str, ...] = (
     # Update concurrency guard + desktop sidecar mutex, PINNED: nine owners in Rust,
     # TypeScript, PowerShell and bash resolve the data root, and cannot be repointed.
     ".hermes-update-in-progress", ".hermes-update-in-progress.mutex",
+    # Local-patch marker read at the data/root spelling by the update skill and
+    # hermes_cli.update_cmd_fleet_localpatch.root_marker_path(); the profile copy
+    # is contract-placed at state/local-patches.stamp.
+    "local-patches.stamp",
 )
 
 _IDENTITY_FILES: dict[str, tuple[str, ...]] = {
@@ -494,6 +556,19 @@ _DERIVED_ENTRIES: dict[str, tuple[DerivedEntry, ...]] = {
         # RELOCATABLE: the writer COPIES (`shutil.copy2`) and the rollback walks the
         # returned mapping, so config's own directory keeps its atomicity.
         DerivedEntry("config.yaml", ".bak-", "", "backups"),
+        # SQLite sidecars for the new run-idempotency and legacy state DB rows.
+        DerivedEntry("runs_idempotency.db", "", "-wal", None),
+        DerivedEntry("runs_idempotency.db", "", "-shm", None),
+        DerivedEntry("runs_idempotency.db", "", "-journal", None),
+        DerivedEntry("hermes_state.db", "", "-wal", None),
+        DerivedEntry("hermes_state.db", "", "-shm", None),
+        DerivedEntry("hermes_state.db", "", "-journal", None),
+        # Proxy token staging copy `.proxy_token.<random>.tmp` stays beside the token.
+        DerivedEntry("proxy_token", "", ".tmp", None, dot_prefixed=True),
+        # Saved gateway connection stores leave `<store>.json.<copy>` sidecars beside
+        # the base; adjacent so they follow wherever the base lands.
+        DerivedEntry("gateway-connections.json", ".", "", None),
+        DerivedEntry("gateway-connection-tokens.json", ".", "", None),
     ),
     # No ADJACENT SQLite rows here: both data DBs are relocatable, so `-wal`/`-shm` follow
     # them. The kanban locks DO stay adjacent -- several DBs share a root, each lock named

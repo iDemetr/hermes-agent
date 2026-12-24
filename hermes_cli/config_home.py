@@ -55,6 +55,10 @@ def _ensure_directory(path: Path, *, create: bool, secure: bool, home: Path) -> 
 
 
 def initialize_home(home: Path, subdirs: tuple[str, ...], ensured: set[str]) -> None:
+    from hermes_cli.layout_migration_gate import allow_early_layout_write
+
+    if not allow_early_layout_write(f"home initialization ({home})"):
+        return
     from hermes_cli.config import _ensure_default_soul_md, is_managed
 
     managed = is_managed()

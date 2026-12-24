@@ -285,6 +285,10 @@ def _migrate_split_pairing_dirs(*, home: Optional[Path] = None, active: Optional
     If both exist, approved users in the inactive location must not be silently
     ignored (they would be asked for a fresh code). Active data wins on key conflict.
     """
+    from hermes_cli.layout_migration_gate import allow_early_layout_write
+
+    if not allow_early_layout_write("gateway pairing split-dir merge"):
+        return
     home = home or get_hermes_home()
     old_dir = home / "pairing"
     active = active if active is not None else _default_pairing_dir()

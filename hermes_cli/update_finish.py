@@ -105,6 +105,20 @@ def main(context: Path, result: Path) -> int:
         # its ordinary currency check is now a no-op, not another update.
         sys.argv = list(request["argv"]) if restarting else [str(root / "hermes"), "update"]
         import hermes_bootstrap
+        # The layout migration gate runs after bootstrap and before the new
+        # application graph imports hermes_cli.main: its import-time
+        # auto-migrations and early config writers run outside the journal.
+        from hermes_cli.layout_migration_gate import run_update_gate_for_process
+
+        try:
+            run_update_gate_for_process()
+        except Exception as gate_exc:
+            print(
+                f"Layout migration gate refused new-code startup: {gate_exc}",
+                file=sys.stderr,
+                flush=True,
+            )
+            raise
         # Import failures are update failures too: keep the original receipt
         # open before importing the application graph from the new checkout.
         from hermes_cli import main as cli

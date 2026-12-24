@@ -468,3 +468,119 @@ def test_a_shared_category_link_is_declared_and_the_convention_lands_where_it_sa
         "the convention is per-profile; a category named here must not also be a data-root "
         "category, or the 'shared' location would be ambiguous"
     )
+
+
+def test_upstream_84a7817_new_entities_are_declared_on_their_sides():
+    """§5 entities land where our contract puts credentials/state, caches and platforms."""
+    profile_rows = {
+        ".op.env": "state/.op.env",
+        "proxy_token": "state/proxy_token",
+        "browser-profile": "state/browser-profile",
+        "chrome-debug": "state/chrome-debug",
+        "browser_auth": "state/browser_auth",
+        "browser-profiles": "state/browser-profiles",
+        "browser_profiles": "state/browser_profiles",
+        "webapp": "state/webapp",
+        "mcp-tokens": "state/mcp-tokens",
+        "downloads": "cache/downloads",
+        "a2a_conversations": "platforms/a2a/conversations",
+        "plugin-data": "state/plugin-data",
+        "skill-bundles": "state/skill-bundles",
+        "relay-plugins.toml": "state/relay-plugins.toml",
+        "runs_idempotency.db": "state/runs_idempotency.db",
+        "webhook_subscriptions.json": "state/webhook_subscriptions.json",
+        ".anthropic_oauth.json": "state/.anthropic_oauth.json",
+        "auth": "state/auth",
+        "bws_cache.json": "cache/bws_cache.json",
+        "bws_cache.enc.json": "cache/bws_cache.enc.json",
+        "op_cache.json": "cache/op_cache.json",
+        "photon-sidecar.json": "runtime/photon-sidecar.json",
+        "dashboard-themes": "state/dashboard-themes",
+        "dashboard_auth": "state/dashboard_auth",
+        "weixin": "platforms/weixin",
+        ".copilot_jwt.json": "state/.copilot_jwt.json",
+        "teams_pipeline_store.json": "platforms/teams/pipeline_store.json",
+        "npmrc": "state/npmrc",
+        "proxy": "state/proxy",
+        "backend_migration": "state/backend_migration",
+        "backend_migration.json": "state/backend_migration.json",
+        "gateway-connections.json": "state/gateway-connections.json",
+        "gateway-connection-tokens.json": "state/gateway-connection-tokens.json",
+        "hermes_state.db": "state/hermes_state.db",
+        "desktop-installed-apps.json": "cache/desktop-installed-apps.json",
+    }
+    entries = layout.root_entries(layout.PROFILE)
+    for name, target in profile_rows.items():
+        assert entries.get(name) == target, f"{name!r} is placed at {entries.get(name)!r}"
+        assert layout.classify(layout.PROFILE, name) == (target.split("/", 1)[0], target)
+
+    assert layout.root_entries(layout.DATA)["cloud_install_accounts.json"] == (
+        "shared/cloud_install_accounts.json"
+    )
+    assert "telemetry" not in layout.root_entries(layout.DATA), (
+        "shared_metrics resolves get_hermes_home()/telemetry, a PROFILE path; a DATA row "
+        "would claim a spelling no writer uses"
+    )
+    assert layout.root_entries(layout.INSTALL)["install-stamp.json"] == "install-stamp.json"
+    assert layout.root_entries(layout.INSTALL)[".bytecode-fingerprint"] == ".bytecode-fingerprint"
+    assert layout.root_entries(layout.INSTALL)[".web_ui_build.lock"] == ".web_ui_build.lock"
+
+    deep_rows = {
+        "state/auth/google_oauth.json": "deep-file",
+        "state/dashboard-themes": "deep-subtree",
+        "state/dashboard_auth/basic-revoked-sessions.json": "deep-file",
+        "state/plugin-data": "deep-subtree",
+        "state/skill-bundles": "deep-subtree",
+    }
+    for path, kind in deep_rows.items():
+        assert deep.classify_deep(layout.PROFILE, path) == kind, path
+    # Their directories are relocated as whole root-entry trees.
+    for path in (
+        "state/telemetry/shared_metrics",
+        "platforms/weixin/accounts",
+        "platforms/a2a/conversations",
+    ):
+        assert deep.classify_deep(layout.PROFILE, path) == "entry", path
+    assert deep.classify_deep(layout.DATA, "kanban/.dispatcher.lock") == "deep-file"
+    assert deep.classify_deep(layout.DATA, "state/telemetry/shared_metrics") is None
+
+
+def test_new_entities_derived_companions_are_adjacent_to_their_bases():
+    for base in ("runs_idempotency.db", "hermes_state.db"):
+        for suffix in ("-wal", "-shm", "-journal"):
+            assert layout.classify_derived(layout.PROFILE, f"{base}{suffix}") == (None, base)
+    assert layout.classify_derived(layout.PROFILE, ".proxy_token.7f3a.tmp") == (
+        None,
+        "proxy_token",
+    )
+    assert layout.classify_derived(layout.PROFILE, "proxy_token") is None
+    for base in ("gateway-connections.json", "gateway-connection-tokens.json"):
+        assert layout.classify_derived(layout.PROFILE, base) is None, (
+            "the store itself is a root entry, not one of its sidecars"
+        )
+        assert layout.classify_derived(layout.PROFILE, f"{base}.lock") == (None, base)
+        assert layout.classify_derived(layout.PROFILE, f"{base}.corrupt-123") == (None, base)
+
+
+def test_six_legacy_names_have_an_explicit_disposition_and_destination():
+    """The §6 names are kept: three exist upstream through _cache_file, three are fork-only."""
+    expected = {
+        "openrouter_model_metadata.json": "cache/models/openrouter_model_metadata.json",
+        "endpoint_model_metadata.json": "cache/models/endpoint_model_metadata.json",
+        "tool_discovery_cache.json": "cache/tool_discovery_cache.json",
+        "local_endpoint_probes.json": "cache/local_endpoint_probes.json",
+        "local-patches.stamp": "state/local-patches.stamp",
+        "interrupt_debug.log": "logs/interrupt_debug.log",
+    }
+    entries = layout.root_entries(layout.PROFILE)
+    for name, target in expected.items():
+        assert entries.get(name) == target
+        assert layout.classify(layout.PROFILE, name) == (target.split("/", 1)[0], target)
+        assert layout.undeclared_entries(layout.PROFILE, [name]) == ()
+    assert "local-patches.stamp" in layout.identity_files(layout.DATA), (
+        "the fork's root_marker_path() keeps the data-root copy; it is pinned there, not relocated"
+    )
+    assert layout.classify(layout.DATA, "local-patches.stamp") == (
+        "identity",
+        "local-patches.stamp",
+    )

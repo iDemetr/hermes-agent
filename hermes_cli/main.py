@@ -699,17 +699,13 @@ if sys.argv[1:2] == ["pm"]:
 # resolving in every new terminal (venv\Scripts itself must stay off PATH — it shadows the user's
 # ``python``, #83797). Costs a few stat calls when healthy; gates fail toward inaction so source checkouts
 # are untouched.
-# Converge a split layout before anything resolves against it: payload a machine
-# accumulated in user data moves to the install side, before the launcher heal so the
-# heal replaces relocated launchers instead of racing them. No-op on a single tree.
+# Layout convergence belongs to the wave journal gate: when a verified
+# transaction covers the current roots this is a no-op, otherwise the legacy
+# auto-migrations are refused before they can move anything unjournalled.
 try:
-    from hermes_cli.layout_migration import migrate_data_root, migrate_machine_root, migrate_profile_home
+    from hermes_cli.layout_migration_gate import require_verified_layout
 
-    migrate_machine_root()
-    # Profile-home categories (cache, state, runtime, logs, backups) converge under this profile.
-    migrate_profile_home()
-    # Data root: kanban, shared state, relay, receipts (machine pass runs first; it owns two names).
-    migrate_data_root()
+    require_verified_layout("hermes_cli.main startup")
 except Exception:
     pass  # never let a layout repair block a CLI start
 

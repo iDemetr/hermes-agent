@@ -163,6 +163,12 @@ _PIN_REASONS: dict[tuple[str, str], str] = {
         "rather than by the `shared` category, because the category's own rows are relocation "
         "rows and this name is the one its `auth.lock` is derived from."
     ),
+    (layout.DATA, "local-patches.stamp"): (
+        "The fork's `update_cmd_fleet_localpatch.root_marker_path()` pins the shared marker "
+        "at the data root to defer fleet convergence after an update; the per-profile copy "
+        "relocates to `state/local-patches.stamp`. Pinned because the marker must survive "
+        "profile-home moves and is read at the root before any profile is selected."
+    ),
 }
 
 
