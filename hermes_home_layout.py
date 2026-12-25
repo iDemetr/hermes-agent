@@ -596,7 +596,7 @@ UNMANAGED_ENTRIES: dict[str, tuple[str, ...]] = {
     DATA: (".git", ".gitignore", ".gitattributes", ".machine-root-migrated.json"),
     # No git names: the repo is one level DOWN (`hermes-agent/.git`). `.pytest_cache` and
     # the operator's `AGENTS.md` are named here rather than special-cased in the validator.
-    INSTALL: (".machine-root-migrated.json", ".pytest_cache", "AGENTS.md"),
+    INSTALL: (".machine-root-migrated.json", ".pytest_cache", "AGENTS.md", ".beads", ".beads.gate.lock"),
 }
 
 @dataclass(frozen=True)
